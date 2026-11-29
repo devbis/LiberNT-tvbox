@@ -142,6 +142,9 @@ EarlyUartDiagInterfaceName(_In_ ARM64_UART_INTERFACE Interface)
         case Arm64UartBcm2835Mini:
             return "bcm2835-mini";
 
+        case Arm64UartMeson:
+            return "meson";
+
         default:
             return "unknown";
     }
@@ -477,6 +480,7 @@ EarlyUartProbeCandidate(
         case Arm64UartNs16550:
         case Arm64UartNs16550Mmio32:
         case Arm64UartBcm2835Mini:
+        case Arm64UartMeson:
             return TRUE;
 
         default:
@@ -766,6 +770,12 @@ EarlyUartLocateDeviceTreeAddress(_Out_ ARM64_UART_INTERFACE *UartInterface)
         }
         Interface = Arm64UartNs16550;
     }
+    else if (FdtStringListContains(Compatible, Length, "amlogic,meson-g12a-uart") ||
+             FdtStringListContains(Compatible, Length, "amlogic,meson-gx-uart") ||
+             FdtStringListContains(Compatible, Length, "amlogic,meson-ao-uart"))
+    {
+        Interface = Arm64UartMeson;
+    }
     else
     {
         EarlyUartDiagPuts("[EUART] FDT: stdout-path has no supported compatible\n");
@@ -774,6 +784,13 @@ EarlyUartLocateDeviceTreeAddress(_Out_ ARM64_UART_INTERFACE *UartInterface)
     if (!FdtReadReg(&Fdt, Node, Parent, 0, &Address, &Size) || Address == 0 || Size == 0)
     {
         EarlyUartDiagPuts("[EUART] FDT: stdout-path has no usable reg\n");
+        return 0;
+    }
+    if (Interface == Arm64UartMeson &&
+        ((Address & (sizeof(UINT32) - 1)) != 0 ||
+         Size < ARM64_MESON_UART_STATUS + sizeof(UINT32)))
+    {
+        EarlyUartDiagPuts("[EUART] FDT: Meson UART register range is invalid\n");
         return 0;
     }
     EarlyUartDiagPuts("[EUART] FDT: ");

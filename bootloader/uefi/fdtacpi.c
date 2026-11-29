@@ -160,6 +160,14 @@ static const CHAR *const FdtAcpiNs16550Compatible[] =
     NULL
 };
 
+static const CHAR *const FdtAcpiMesonUartCompatible[] =
+{
+    "amlogic,meson-g12a-uart",
+    "amlogic,meson-gx-uart",
+    "amlogic,meson-ao-uart",
+    NULL
+};
+
 static
 BOOLEAN
 FdtAcpiIsCompatible(
@@ -716,6 +724,16 @@ FdtAcpiDescribeUart(
             /* TODO: describe byte-wide registers at a stride, which no address structure expresses */
             return;
         }
+    }
+    else if (FdtAcpiIsCompatible(&Platform->Fdt, Node, FdtAcpiMesonUartCompatible))
+    {
+        /*
+         * Meson has a distinct FIFO/control/status register layout and no
+         * standardized SPCR/DBG2 serial subtype. The ARM64 loader discovers
+         * it through /chosen/stdout-path and passes its interface to the
+         * kernel, so do not misdescribe it as PL011 or 16550 here.
+         */
+        return;
     }
     else
     {
