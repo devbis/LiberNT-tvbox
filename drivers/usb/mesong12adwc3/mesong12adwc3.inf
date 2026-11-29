@@ -1,0 +1,48 @@
+; PROJECT:     LiberNT Amlogic Meson G12A/SM1 USB Glue Driver
+; LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+
+[Version]
+Signature="$Windows NT$"
+Class=USB
+ClassGUID={36FC9E60-C465-11CF-8056-444553540000}
+Provider=%LiberNT%
+DriverVer=11/29/2026,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir=12
+
+[Manufacturer]
+%Manufacturer%=MesonMfg
+
+[MesonMfg]
+%MesonUsb.DeviceDesc%=MesonUsb_Inst,FDT\amlogic_meson-g12a-usb-ctrl
+
+[MesonUsb_Inst.NT]
+CopyFiles=MesonUsb_CopyFiles
+
+[MesonUsb_CopyFiles]
+mesong12adwc3.sys
+
+[MesonUsb_Inst.NT.Services]
+AddService=mesong12adwc3,0x00000002,MesonUsb_Service
+
+[MesonUsb_Service]
+DisplayName=%MesonUsb.ServiceDesc%
+ServiceType=1
+StartType=0
+ErrorControl=1
+ServiceBinary=%12%\mesong12adwc3.sys
+LoadOrderGroup=Boot Bus Extender
+
+[SourceDisksNames]
+1=%DiskName%,,,
+
+[SourceDisksFiles]
+mesong12adwc3.sys=1
+
+[Strings]
+LiberNT="LiberNT Project"
+Manufacturer="(Standard USB host controllers)"
+DiskName="LiberNT Amlogic USB Driver Disk"
+MesonUsb.DeviceDesc="Amlogic Meson G12A/SM1 USB host controller"
+MesonUsb.ServiceDesc="Amlogic Meson USB Glue Driver"

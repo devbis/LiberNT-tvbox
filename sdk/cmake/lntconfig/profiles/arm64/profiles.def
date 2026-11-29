@@ -18,9 +18,11 @@ config PROFILE_ARM64
       The pinned Windows 10 BSP source snapshot is included for parity work.
       It also adds the UEFI HTTP boot option in the Boot options menu.
 
-      Vontar X3 includes the selected Armbian device tree on the EFI boot
-      partition and the Meson SD/eMMC bus driver package. Hardware support is
-      at an initial, unvalidated bring-up stage.
+      Vontar X3 includes the selected Armbian device tree, a U-Boot script to
+      launch LiberNT's ARM64 EFI loader from USB, and the Meson SD/eMMC and USB
+      host driver packages. Hardware support is at an initial, unvalidated
+      bring-up stage. Set VONTAR_X3_UBOOT_EXT to include a compatible Amlogic
+      second-stage U-Boot image as u-boot.ext for toothpick multiboot.
 
       Nintendo Switch (minimal) builds the SD card image started from
       hekate's L4T loader through Switchroot's U-Boot with its EFI loader

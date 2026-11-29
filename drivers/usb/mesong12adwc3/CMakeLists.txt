@@ -1,0 +1,6 @@
+add_library(mesong12adwc3 MODULE mesong12adwc3.c mesong12adwc3.rc)
+set_module_type(mesong12adwc3 kernelmodedriver)
+target_link_libraries(mesong12adwc3 fdtdrv)
+add_importlibs(mesong12adwc3 ntoskrnl hal)
+add_cd_file(TARGET mesong12adwc3 DESTINATION reactos/system32/drivers NO_CAB FOR all)
+add_driver_inf(mesong12adwc3 mesong12adwc3.inf)

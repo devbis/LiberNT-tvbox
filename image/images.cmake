@@ -633,10 +633,17 @@ if(STARFIVE_JH7110_SUPPORT)
 endif()
 if(VONTAR_X3_SUPPORT)
     list(APPEND _preinstall_boot_partition_files
+        -add ${VONTAR_X3_BOOT_SCRIPT} boot.scr
+        -add ${VONTAR_X3_BOOT_SCRIPT_SOURCE} boot.cmd
         -mkdir dtb
         -mkdir dtb/amlogic
         -add ${VONTAR_X3_DTB} dtb/amlogic/meson-sm1-hk1box-vontar-x3.dtb)
-    list(APPEND _preinstall_partition_deps ${VONTAR_X3_DTB})
+    list(APPEND _preinstall_partition_deps
+        ${VONTAR_X3_BOOT_SCRIPT} ${VONTAR_X3_BOOT_SCRIPT_SOURCE} ${VONTAR_X3_DTB})
+    if(VONTAR_X3_UBOOT_EXT)
+        list(APPEND _preinstall_boot_partition_files -add ${VONTAR_X3_UBOOT_EXT} u-boot.ext)
+        list(APPEND _preinstall_partition_deps ${VONTAR_X3_UBOOT_EXT})
+    endif()
 endif()
 macro(libernt_standard_disk_ids)
     string(UUID _standard_disk NAMESPACE 354fa6e5-5e45-49af-91bf-1fd2754e470a NAME "LiberNT standard disk" TYPE SHA1)
