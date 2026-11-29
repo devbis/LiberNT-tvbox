@@ -38,7 +38,8 @@ typedef enum _SDBUS_DEVICE_STATE {
 typedef enum _SDBUS_HOST_TYPE {
     SdBusHostSdhci = 0,
     SdBusHostBcm2835,
-    SdBusHostDwmmc
+    SdBusHostDwmmc,
+    SdBusHostMeson
 } SDBUS_HOST_TYPE;
 
 /**

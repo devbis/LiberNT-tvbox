@@ -13,6 +13,7 @@
 #include "hardware.h"
 #include "sdhost.h"
 #include "dwmmc.h"
+#include "meson.h"
 
 static VOID
 SdBusCompleteFdoIrp(
@@ -131,6 +132,10 @@ SdBusResetHost(
     if (FdoExtension->HostType == SdBusHostDwmmc)
     {
         return DwMmcReset(FdoExtension);
+    }
+    if (FdoExtension->HostType == SdBusHostMeson)
+    {
+        return MesonMmcReset(FdoExtension);
     }
 
     SdBusWriteReg8(FdoExtension, SDHCI_SOFTWARE_RESET, ResetMask);
@@ -403,6 +408,10 @@ SdBusInitializeController(
     if (FdoExtension->HostType == SdBusHostDwmmc)
     {
         return DwMmcInitializeController(FdoExtension);
+    }
+    if (FdoExtension->HostType == SdBusHostMeson)
+    {
+        return MesonMmcInitializeController(FdoExtension);
     }
 
     /* Read host controller version */
@@ -872,7 +881,15 @@ SdBusFdoStartDevice(
     }
 
     /* Select the controller model before connecting an SDHCI interrupt. */
-    (VOID)SdBusHardwareAttach(FdoExtension);
+    Status = SdBusHardwareAttach(FdoExtension);
+    if (!NT_SUCCESS(Status) && FdoExtension->HostType == SdBusHostMeson)
+    {
+        DPRINT1("SdBusFdoStartDevice: Meson host setup failed (0x%08lx)\n", Status);
+        SdBusReleaseControllerResources(FdoExtension);
+        Irp->IoStatus.Status = Status;
+        SdBusCompleteFdoIrp(FdoExtension, Irp, IO_NO_INCREMENT);
+        return Status;
+    }
 
     /* The polled SDHost backend does not use its interrupt resource. */
     if (FoundInterrupt && FdoExtension->HostType == SdBusHostSdhci)
@@ -962,6 +979,11 @@ SdBusFdoStartDevice(
                     PresentState,
                     SdBusReadReg8(FdoExtension, SDHCI_HOST_CONTROL),
                     SettleWait);
+        }
+        else if (FdoExtension->HostType == SdBusHostMeson && !FdoExtension->NonRemovable)
+        {
+            /* Removable AXG slots need a GPIO card-detect backend before probing. */
+            PresentState = 0;
         }
 
         if ((PresentState & SDHCI_PS_CARD_INSERTED) || FdoExtension->NonRemovable)
