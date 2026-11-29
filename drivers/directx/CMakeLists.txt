@@ -29,6 +29,9 @@ endif()
 if((ARCH STREQUAL "arm64") AND RPI5_SUPPORT)
     add_subdirectory(rpi5vc4)  # Raspberry Pi 5 (BCM2712 HVS) WDDM2 display-only miniport
 endif()
+if((ARCH STREQUAL "arm64") AND VONTAR_X3_SUPPORT)
+    add_subdirectory(mali-g31)  # Vontar X3 (Amlogic S905X3) Mali-G31 WDDM2 miniport and D3DKMT user-mode support
+endif()
 if((ARCH STREQUAL "riscv64") AND SPACEMIT_K1_SUPPORT)
     add_subdirectory(k1xdpu)
 endif()

@@ -1,0 +1,56 @@
+; PROJECT:     LiberNT Mali-G31 WDDM miniport
+; LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+; COPYRIGHT:   Copyright 2026 LiberNT contributors
+
+[Version]
+Signature="$Windows NT$"
+LayoutFile=layout.inf
+Class=Display
+ClassGUID={4D36E968-E325-11CE-BFC1-08002BE10318}
+Provider=%LiberNT%
+DriverVer=01/01/2026,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir=12
+MaliG31.Miniport_CopyFiles=12
+
+[Manufacturer]
+%LiberNT%=LiberNT,NTarm64
+
+[LiberNT.NTarm64]
+%MaliG31.DeviceDesc%=MaliG31_Install,FDT\amlogic_meson-g12a-mali
+
+[MaliG31_Install]
+CopyFiles=MaliG31.Miniport_CopyFiles
+AddReg=MaliG31_SoftwareSettings
+
+[MaliG31.Miniport_CopyFiles]
+mali_g31.sys
+
+[MaliG31_SoftwareSettings]
+HKR,,InstalledDisplayDrivers,%REG_MULTI_SZ%,framebuf
+HKR,,VgaCompatible,%REG_DWORD%,0
+HKR,,DefaultSettings.VRefresh,%REG_DWORD%,1
+HKR,,DefaultSettings.BitsPerPel,%REG_DWORD%,32
+HKR,,DefaultSettings.XResolution,%REG_DWORD%,1024
+HKR,,DefaultSettings.YResolution,%REG_DWORD%,768
+HKR,,"Device Description",%REG_SZ%,"%MaliG31.DeviceDesc%"
+
+[MaliG31_Install.Services]
+AddService=mali_g31,0x00000002,MaliG31_Service
+
+[MaliG31_Service]
+DisplayName=%MaliG31.ServiceDesc%
+ServiceType=1
+StartType=3
+ErrorControl=0
+ServiceBinary=%12%\mali_g31.sys
+LoadOrderGroup=Video
+
+[Strings]
+LiberNT="LiberNT"
+MaliG31.DeviceDesc="Arm Mali-G31 GPU (WDDM)"
+MaliG31.ServiceDesc="LiberNT Mali-G31 WDDM Driver"
+REG_MULTI_SZ=0x00010000
+REG_DWORD=0x00010001
+REG_SZ=0x00000000
