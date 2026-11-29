@@ -163,6 +163,15 @@ You need Git, CMake, Ninja and a C/C++ compiler for your own machine. RosBE adds
 curl -fsSL https://raw.githubusercontent.com/LiberNT/libernt-build-toolchain/main/rosbe-unix-bootstrap.sh | sh
 ```
 
+To keep RosBE outside the source checkout and outside the default home
+directory, the bootstrap accepts `INSTALL_ROOT` and `BIN_DIR`. Configure with
+the same absolute path in `ROSBE_ROOT`:
+
+```sh
+INSTALL_ROOT=/absolute/path/to/rosbe BIN_DIR=/absolute/path/to/rosbe/bin sh /path/to/rosbe-unix-bootstrap.sh
+ROSBE_ROOT=/absolute/path/to/rosbe ./configure.sh -a arm64
+```
+
 > [!TIP]
 > On Windows, we suggest WSL2. Install it with `wsl --install`, open the Linux terminal it adds, and follow the Linux steps there. Keep the source inside the Linux file system rather than under `/mnt/c`, where builds run slower.
 
