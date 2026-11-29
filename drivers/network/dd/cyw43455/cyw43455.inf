@@ -21,11 +21,13 @@ DefaultDestDir = 12
 %cyw43430.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_A9A6&FN_2
 %cyw.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_A9BF&FN_2
 %cyw.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_4345&FN_2
+%cyw4339.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_4339&FN_2
 
 [Models.NTamd64]
 %cyw43430.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_A9A6&FN_2
 %cyw.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_A9BF&FN_2
 %cyw.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_4345&FN_2
+%cyw4339.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_4339&FN_2
 
 [Models.NTARM]
 %cyw43430.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_A9A6&FN_2
@@ -36,6 +38,7 @@ DefaultDestDir = 12
 %cyw43430.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_A9A6&FN_2
 %cyw.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_A9BF&FN_2
 %cyw.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_4345&FN_2
+%cyw4339.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_4339&FN_2
 %cyw4387.DeviceDesc% = cyw.pcie.ndi, PCI\VEN_14E4&DEV_4433
 %cyw4388.DeviceDesc% = cyw.pcie.ndi, PCI\VEN_14E4&DEV_4434
 
@@ -103,6 +106,7 @@ cyw43455.sys = 1
 LiberNT         = "LiberNT Team"
 cyw43430.DeviceDesc = "Broadcom BCM43430 802.11n SDIO WiFi Adapter"
 cyw.DeviceDesc  = "Broadcom CYW43455 802.11ac SDIO WiFi Adapter"
+cyw4339.DeviceDesc = "Broadcom BCM4339 802.11ac SDIO WiFi Adapter"
 cyw4387.DeviceDesc = "Broadcom BCM4387 802.11ax PCIe WiFi Adapter"
 cyw4388.DeviceDesc = "Broadcom BCM4388 802.11ax PCIe WiFi Adapter"
 cyw.ServiceDesc = "LiberNT CYW43xx WiFi Driver"

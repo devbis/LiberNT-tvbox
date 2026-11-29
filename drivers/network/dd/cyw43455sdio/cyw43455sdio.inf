@@ -21,6 +21,7 @@ DefaultDestDir = 12
 %Control43430Desc% = Transport_Install, SD\VID_02D0&PID_A9A6&FN_1
 %ControlDesc% = Transport_Install, SD\VID_02D0&PID_A9BF&FN_1
 %ControlDesc% = Transport_Install, SD\VID_02D0&PID_4345&FN_1
+%Control4339Desc% = Transport_Install, SD\VID_02D0&PID_4339&FN_1
 %CompanionDesc% = Transport_Install, SD\VID_02D0&PID_A9BF&FN_3
 %CompanionDesc% = Transport_Install, SD\VID_02D0&PID_4345&FN_3
 
@@ -28,6 +29,7 @@ DefaultDestDir = 12
 %Control43430Desc% = Transport_Install, SD\VID_02D0&PID_A9A6&FN_1
 %ControlDesc% = Transport_Install, SD\VID_02D0&PID_A9BF&FN_1
 %ControlDesc% = Transport_Install, SD\VID_02D0&PID_4345&FN_1
+%Control4339Desc% = Transport_Install, SD\VID_02D0&PID_4339&FN_1
 %CompanionDesc% = Transport_Install, SD\VID_02D0&PID_A9BF&FN_3
 %CompanionDesc% = Transport_Install, SD\VID_02D0&PID_4345&FN_3
 
@@ -42,6 +44,7 @@ DefaultDestDir = 12
 %Control43430Desc% = Transport_Install, SD\VID_02D0&PID_A9A6&FN_1
 %ControlDesc% = Transport_Install, SD\VID_02D0&PID_A9BF&FN_1
 %ControlDesc% = Transport_Install, SD\VID_02D0&PID_4345&FN_1
+%Control4339Desc% = Transport_Install, SD\VID_02D0&PID_4339&FN_1
 %CompanionDesc% = Transport_Install, SD\VID_02D0&PID_A9BF&FN_3
 %CompanionDesc% = Transport_Install, SD\VID_02D0&PID_4345&FN_3
 
@@ -71,6 +74,7 @@ cyw43455sdio.sys = 1
 LiberNT       = "LiberNT Team"
 Control43430Desc = "Broadcom BCM43430 SDIO Control Function"
 ControlDesc   = "Broadcom CYW43455 SDIO Control Function"
+Control4339Desc = "Broadcom BCM4339 SDIO Control Function"
 CompanionDesc = "Broadcom CYW43455 SDIO Companion Function"
 ServiceDesc   = "LiberNT CYW43xx SDIO Function Transport"
 DiskName      = "LiberNT CYW43xx SDIO Function Transport Installation Disk"
