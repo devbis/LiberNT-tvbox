@@ -1,0 +1,60 @@
+; PROJECT: LiberNT Amlogic G12A/SM1 Ethernet miniport
+; LICENSE: GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+
+[Version]
+Signature="$Windows NT$"
+Class=Net
+ClassGUID={4D36E972-E325-11CE-BFC1-08002BE10318}
+Provider=%LiberNT%
+CatalogFile=mesong12dwmac.cat
+DriverVer=11/29/2026,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir=12
+
+[Manufacturer]
+%Manufacturer%=MesonMfg,NTARM64
+
+[MesonMfg.NTARM64]
+%MesonDwmac.DeviceDesc%=MesonDwmac_Inst,FDT\amlogic_meson-g12a-dwmac
+
+[MesonDwmac_Inst.NT]
+Characteristics=0x4
+BusType=0
+*IfType=6
+*MediaType=0
+*PhysicalMediaType=14
+AddReg=MesonDwmac_AddReg
+CopyFiles=MesonDwmac_CopyFiles
+
+[MesonDwmac_AddReg]
+HKR,Ndi,Service,0,"mesong12dwmac"
+HKR,Ndi\Interfaces,UpperRange,0,"ndis5"
+HKR,Ndi\Interfaces,LowerRange,0,"ethernet"
+
+[MesonDwmac_CopyFiles]
+mesong12dwmac.sys
+
+[MesonDwmac_Inst.NT.Services]
+AddService=mesong12dwmac,0x00000002,MesonDwmac_Service
+
+[MesonDwmac_Service]
+DisplayName=%MesonDwmac.ServiceDesc%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\mesong12dwmac.sys
+LoadOrderGroup=NDIS
+
+[SourceDisksNames]
+1=%DiskName%,,,
+
+[SourceDisksFiles]
+mesong12dwmac.sys=1
+
+[Strings]
+LiberNT="LiberNT Project"
+Manufacturer="Amlogic"
+DiskName="LiberNT Amlogic Ethernet Driver Disk"
+MesonDwmac.DeviceDesc="Amlogic Meson G12A/SM1 Gigabit Ethernet Controller"
+MesonDwmac.ServiceDesc="Amlogic Meson DWMAC Ethernet Miniport"
