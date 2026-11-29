@@ -1000,7 +1000,6 @@ SoftGpuRootLoaderShadowStart(
     RtlZeroMemory(&FrameBuffer, sizeof(FrameBuffer));
     if (GetInfo == NULL || HasValid == NULL || !HasValid() || !GetInfo(&FrameBuffer) ||
         FrameBuffer.PixelFormat != SOFTGPU_DISPLAY_BYTES_PER_PIXEL * 8 ||
-        (FrameBuffer.RedMask == 0x00FF0000 && FrameBuffer.GreenMask == 0x0000FF00 && FrameBuffer.BlueMask == 0x000000FF) ||
         !SoftGpuRootMaskField(FrameBuffer.RedMask, &Fields[0], &Fields[1]) ||
         !SoftGpuRootMaskField(FrameBuffer.GreenMask, &Fields[2], &Fields[3]) ||
         !SoftGpuRootMaskField(FrameBuffer.BlueMask, &Fields[4], &Fields[5]) ||
