@@ -43,6 +43,11 @@ if [ "${ROSBE_DOCKER_ACTIVE:-0}" = "1" ]; then
 	ROSBE_ROOT="/opt/rosbe"
 	ROSBE_SKIP_HOST_CHECK=1
 	ROSBE_OUTPUT_SUFFIX="-docker"
+elif [ -n "${ROSBE_ROOT:-}" ]; then
+	if [ ! -d "$ROSBE_ROOT/llvm" ] && [ ! -d "$ROSBE_ROOT/mingw-gcc" ]; then
+		fail "ROSBE_ROOT does not contain a RosBE toolchain: $ROSBE_ROOT"
+	fi
+	ROSBE_SKIP_HOST_CHECK=0
 elif [ -d "$HOME/.local/opt/rosbe/llvm" ] || [ -d "$HOME/.local/opt/rosbe/mingw-gcc" ]; then
 	ROSBE_ROOT="$HOME/.local/opt/rosbe"
 	ROSBE_SKIP_HOST_CHECK=0
