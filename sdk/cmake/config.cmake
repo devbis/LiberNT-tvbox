@@ -210,6 +210,8 @@ cmake_dependent_option(MESA_LLVMPIPE_FROM_SOURCE
                        "ARCH STREQUAL amd64 OR ARCH STREQUAL arm64 OR ARCH STREQUAL i386 OR ARCH STREQUAL riscv64;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC" OFF)
 set(ENABLE_MESA_LLVMPIPE ${MESA_LLVMPIPE_FROM_SOURCE})
 
+option(ENABLE_MESA_PANFROST "Build the Panfrost Mali-G31 Direct3D 10 UMD (arm64, needs VONTAR_X3_SUPPORT). Experimental, not run on hardware." OFF)
+
 option(ENABLE_LNTWEB "Whether to build lntweb.dll, the HTML, CSS and JavaScript view of the web browser
 (litehtml and QuickJS). Clang builds only; CI turns it on for its clang release builds." OFF)
 

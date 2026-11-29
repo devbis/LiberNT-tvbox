@@ -64,6 +64,12 @@ CONST SOFTGPUUM_BACKEND *APIENTRY SoftGpuUmGetBackend(VOID);
 VOID *APIENTRY SoftGpuUmGetBackendContext(HANDLE Device);
 
 HRESULT APIENTRY
+SoftGpuUmGetRuntime(HANDLE Device,
+                    HANDLE *RuntimeAdapter,
+                    HANDLE *RuntimeDevice,
+                    CONST D3DDDI_DEVICECALLBACKS **Callbacks);
+
+HRESULT APIENTRY
 SoftGpuUmMapResource(HANDLE Device,
                      HANDLE Resource,
                      UINT SubResourceIndex,
