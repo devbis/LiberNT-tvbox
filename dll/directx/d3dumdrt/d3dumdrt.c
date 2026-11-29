@@ -519,6 +519,7 @@ static HRESULT D3DUmdRtStatusToHresult(NTSTATUS Status)
         case STATUS_NOT_SUPPORTED:
             return E_NOTIMPL;
         case STATUS_DEVICE_BUSY:
+        case STATUS_GRAPHICS_ALLOCATION_BUSY:
             return DXGI_DDI_ERR_WASSTILLDRAWING;
         case STATUS_ACCESS_DENIED:
             return (HRESULT)0x8876086AL;

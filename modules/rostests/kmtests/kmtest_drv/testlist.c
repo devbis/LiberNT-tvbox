@@ -51,6 +51,7 @@ KMT_TESTFUNC Test_DxgkContextSync;
 KMT_TESTFUNC Test_DxgkPresentQueue;
 KMT_TESTFUNC Test_DxgkVsyncPower;
 KMT_TESTFUNC Test_Rpi5Vc4Pointer;
+KMT_TESTFUNC Test_MaliPgt;
 KMT_TESTFUNC Test_DxgkSyncWait;
 KMT_TESTFUNC Test_DxgkTrackedWork;
 KMT_TESTFUNC Test_DxgkVidMmDestroy;
@@ -617,6 +618,7 @@ const KMT_TEST TestList[] =
     { "DxgkPresentQueue",                  Test_DxgkPresentQueue },
     { "DxgkVsyncPower",                    Test_DxgkVsyncPower },
     { "Rpi5Vc4Pointer",                    Test_Rpi5Vc4Pointer },
+    { "MaliPgt",                           Test_MaliPgt },
     { "DxgkSyncWait",                      Test_DxgkSyncWait },
     { "DxgkTrackedWork",                   Test_DxgkTrackedWork },
     { "DxgkVidMmDestroy",                  Test_DxgkVidMmDestroy },

@@ -122,6 +122,8 @@ list(APPEND KMTEST_DRV_SOURCE
     directx/DxgkPresentQueue.c
     directx/DxgkVsyncPower.c
     directx/Rpi5Vc4Pointer.c
+    directx/MaliPgt.c
+    ${REACTOS_SOURCE_DIR}/drivers/directx/mali-g31/mali_pgt.c
     directx/DxgkSyncWait.c
     directx/DxgkTrackedWork.c
     directx/DxgkVidMmDestroy.c

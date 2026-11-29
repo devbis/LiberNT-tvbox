@@ -1394,6 +1394,23 @@ SoftGpuUmGetBackendContext(
 }
 
 HRESULT APIENTRY
+SoftGpuUmGetRuntime(
+    HANDLE hDevice,
+    HANDLE *hRuntimeAdapter,
+    HANDLE *hRuntimeDevice,
+    CONST D3DDDI_DEVICECALLBACKS **Callbacks)
+{
+    PSOFTGPUUM_DEVICE Device = SoftGpuUmDevice(hDevice);
+
+    if (Device == NULL || hRuntimeAdapter == NULL || hRuntimeDevice == NULL || Callbacks == NULL)
+        return E_INVALIDARG;
+    *hRuntimeAdapter = Device->Adapter->hRuntimeAdapter;
+    *hRuntimeDevice = Device->hRuntimeDevice;
+    *Callbacks = &Device->Callbacks;
+    return S_OK;
+}
+
+HRESULT APIENTRY
 SoftGpuUmMapResource(
     HANDLE hDevice,
     HANDLE hResource,

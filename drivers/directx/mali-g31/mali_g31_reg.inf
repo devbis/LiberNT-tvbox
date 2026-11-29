@@ -1,0 +1,16 @@
+; PROJECT:     LiberNT Mali-G31 WDDM miniport
+; LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+; COPYRIGHT:   Copyright 2026 LiberNT contributors
+
+[AddReg]
+HKLM,"SYSTEM\CurrentControlSet\Services\mali_g31","ErrorControl",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Services\mali_g31","Group",0x00000000,"Video"
+HKLM,"SYSTEM\CurrentControlSet\Services\mali_g31","ImagePath",0x00020000,"system32\drivers\mali_g31.sys"
+HKLM,"SYSTEM\CurrentControlSet\Services\mali_g31","Start",0x00010001,0x00000003
+HKLM,"SYSTEM\CurrentControlSet\Services\mali_g31","Type",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\mali_g31","UserModeDriverName",0x00010000,"softgpuum.dll","malid3d.dll","malid3d.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\mali_g31","UserModeDriverNameWow",0x00010000,"softgpuum.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\mali_g31\Video","Service",0x00000000,"mali_g31"
+HKLM,"SYSTEM\CurrentControlSet\Services\mali_g31\Device0","InstalledDisplayDrivers",0x00010000,"framebuf"
+HKLM,"SYSTEM\CurrentControlSet\Services\mali_g31\Device0","Device Description",0x00000000,"Arm Mali-G31 GPU (WDDM)"
+HKLM,"SYSTEM\CurrentControlSet\Services\mali_g31\Device0","VgaCompatible",0x00010001,0x00000000
