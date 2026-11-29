@@ -31,6 +31,10 @@ typedef struct _FDT_DRIVER_TREE
 #define FdtDriverIoPrint(Io, ...) ((Io)->Print(__VA_ARGS__))
 #define FdtDriverPrint(Tree, ...) FdtDriverIoPrint((Tree)->Io, __VA_ARGS__)
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 PCFDT_DRIVER_IO
 NTAPI
 FdtDriverGetSystemIo(VOID);
@@ -108,3 +112,7 @@ FdtDriverFindRegIndex(
     _In_ PFDT_DRIVER_TREE Tree,
     _In_ ULONG Node,
     _In_z_ PCSTR Name);
+
+#ifdef __cplusplus
+}
+#endif
