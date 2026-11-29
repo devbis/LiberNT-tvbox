@@ -1812,7 +1812,8 @@ CywPcieBuildNvram(
                            Pcie->MacAddress[0], Pcie->MacAddress[1], Pcie->MacAddress[2],
                            Pcie->MacAddress[3], Pcie->MacAddress[4], Pcie->MacAddress[5]);
     }
-    Status = CywStripNvram(Raw, RawSize, MacEntry[0] ? MacEntry : NULL, &Stripped, &Length);
+    Status = CywStripNvram(Raw, RawSize, MacEntry[0] ? MacEntry : NULL,
+                           FALSE, &Stripped, &Length);
     if (!NT_SUCCESS(Status))
     {
         return Status;

@@ -35,3 +35,25 @@ foreach(_cyw_notice LICENCE.broadcom_bcm43xx LICENCE.cypress WHENCE)
     add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/fw/${_cyw_notice}
         DESTINATION reactos/system32/drivers/brcm NO_CAB FOR all)
 endforeach()
+
+if(BRCM4339_FIRMWARE)
+    add_cd_file(FILE "${BRCM4339_FIRMWARE}"
+                DESTINATION reactos/system32/drivers/brcm
+                NO_CAB
+                NAME_ON_CD brcmfmac4339-sdio.bin
+                FOR all)
+endif()
+if(BRCM4339_LICENSE)
+    add_cd_file(FILE "${BRCM4339_LICENSE}"
+                DESTINATION reactos/system32/drivers/brcm
+                NO_CAB
+                NAME_ON_CD LICENCE.broadcom_bcm43xx
+                FOR all)
+endif()
+if(BRCM4339_NVRAM)
+    add_cd_file(FILE "${BRCM4339_NVRAM}"
+                DESTINATION reactos/system32/drivers/brcm
+                NO_CAB
+                NAME_ON_CD brcmfmac4339-sdio.txt
+                FOR all)
+endif()

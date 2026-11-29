@@ -96,6 +96,26 @@
 #define MESON_DATA_TIMEOUT_MS           4096UL
 #define MESON_POLL_INTERVAL_US          10UL
 
+#define MESON_PWM_A                     0x00
+#define MESON_PWM_MISC_AB               0x08
+#define MESON_PWM_COUNT_MASK            0x0000FFFFUL
+#define MESON_PWM_A_ENABLE              (1UL << 0)
+#define MESON_PWM_A_CLOCK_SELECT_MASK   (0x3UL << 4)
+#define MESON_PWM_A_CLOCK_DIVIDER_MASK  (0x7FUL << 8)
+#define MESON_PWM_A_CLOCK_ENABLE        (1UL << 15)
+#define MESON_G12A_GPIOX_FIRST           65UL
+#define MESON_G12A_GPIOX_COUNT           20UL
+#define MESON_G12A_BOOT_FIRST            25UL
+#define MESON_G12A_EMMC_D0_FIRST         MESON_G12A_BOOT_FIRST
+#define MESON_G12A_EMMC_CLK_PIN          (MESON_G12A_BOOT_FIRST + 8)
+#define MESON_G12A_EMMC_CMD_PIN          (MESON_G12A_BOOT_FIRST + 10)
+#define MESON_G12A_EMMC_DS_PIN           (MESON_G12A_BOOT_FIRST + 13)
+#define MESON_G12A_EMMC_FUNCTION         1UL
+#define MESON_G12A_PWM_E_PIN             (MESON_G12A_GPIOX_FIRST + 16)
+#define MESON_G12A_PWM_E_FUNCTION        1UL
+#define MESON_G12A_SDIO_FUNCTION         1UL
+#define MESON_G12A_GPIO_FUNCTION         0UL
+
 typedef struct _SDBUS_MESON_EXTENSION
 {
     SDBUS_HARDWARE_EXTENSION Header;
@@ -122,6 +142,28 @@ typedef struct _SDBUS_MESON_EXTENSION
     PVOID ResetRegisters;
     ULONG ResetRegisterLength;
     ULONG ResetId;
+    BOOLEAN WifiPowerSequencePresent;
+    BOOLEAN WifiPowerSequenceStarted;
+    BOOLEAN WifiResetActiveLow;
+    BOOLEAN WifiClockPresent;
+    ULONG WifiResetPin;
+    BOOLEAN EmmcResetSequencePresent;
+    BOOLEAN EmmcResetActiveLow;
+    ULONG EmmcResetPin;
+    ULONG WifiClockSourceHz;
+    ULONG WifiClockPeriodNs;
+    PVOID GpioRegisters;
+    ULONG GpioRegisterLength;
+    PVOID PullRegisters;
+    ULONG PullRegisterLength;
+    PVOID PullEnableRegisters;
+    ULONG PullEnableRegisterLength;
+    PVOID MuxRegisters;
+    ULONG MuxRegisterLength;
+    PVOID DriveStrengthRegisters;
+    ULONG DriveStrengthRegisterLength;
+    PVOID WifiPwmRegisters;
+    ULONG WifiPwmRegisterLength;
 } SDBUS_MESON_EXTENSION, *PSDBUS_MESON_EXTENSION;
 
 static ULONG
@@ -361,6 +403,852 @@ MesonMapResetProvider(
     return STATUS_SUCCESS;
 }
 
+typedef struct _MESON_G12A_GPIO_BANK
+{
+    ULONG FirstPin;
+    ULONG PinCount;
+    ULONG PullEnableRegister;
+    ULONG PullRegister;
+    ULONG DirectionRegister;
+    ULONG OutputRegister;
+    ULONG PinMuxRegister;
+    ULONG DriveStrengthRegister;
+} MESON_G12A_GPIO_BANK, *PMESON_G12A_GPIO_BANK;
+
+static const MESON_G12A_GPIO_BANK MesonG12aGpioBanks[] =
+{
+    { 0, 16, 4, 4, 12, 13, 6, 5 },
+    { 16, 9, 3, 3, 9, 10, 11, 4 },
+    { 25, 16, 0, 0, 0, 1, 0, 0 },
+    { 41, 8, 1, 1, 3, 4, 9, 1 },
+    { 49, 16, 5, 5, 16, 17, 13, 6 },
+    { MESON_G12A_GPIOX_FIRST, MESON_G12A_GPIOX_COUNT, 2, 2, 6, 7, 3, 2 }
+};
+
+static const MESON_G12A_GPIO_BANK *
+MesonFindG12aGpioBank(_In_ ULONG Pin);
+
+static BOOLEAN
+MesonStringEquals(
+    _In_reads_bytes_(Length) const CHAR *Value,
+    _In_ ULONG Length,
+    _In_z_ PCSTR Expected)
+{
+    SIZE_T ExpectedLength = strlen(Expected);
+
+    return Length == ExpectedLength && memcmp(Value, Expected, Length) == 0;
+}
+
+static BOOLEAN
+MesonNodeUsesPinGroup(
+    _In_ PFDT_DRIVER_TREE Tree,
+    _In_ ULONG Node,
+    _In_z_ PCSTR FunctionName,
+    _In_z_ PCSTR GroupName)
+{
+    const UCHAR *Pinctrl, *Function, *Groups;
+    ULONG Length, FunctionLength, GroupsLength, NodeIndex, GroupNode, Child, Cursor, EntryLength;
+
+    Pinctrl = FdtGetProperty(&Tree->Fdt, Node, "pinctrl-0", &Length);
+    if (Pinctrl == NULL || Length == 0 || Length % sizeof(ULONG) != 0)
+    {
+        return FALSE;
+    }
+
+    for (NodeIndex = 0; NodeIndex < Length; NodeIndex += sizeof(ULONG))
+    {
+        GroupNode = FdtDriverFindPhandle(Tree, FdtReadBigEndian32(Pinctrl + NodeIndex));
+        if (GroupNode == FDT_NO_NODE)
+        {
+            return FALSE;
+        }
+        for (Child = FdtFirstChild(&Tree->Fdt, GroupNode);
+             Child != FDT_NO_NODE;
+             Child = FdtNextSibling(&Tree->Fdt, Child))
+        {
+            Function = FdtGetProperty(&Tree->Fdt, Child, "function", &FunctionLength);
+            Groups = FdtGetProperty(&Tree->Fdt, Child, "groups", &GroupsLength);
+            if (Function == NULL || Groups == NULL ||
+                !FdtStringListContains(Function, FunctionLength, FunctionName))
+            {
+                continue;
+            }
+
+            Cursor = 0;
+            for (;;)
+            {
+                const CHAR *Group;
+
+                Group = FdtNextString(Groups, GroupsLength, &Cursor, &EntryLength);
+                if (Group == NULL)
+                {
+                    break;
+                }
+                if (MesonStringEquals(Group, EntryLength, GroupName))
+                {
+                    return TRUE;
+                }
+            }
+        }
+    }
+    return FALSE;
+}
+
+static NTSTATUS
+MesonMapRegisterIndex(
+    _In_ PFDT_DRIVER_TREE Tree,
+    _In_ ULONG Node,
+    _In_ ULONG Index,
+    _Out_ PVOID *Registers,
+    _Out_ PULONG RegisterLength)
+{
+    ULONG64 Address, Size;
+
+    *Registers = NULL;
+    *RegisterLength = 0;
+    if (!FdtDriverReadReg(Tree, Node, Index, &Address, &Size) ||
+        Size < sizeof(ULONG) || Size > MAXULONG)
+    {
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+
+    *Registers = MmMapIoSpace((PHYSICAL_ADDRESS){ .QuadPart = Address },
+                              (ULONG)Size,
+                              MmNonCached);
+    if (*Registers == NULL)
+    {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    *RegisterLength = (ULONG)Size;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+MesonMapNamedRegister(
+    _In_ PFDT_DRIVER_TREE Tree,
+    _In_ ULONG Node,
+    _In_z_ PCSTR Name,
+    _Out_ PVOID *Registers,
+    _Out_ PULONG RegisterLength)
+{
+    ULONG Index = FdtDriverFindRegIndex(Tree, Node, Name);
+
+    if (Index == MAXULONG)
+    {
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+    return MesonMapRegisterIndex(Tree, Node, Index, Registers, RegisterLength);
+}
+
+static VOID
+MesonUnmapGpioRegisters(_In_ PSDBUS_MESON_EXTENSION Extension)
+{
+    if (Extension->GpioRegisters != NULL)
+    {
+        MmUnmapIoSpace(Extension->GpioRegisters, Extension->GpioRegisterLength);
+        Extension->GpioRegisters = NULL;
+    }
+    if (Extension->PullRegisters != NULL)
+    {
+        MmUnmapIoSpace(Extension->PullRegisters, Extension->PullRegisterLength);
+        Extension->PullRegisters = NULL;
+    }
+    if (Extension->PullEnableRegisters != NULL)
+    {
+        MmUnmapIoSpace(Extension->PullEnableRegisters, Extension->PullEnableRegisterLength);
+        Extension->PullEnableRegisters = NULL;
+    }
+    if (Extension->MuxRegisters != NULL)
+    {
+        MmUnmapIoSpace(Extension->MuxRegisters, Extension->MuxRegisterLength);
+        Extension->MuxRegisters = NULL;
+    }
+    if (Extension->DriveStrengthRegisters != NULL)
+    {
+        MmUnmapIoSpace(Extension->DriveStrengthRegisters,
+                       Extension->DriveStrengthRegisterLength);
+        Extension->DriveStrengthRegisters = NULL;
+    }
+    if (Extension->WifiPwmRegisters != NULL)
+    {
+        MmUnmapIoSpace(Extension->WifiPwmRegisters, Extension->WifiPwmRegisterLength);
+        Extension->WifiPwmRegisters = NULL;
+    }
+}
+
+static NTSTATUS
+MesonParseSdioPinConfiguration(_In_ PFDT_DRIVER_TREE Tree)
+{
+    static const PCSTR SdioGroups[] =
+    {
+        "sdio_d0", "sdio_d1", "sdio_d2", "sdio_d3", "sdio_clk", "sdio_cmd"
+    };
+    const UCHAR *Pinctrl, *Groups, *Function;
+    ULONG Length, GroupLength, FunctionLength, Cursor, Seen = 0;
+    ULONG NodeIndex, GroupNode, Child;
+
+    Pinctrl = FdtGetProperty(&Tree->Fdt, Tree->Node, "pinctrl-0", &Length);
+    if (Pinctrl == NULL || Length == 0 || Length % sizeof(ULONG) != 0)
+    {
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+
+    for (NodeIndex = 0; NodeIndex < Length; NodeIndex += sizeof(ULONG))
+    {
+        GroupNode = FdtDriverFindPhandle(Tree, FdtReadBigEndian32(Pinctrl + NodeIndex));
+        if (GroupNode == FDT_NO_NODE)
+        {
+            return STATUS_DEVICE_CONFIGURATION_ERROR;
+        }
+
+        for (Child = FdtFirstChild(&Tree->Fdt, GroupNode);
+             Child != FDT_NO_NODE;
+             Child = FdtNextSibling(&Tree->Fdt, Child))
+        {
+            Function = FdtGetProperty(&Tree->Fdt, Child, "function", &FunctionLength);
+            if (Function == NULL ||
+                !FdtStringListContains(Function, FunctionLength, "sdio"))
+            {
+                continue;
+            }
+
+            Groups = FdtGetProperty(&Tree->Fdt, Child, "groups", &GroupLength);
+            if (Groups == NULL)
+            {
+                return STATUS_DEVICE_CONFIGURATION_ERROR;
+            }
+
+            Cursor = 0;
+            for (;;)
+            {
+                const CHAR *Group;
+                ULONG EntryLength;
+                ULONG Index;
+
+                Group = FdtNextString(Groups, GroupLength, &Cursor, &EntryLength);
+                if (Group == NULL)
+                {
+                    break;
+                }
+                for (Index = 0; Index < RTL_NUMBER_OF(SdioGroups); ++Index)
+                {
+                    if (MesonStringEquals(Group, EntryLength, SdioGroups[Index]))
+                    {
+                        Seen |= 1UL << Index;
+                        break;
+                    }
+                }
+                if (Index == RTL_NUMBER_OF(SdioGroups))
+                {
+                    return STATUS_NOT_SUPPORTED;
+                }
+            }
+        }
+    }
+
+    return Seen == ((1UL << RTL_NUMBER_OF(SdioGroups)) - 1) ?
+           STATUS_SUCCESS : STATUS_DEVICE_CONFIGURATION_ERROR;
+}
+
+static NTSTATUS
+MesonMapWifiClock(
+    _In_ PFDT_DRIVER_TREE Tree,
+    _In_ ULONG ClockNode,
+    _In_ PSDBUS_MESON_EXTENSION Extension)
+{
+    const UCHAR *Pwms, *Clocks;
+    const VOID *Compatible;
+    ULONG Length, PwmProvider, PwmCells, ClockProvider, ClockCells;
+    ULONG PwmChannel, PwmPeriodNs, PwmFlags, ClockFrequency;
+    ULONG FixedClockNode;
+
+    Compatible = FdtGetProperty(&Tree->Fdt, ClockNode, "compatible", &Length);
+    if (Compatible == NULL || !FdtStringListContains(Compatible, Length, "pwm-clock") ||
+        !FdtReadU32(&Tree->Fdt, ClockNode, "clock-frequency", &ClockFrequency) ||
+        ClockFrequency == 0)
+    {
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+
+    Pwms = FdtGetProperty(&Tree->Fdt, ClockNode, "pwms", &Length);
+    if (Pwms == NULL || Length != 4 * sizeof(ULONG))
+    {
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+    PwmProvider = FdtDriverFindPhandle(Tree, FdtReadBigEndian32(Pwms));
+    if (PwmProvider == FDT_NO_NODE ||
+        !FdtReadU32(&Tree->Fdt, PwmProvider, "#pwm-cells", &PwmCells) || PwmCells != 3)
+    {
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+
+    PwmChannel = FdtReadBigEndian32(Pwms + sizeof(ULONG));
+    PwmPeriodNs = FdtReadBigEndian32(Pwms + 2 * sizeof(ULONG));
+    PwmFlags = FdtReadBigEndian32(Pwms + 3 * sizeof(ULONG));
+    if (PwmChannel != 0 || PwmPeriodNs == 0 || PwmFlags != 0)
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+
+    Compatible = FdtGetProperty(&Tree->Fdt, PwmProvider, "compatible", &Length);
+    if (Compatible == NULL ||
+        (!FdtStringListContains(Compatible, Length, "amlogic,meson-g12-pwm-v2") &&
+         !FdtStringListContains(Compatible, Length, "amlogic,meson8-pwm-v2")))
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+    if (!MesonNodeUsesPinGroup(Tree, PwmProvider, "pwm_e", "pwm_e"))
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+
+    Clocks = FdtGetProperty(&Tree->Fdt, PwmProvider, "clocks", &Length);
+    if (Clocks == NULL || Length < sizeof(ULONG))
+    {
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+    ClockProvider = FdtReadBigEndian32(Clocks);
+    FixedClockNode = FdtDriverFindPhandle(Tree, ClockProvider);
+    if (FixedClockNode == FDT_NO_NODE ||
+        !FdtReadU32(&Tree->Fdt, FixedClockNode, "#clock-cells", &ClockCells) || ClockCells != 0 ||
+        !FdtReadU32(&Tree->Fdt, FixedClockNode, "clock-frequency", &Extension->WifiClockSourceHz) ||
+        Extension->WifiClockSourceHz == 0)
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+
+    Compatible = FdtGetProperty(&Tree->Fdt, FixedClockNode, "compatible", &Length);
+    if (Compatible == NULL || !FdtStringListContains(Compatible, Length, "fixed-clock"))
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+
+    Extension->WifiClockPeriodNs = PwmPeriodNs;
+    return MesonMapRegisterIndex(Tree,
+                                 PwmProvider,
+                                 0,
+                                 &Extension->WifiPwmRegisters,
+                                 &Extension->WifiPwmRegisterLength);
+}
+
+static NTSTATUS
+MesonValidateEmmcPinConfiguration(_In_ PFDT_DRIVER_TREE Tree)
+{
+    static const PCSTR EmmcGroups[] =
+    {
+        "emmc_cmd", "emmc_clk",
+        "emmc_nand_d0", "emmc_nand_d1", "emmc_nand_d2", "emmc_nand_d3",
+        "emmc_nand_d4", "emmc_nand_d5", "emmc_nand_d6", "emmc_nand_d7",
+        "emmc_nand_ds"
+    };
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(EmmcGroups); ++Index)
+    {
+        if (!MesonNodeUsesPinGroup(Tree, Tree->Node, "emmc", EmmcGroups[Index]))
+        {
+            return STATUS_DEVICE_CONFIGURATION_ERROR;
+        }
+    }
+
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+MesonMapPowerSequence(
+    _In_ PFDT_DRIVER_TREE Tree,
+    _In_ PSDBUS_MESON_EXTENSION Extension)
+{
+    const UCHAR *PwrseqProperty, *ResetGpios, *Clocks, *ClockNames;
+    const VOID *Compatible;
+    ULONG Length, PwrseqNode, GpioProvider, GpioCellCount;
+    ULONG Pin, Flags, PinController, RegLength;
+    ULONG ClockNode;
+    BOOLEAN IsSimpleSequence, IsEmmcSequence;
+    NTSTATUS Status;
+
+    PwrseqProperty = FdtGetProperty(&Tree->Fdt, Tree->Node, "mmc-pwrseq", &Length);
+    if (PwrseqProperty == NULL)
+    {
+        return STATUS_SUCCESS;
+    }
+    if (Length != sizeof(ULONG))
+    {
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+
+    PwrseqNode = FdtDriverFindPhandle(Tree, FdtReadBigEndian32(PwrseqProperty));
+    Compatible = PwrseqNode == FDT_NO_NODE ? NULL :
+                 FdtGetProperty(&Tree->Fdt, PwrseqNode, "compatible", &Length);
+    if (PwrseqNode == FDT_NO_NODE || Compatible == NULL)
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+    IsSimpleSequence = FdtStringListContains(Compatible, Length, "mmc-pwrseq-simple");
+    IsEmmcSequence = FdtStringListContains(Compatible, Length, "mmc-pwrseq-emmc");
+    if (!IsSimpleSequence && !IsEmmcSequence)
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+
+    ResetGpios = FdtGetProperty(&Tree->Fdt, PwrseqNode, "reset-gpios", &Length);
+    if (ResetGpios == NULL || Length < sizeof(ULONG))
+    {
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+    GpioProvider = FdtDriverFindPhandle(Tree, FdtReadBigEndian32(ResetGpios));
+    if (GpioProvider == FDT_NO_NODE ||
+        !FdtReadU32(&Tree->Fdt, GpioProvider, "#gpio-cells", &GpioCellCount) ||
+        GpioCellCount != 2 || Length != (GpioCellCount + 1) * sizeof(ULONG))
+    {
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+
+    Pin = FdtReadBigEndian32(ResetGpios + sizeof(ULONG));
+    Flags = FdtReadBigEndian32(ResetGpios + 2 * sizeof(ULONG));
+    if (MesonFindG12aGpioBank(Pin) == NULL ||
+        (Flags & ~1UL) != 0 ||
+        (Pin >= MESON_G12A_GPIOX_FIRST &&
+         Pin < MESON_G12A_GPIOX_FIRST + 6) ||
+        Pin == MESON_G12A_PWM_E_PIN)
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+    PinController = FdtDriverFindParentNode(Tree, GpioProvider);
+    Compatible = PinController == FDT_NO_NODE ? NULL :
+                 FdtGetProperty(&Tree->Fdt, PinController, "compatible", &Length);
+    if (Compatible == NULL ||
+        !FdtStringListContains(Compatible, Length, "amlogic,meson-g12a-periphs-pinctrl"))
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+
+    if (IsSimpleSequence)
+    {
+        Extension->WifiResetPin = Pin;
+        Extension->WifiResetActiveLow = (Flags & 1) != 0;
+
+        Status = MesonParseSdioPinConfiguration(Tree);
+        if (!NT_SUCCESS(Status))
+        {
+            return Status;
+        }
+    }
+    else
+    {
+        Status = MesonValidateEmmcPinConfiguration(Tree);
+        if (!NT_SUCCESS(Status))
+        {
+            return Status;
+        }
+        Extension->EmmcResetPin = Pin;
+        Extension->EmmcResetActiveLow = (Flags & 1) != 0;
+    }
+
+    Status = MesonMapNamedRegister(Tree, GpioProvider, "gpio",
+                                   &Extension->GpioRegisters,
+                                   &Extension->GpioRegisterLength);
+    if (!NT_SUCCESS(Status)) goto Failure;
+    Status = MesonMapNamedRegister(Tree, GpioProvider, "pull",
+                                   &Extension->PullRegisters,
+                                   &Extension->PullRegisterLength);
+    if (!NT_SUCCESS(Status)) goto Failure;
+    Status = MesonMapNamedRegister(Tree, GpioProvider, "pull-enable",
+                                   &Extension->PullEnableRegisters,
+                                   &Extension->PullEnableRegisterLength);
+    if (!NT_SUCCESS(Status)) goto Failure;
+    Status = MesonMapNamedRegister(Tree, GpioProvider, "mux",
+                                   &Extension->MuxRegisters,
+                                   &Extension->MuxRegisterLength);
+    if (!NT_SUCCESS(Status)) goto Failure;
+    Status = MesonMapNamedRegister(Tree, GpioProvider, "ds",
+                                   &Extension->DriveStrengthRegisters,
+                                   &Extension->DriveStrengthRegisterLength);
+    if (!NT_SUCCESS(Status)) goto Failure;
+
+    if (IsEmmcSequence)
+    {
+        Extension->EmmcResetSequencePresent = TRUE;
+        return STATUS_SUCCESS;
+    }
+
+    Clocks = FdtGetProperty(&Tree->Fdt, PwrseqNode, "clocks", &Length);
+    if (Clocks != NULL)
+    {
+        ClockNames = FdtGetProperty(&Tree->Fdt, PwrseqNode, "clock-names", &RegLength);
+        if (Length != sizeof(ULONG) || ClockNames == NULL ||
+            !FdtStringListContains(ClockNames, RegLength, "ext_clock"))
+        {
+            Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+            goto Failure;
+        }
+
+        ClockNode = FdtDriverFindPhandle(Tree, FdtReadBigEndian32(Clocks));
+        if (ClockNode == FDT_NO_NODE)
+        {
+            Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+            goto Failure;
+        }
+        Status = MesonMapWifiClock(Tree, ClockNode, Extension);
+        if (!NT_SUCCESS(Status)) goto Failure;
+        Extension->WifiClockPresent = TRUE;
+    }
+
+    Extension->WifiPowerSequencePresent = TRUE;
+    return STATUS_SUCCESS;
+
+Failure:
+    MesonUnmapGpioRegisters(Extension);
+    return Status;
+}
+
+static const MESON_G12A_GPIO_BANK *
+MesonFindG12aGpioBank(_In_ ULONG Pin)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(MesonG12aGpioBanks); ++Index)
+    {
+        if (Pin >= MesonG12aGpioBanks[Index].FirstPin &&
+            Pin - MesonG12aGpioBanks[Index].FirstPin < MesonG12aGpioBanks[Index].PinCount)
+        {
+            return &MesonG12aGpioBanks[Index];
+        }
+    }
+    return NULL;
+}
+
+static NTSTATUS
+MesonUpdateRegisterField(
+    _In_ PVOID Registers,
+    _In_ ULONG RegisterLength,
+    _In_ ULONG Offset,
+    _In_ ULONG Mask,
+    _In_ ULONG Value)
+{
+    ULONG CurrentValue;
+
+    if (Registers == NULL || Offset > RegisterLength ||
+        RegisterLength - Offset < sizeof(ULONG))
+    {
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+
+    CurrentValue = READ_REGISTER_ULONG((PULONG)((PUCHAR)Registers + Offset));
+    WRITE_REGISTER_ULONG((PULONG)((PUCHAR)Registers + Offset),
+                         (CurrentValue & ~Mask) | (Value & Mask));
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+MesonG12aSetPinMux(
+    _In_ PSDBUS_MESON_EXTENSION Extension,
+    _In_ ULONG Pin,
+    _In_ ULONG Function)
+{
+    const MESON_G12A_GPIO_BANK *Bank = MesonFindG12aGpioBank(Pin);
+    ULONG RelativePin, Shift, Register;
+
+    if (Bank == NULL)
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+    RelativePin = Pin - Bank->FirstPin;
+    Register = Bank->PinMuxRegister + RelativePin / 8;
+    Shift = (RelativePin % 8) * 4;
+    return MesonUpdateRegisterField(Extension->MuxRegisters,
+                                    Extension->MuxRegisterLength,
+                                    Register * sizeof(ULONG),
+                                    0xFUL << Shift,
+                                    Function << Shift);
+}
+
+static NTSTATUS
+MesonG12aSetPinPull(
+    _In_ PSDBUS_MESON_EXTENSION Extension,
+    _In_ ULONG Pin,
+    _In_ BOOLEAN Enable,
+    _In_ BOOLEAN PullUp)
+{
+    const MESON_G12A_GPIO_BANK *Bank = MesonFindG12aGpioBank(Pin);
+    ULONG RelativePin, Mask;
+    NTSTATUS Status;
+
+    if (Bank == NULL)
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+    RelativePin = Pin - Bank->FirstPin;
+    Mask = 1UL << (RelativePin % 32);
+    if (Enable)
+    {
+        Status = MesonUpdateRegisterField(Extension->PullRegisters,
+                                          Extension->PullRegisterLength,
+                                          (Bank->PullRegister + RelativePin / 32) * sizeof(ULONG),
+                                          Mask,
+                                          PullUp ? Mask : 0);
+        if (!NT_SUCCESS(Status))
+        {
+            return Status;
+        }
+    }
+
+    return MesonUpdateRegisterField(Extension->PullEnableRegisters,
+                                    Extension->PullEnableRegisterLength,
+                                    (Bank->PullEnableRegister + RelativePin / 32) * sizeof(ULONG),
+                                    Mask,
+                                    Enable ? Mask : 0);
+}
+
+static NTSTATUS
+MesonG12aSetPinDriveStrength(
+    _In_ PSDBUS_MESON_EXTENSION Extension,
+    _In_ ULONG Pin,
+    _In_ ULONG Strength)
+{
+    const MESON_G12A_GPIO_BANK *Bank = MesonFindG12aGpioBank(Pin);
+    ULONG RelativePin, Bit, Register;
+
+    if (Bank == NULL || Strength > 3)
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+    RelativePin = Pin - Bank->FirstPin;
+    Bit = (RelativePin * 2) % 32;
+    Register = Bank->DriveStrengthRegister + (RelativePin * 2) / 32;
+    return MesonUpdateRegisterField(Extension->DriveStrengthRegisters,
+                                    Extension->DriveStrengthRegisterLength,
+                                    Register * sizeof(ULONG),
+                                    0x3UL << Bit,
+                                    Strength << Bit);
+}
+
+static NTSTATUS
+MesonG12aSetPinOutput(
+    _In_ PSDBUS_MESON_EXTENSION Extension,
+    _In_ ULONG Pin,
+    _In_ BOOLEAN High)
+{
+    const MESON_G12A_GPIO_BANK *Bank = MesonFindG12aGpioBank(Pin);
+    ULONG RelativePin, Mask;
+    NTSTATUS Status;
+
+    if (Bank == NULL)
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+    RelativePin = Pin - Bank->FirstPin;
+    Mask = 1UL << (RelativePin % 32);
+    Status = MesonUpdateRegisterField(Extension->GpioRegisters,
+                                      Extension->GpioRegisterLength,
+                                      (Bank->OutputRegister + RelativePin / 32) * sizeof(ULONG),
+                                      Mask,
+                                      High ? Mask : 0);
+    if (!NT_SUCCESS(Status))
+    {
+        return Status;
+    }
+
+    return MesonUpdateRegisterField(Extension->GpioRegisters,
+                                    Extension->GpioRegisterLength,
+                                    (Bank->DirectionRegister + RelativePin / 32) * sizeof(ULONG),
+                                    Mask,
+                                    0);
+}
+
+static NTSTATUS
+MesonEnableWifiPwmClock(_In_ PSDBUS_MESON_EXTENSION Extension)
+{
+    ULONG64 PeriodCount;
+    ULONG HighCount, LowCount, Value;
+
+    if (!Extension->WifiClockPresent || Extension->WifiClockPeriodNs == 0 ||
+        Extension->WifiClockSourceHz == 0 || Extension->WifiPwmRegisters == NULL ||
+        Extension->WifiPwmRegisterLength < MESON_PWM_MISC_AB + sizeof(ULONG))
+    {
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+
+    PeriodCount = ((ULONG64)Extension->WifiClockSourceHz * Extension->WifiClockPeriodNs) /
+                  1000000000ULL;
+    if (PeriodCount < 2 || PeriodCount > MESON_PWM_COUNT_MASK)
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+    HighCount = (ULONG)(PeriodCount / 2);
+    LowCount = (ULONG)PeriodCount - HighCount;
+
+    Value = READ_REGISTER_ULONG((PULONG)((PUCHAR)Extension->WifiPwmRegisters + MESON_PWM_MISC_AB));
+    WRITE_REGISTER_ULONG((PULONG)((PUCHAR)Extension->WifiPwmRegisters + MESON_PWM_MISC_AB),
+                         Value & ~MESON_PWM_A_ENABLE);
+    WRITE_REGISTER_ULONG((PULONG)((PUCHAR)Extension->WifiPwmRegisters + MESON_PWM_A),
+                         (HighCount << 16) | LowCount);
+    Value = READ_REGISTER_ULONG((PULONG)((PUCHAR)Extension->WifiPwmRegisters + MESON_PWM_MISC_AB));
+    Value &= ~(MESON_PWM_A_CLOCK_SELECT_MASK |
+               MESON_PWM_A_CLOCK_DIVIDER_MASK |
+               MESON_PWM_A_CLOCK_ENABLE);
+    Value |= MESON_PWM_A_CLOCK_ENABLE | MESON_PWM_A_ENABLE;
+    WRITE_REGISTER_ULONG((PULONG)((PUCHAR)Extension->WifiPwmRegisters + MESON_PWM_MISC_AB), Value);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+MesonEnableWifiPowerSequence(_In_ PSDBUS_MESON_EXTENSION Extension)
+{
+    ULONG Index;
+    NTSTATUS Status;
+
+    if (!Extension->WifiPowerSequencePresent || Extension->WifiPowerSequenceStarted)
+    {
+        return STATUS_SUCCESS;
+    }
+
+    Status = MesonG12aSetPinMux(Extension, Extension->WifiResetPin, MESON_G12A_GPIO_FUNCTION);
+    if (!NT_SUCCESS(Status)) return Status;
+    Status = MesonG12aSetPinOutput(Extension,
+                                   Extension->WifiResetPin,
+                                   Extension->WifiResetActiveLow ? FALSE : TRUE);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    for (Index = 0; Index < 6; ++Index)
+    {
+        ULONG Pin = MESON_G12A_GPIOX_FIRST + Index;
+
+        Status = MesonG12aSetPinMux(Extension, Pin, MESON_G12A_SDIO_FUNCTION);
+        if (!NT_SUCCESS(Status)) return Status;
+        Status = MesonG12aSetPinPull(Extension, Pin, TRUE, TRUE);
+        if (!NT_SUCCESS(Status)) return Status;
+        Status = MesonG12aSetPinDriveStrength(Extension, Pin, 3);
+        if (!NT_SUCCESS(Status)) return Status;
+    }
+
+    if (Extension->WifiClockPresent)
+    {
+        Status = MesonG12aSetPinMux(Extension,
+                                    MESON_G12A_PWM_E_PIN,
+                                    MESON_G12A_PWM_E_FUNCTION);
+        if (!NT_SUCCESS(Status)) return Status;
+        Status = MesonG12aSetPinPull(Extension, MESON_G12A_PWM_E_PIN, FALSE, FALSE);
+        if (!NT_SUCCESS(Status)) return Status;
+        Status = MesonEnableWifiPwmClock(Extension);
+        if (!NT_SUCCESS(Status)) return Status;
+    }
+
+    Extension->WifiPowerSequenceStarted = TRUE;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+MesonConfigureEmmcPins(_In_ PSDBUS_MESON_EXTENSION Extension)
+{
+    static const struct
+    {
+        ULONG Pin;
+        ULONG Pull;
+    } EmmcPins[] =
+    {
+        { MESON_G12A_EMMC_D0_FIRST, 1 },
+        { MESON_G12A_EMMC_D0_FIRST + 1, 1 },
+        { MESON_G12A_EMMC_D0_FIRST + 2, 1 },
+        { MESON_G12A_EMMC_D0_FIRST + 3, 1 },
+        { MESON_G12A_EMMC_D0_FIRST + 4, 1 },
+        { MESON_G12A_EMMC_D0_FIRST + 5, 1 },
+        { MESON_G12A_EMMC_D0_FIRST + 6, 1 },
+        { MESON_G12A_EMMC_D0_FIRST + 7, 1 },
+        { MESON_G12A_EMMC_CLK_PIN, 0 },
+        { MESON_G12A_EMMC_CMD_PIN, 1 },
+        { MESON_G12A_EMMC_DS_PIN, 2 }
+    };
+    ULONG Index;
+    NTSTATUS Status;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(EmmcPins); ++Index)
+    {
+        /* G12A pinctrl assigns mux function 1 to the emmc groups. */
+        Status = MesonG12aSetPinMux(Extension,
+                                    EmmcPins[Index].Pin,
+                                    MESON_G12A_EMMC_FUNCTION);
+        if (!NT_SUCCESS(Status))
+        {
+            return Status;
+        }
+
+        Status = MesonG12aSetPinPull(Extension,
+                                     EmmcPins[Index].Pin,
+                                     (BOOLEAN)(EmmcPins[Index].Pull != 0),
+                                     (BOOLEAN)(EmmcPins[Index].Pull == 1));
+        if (!NT_SUCCESS(Status))
+        {
+            return Status;
+        }
+
+        Status = MesonG12aSetPinDriveStrength(Extension, EmmcPins[Index].Pin, 3);
+        if (!NT_SUCCESS(Status))
+        {
+            return Status;
+        }
+    }
+
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+MesonRunEmmcResetSequence(_In_ PSDBUS_MESON_EXTENSION Extension)
+{
+    BOOLEAN InactiveLevel, ActiveLevel;
+    NTSTATUS Status;
+
+    if (!Extension->EmmcResetSequencePresent)
+    {
+        return STATUS_SUCCESS;
+    }
+
+    Status = MesonConfigureEmmcPins(Extension);
+    if (!NT_SUCCESS(Status))
+    {
+        return Status;
+    }
+
+    Status = MesonG12aSetPinMux(Extension,
+                                Extension->EmmcResetPin,
+                                MESON_G12A_GPIO_FUNCTION);
+    if (!NT_SUCCESS(Status))
+    {
+        return Status;
+    }
+
+    InactiveLevel = Extension->EmmcResetActiveLow;
+    ActiveLevel = !InactiveLevel;
+    Status = MesonG12aSetPinOutput(Extension, Extension->EmmcResetPin, ActiveLevel);
+    if (!NT_SUCCESS(Status))
+    {
+        return Status;
+    }
+
+    KeStallExecutionProcessor(1);
+    Status = MesonG12aSetPinOutput(Extension, Extension->EmmcResetPin, InactiveLevel);
+    if (!NT_SUCCESS(Status))
+    {
+        return Status;
+    }
+
+    KeStallExecutionProcessor(200);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+MesonCompleteWifiPowerSequence(_In_ PSDBUS_MESON_EXTENSION Extension)
+{
+    if (!Extension->WifiPowerSequencePresent || !Extension->WifiPowerSequenceStarted)
+    {
+        return STATUS_SUCCESS;
+    }
+
+    return MesonG12aSetPinOutput(Extension,
+                                 Extension->WifiResetPin,
+                                 Extension->WifiResetActiveLow ? TRUE : FALSE);
+}
+
 static NTSTATUS
 MesonMapPlatformControls(
     _In_ PFDO_EXTENSION FdoExtension,
@@ -392,19 +1280,21 @@ MesonMapPlatformControls(
     }
 
     Resets = FdtGetProperty(&Tree.Fdt, Tree.Node, "resets", &Length);
-    if (Resets == NULL)
+    if (Resets != NULL)
     {
-        Status = STATUS_SUCCESS;
-        goto Exit;
+        if (Length < 2 * sizeof(ULONG))
+        {
+            Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+            goto Exit;
+        }
+        ResetPhandle = FdtReadBigEndian32(Resets);
+        ResetId = FdtReadBigEndian32(Resets + sizeof(ULONG));
+        Status = MesonMapResetProvider(&Tree, ResetPhandle, ResetId, Extension);
     }
-    if (Length < 2 * sizeof(ULONG))
+    if (NT_SUCCESS(Status))
     {
-        Status = STATUS_DEVICE_CONFIGURATION_ERROR;
-        goto Exit;
+        Status = MesonMapPowerSequence(&Tree, Extension);
     }
-    ResetPhandle = FdtReadBigEndian32(Resets);
-    ResetId = FdtReadBigEndian32(Resets + sizeof(ULONG));
-    Status = MesonMapResetProvider(&Tree, ResetPhandle, ResetId, Extension);
 
 Exit:
     FdtDriverClose(&Tree);
@@ -494,6 +1384,7 @@ MesonRelease(_In_ PFDO_EXTENSION FdoExtension)
         MmUnmapIoSpace(Extension->ResetRegisters, Extension->ResetRegisterLength);
         Extension->ResetRegisters = NULL;
     }
+    MesonUnmapGpioRegisters(Extension);
 
     ExFreePoolWithTag(Extension, TAG_SDBUS);
     FdoExtension->HardwareExtension = NULL;
@@ -758,6 +1649,20 @@ MesonMmcInitializeController(_In_ PFDO_EXTENSION FdoExtension)
         return Status;
     }
 
+    Status = MesonEnableWifiPowerSequence(Extension);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("[MESON] Wi-Fi SDIO power sequence setup failed (0x%08lx)\n", Status);
+        return Status;
+    }
+
+    Status = MesonRunEmmcResetSequence(Extension);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("[MESON] eMMC reset sequence setup failed (0x%08lx)\n", Status);
+        return Status;
+    }
+
     Status = MesonInitializeDma(FdoExtension);
     if (!NT_SUCCESS(Status))
     {
@@ -788,6 +1693,12 @@ MesonMmcInitializeController(_In_ PFDO_EXTENSION FdoExtension)
     MesonMmcSetBusWidth(FdoExtension, 1);
 
     Status = MesonMmcSetClock(FdoExtension, SD_INIT_CLOCK_KHZ);
+    if (!NT_SUCCESS(Status))
+    {
+        return Status;
+    }
+
+    Status = MesonCompleteWifiPowerSequence(Extension);
     if (!NT_SUCCESS(Status))
     {
         return Status;

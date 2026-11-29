@@ -19,6 +19,8 @@
 #define CYW_SDIO_MAX_COUNT             512
 #define CYW_SDIO_MAX_BLOCK_COUNT       511
 #define CYW_SDIO_MAX_BLOCK_SIZE        0x0FFF
+#define CYW_SDIO_CONTROL_INTERFACE_RETRIES 50
+#define CYW_SDIO_CONTROL_INTERFACE_DELAY_MS 100
 
 typedef struct _CYW_SDIO_CARD_IDENTITY
 {
@@ -184,50 +186,70 @@ CywSdioOpenControl(
     PWSTR InterfaceList;
     PWSTR Cursor;
     PWSTR AdapterInstanceId;
+    LARGE_INTEGER Delay;
+    ULONG Attempt;
     NTSTATUS Status;
 
     Status = CywSdioGetInstanceId(Adapter->Pdo, &AdapterInstanceId);
     if (!NT_SUCCESS(Status))
         return Status;
 
-    Status = IoGetDeviceInterfaces(
-        &GUID_DEVINTERFACE_REACTOS_CYW43455_SDIO_CONTROL,
-        NULL,
-        0,
-        &InterfaceList);
-    if (!NT_SUCCESS(Status))
-    {
-        CywFree(AdapterInstanceId);
-        return Status;
-    }
-
     Status = STATUS_DEVICE_NOT_CONNECTED;
-    for (Cursor = InterfaceList; *Cursor != UNICODE_NULL;
-         Cursor += wcslen(Cursor) + 1)
+    Delay.QuadPart = -(LONGLONG)CYW_SDIO_CONTROL_INTERFACE_DELAY_MS * 10000;
+    for (Attempt = 0; Attempt < CYW_SDIO_CONTROL_INTERFACE_RETRIES; Attempt++)
     {
-        UNICODE_STRING InterfaceName;
-        PFILE_OBJECT FileObject;
-        PDEVICE_OBJECT DeviceObject;
-
-        if (!CywSdioInterfaceMatchesCard(AdapterInstanceId, Cursor))
-            continue;
-
-        RtlInitUnicodeString(&InterfaceName, Cursor);
-        Status = IoGetDeviceObjectPointer(&InterfaceName,
-                                          FILE_READ_DATA |
-                                              FILE_WRITE_DATA |
-                                              SYNCHRONIZE,
-                                          &FileObject,
-                                          &DeviceObject);
+        InterfaceList = NULL;
+        Status = IoGetDeviceInterfaces(
+            &GUID_DEVINTERFACE_REACTOS_CYW43455_SDIO_CONTROL,
+            NULL,
+            0,
+            &InterfaceList);
         if (NT_SUCCESS(Status))
         {
-            Adapter->SdioControlFileObject = FileObject;
-            Adapter->SdioControlDeviceObject = DeviceObject;
-            break;
+            Status = STATUS_DEVICE_NOT_CONNECTED;
+            if (InterfaceList != NULL)
+            {
+                for (Cursor = InterfaceList; *Cursor != UNICODE_NULL;
+                     Cursor += wcslen(Cursor) + 1)
+                {
+                    UNICODE_STRING InterfaceName;
+                    PFILE_OBJECT FileObject;
+                    PDEVICE_OBJECT DeviceObject;
+
+                    if (!CywSdioInterfaceMatchesCard(AdapterInstanceId, Cursor))
+                        continue;
+
+                    RtlInitUnicodeString(&InterfaceName, Cursor);
+                    Status = IoGetDeviceObjectPointer(&InterfaceName,
+                                                      FILE_READ_DATA |
+                                                          FILE_WRITE_DATA |
+                                                          SYNCHRONIZE,
+                                                      &FileObject,
+                                                      &DeviceObject);
+                    if (NT_SUCCESS(Status))
+                    {
+                        Adapter->SdioControlFileObject = FileObject;
+                        Adapter->SdioControlDeviceObject = DeviceObject;
+                        break;
+                    }
+                }
+
+                ExFreePool(InterfaceList);
+                if (NT_SUCCESS(Status))
+                    break;
+            }
+        }
+        else if (InterfaceList != NULL)
+        {
+            ExFreePool(InterfaceList);
+        }
+
+        if (Attempt + 1 < CYW_SDIO_CONTROL_INTERFACE_RETRIES)
+        {
+            KeDelayExecutionThread(KernelMode, FALSE, &Delay);
         }
     }
 
-    ExFreePool(InterfaceList);
     CywFree(AdapterInstanceId);
     return Status;
 }
