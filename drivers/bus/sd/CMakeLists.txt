@@ -17,11 +17,13 @@ list(APPEND SOURCE
     emmc.c
     sdhost.c
     dwmmc.c
+    meson.c
     k1x.c
     jh7110.c
     hardware.h
     sdhost.h
     dwmmc.h
+    meson.h
     sdbus.h)
 
 add_library(sdbus MODULE ${SOURCE} sdbus.rc)

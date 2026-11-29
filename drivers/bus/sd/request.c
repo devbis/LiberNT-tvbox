@@ -12,6 +12,7 @@
 
 #include "sdhost.h"
 #include "dwmmc.h"
+#include "meson.h"
 
 #define SD_MAX_RETRIES 3
 #define SDIO_BUS_WIDTH_MASK 0x03
@@ -1163,6 +1164,17 @@ SdBusSendSdhciCommand(
                                    BlockSize,
                                    RequestFlags,
                                    Response);
+    }
+    if (FdoExtension->HostType == SdBusHostMeson)
+    {
+        return MesonMmcExecuteRequest(FdoExtension,
+                                      CmdDesc,
+                                      Argument,
+                                      Mdl,
+                                      DataLength,
+                                      BlockSize,
+                                      RequestFlags,
+                                      Response);
     }
 
     TransferPath = SdTransferPathNone;
@@ -2491,6 +2503,11 @@ SdBusSetHostBusWidth(
     if (FdoExtension->HostType == SdBusHostDwmmc)
     {
         DwMmcSetBusWidth(FdoExtension, BusWidth);
+        return;
+    }
+    if (FdoExtension->HostType == SdBusHostMeson)
+    {
+        MesonMmcSetBusWidth(FdoExtension, BusWidth);
         return;
     }
 

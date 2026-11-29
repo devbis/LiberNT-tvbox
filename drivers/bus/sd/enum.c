@@ -13,6 +13,7 @@
 #include "hardware.h"
 #include "sdhost.h"
 #include "dwmmc.h"
+#include "meson.h"
 
 #define SDIO_OCR_READY                 0x80000000
 #define SDIO_OCR_NUM_FUNCTIONS_MASK    0x70000000
@@ -114,6 +115,10 @@ SdBusSendCommand(
     if (FdoExtension->HostType == SdBusHostDwmmc)
     {
         return DwMmcSendCommand(FdoExtension, CommandIndex, Argument, CommandFlags, Response);
+    }
+    if (FdoExtension->HostType == SdBusHostMeson)
+    {
+        return MesonMmcSendCommand(FdoExtension, CommandIndex, Argument, CommandFlags, Response);
     }
 
     /* Wait for CMD_INHIBIT to clear (hardware readiness, not completion) */
@@ -594,6 +599,29 @@ SdBusSendDataReadCommand(
         }
         return Status;
     }
+    if (FdoExtension->HostType == SdBusHostMeson)
+    {
+        ULONG MesonResponse = 0;
+
+        Status = MesonMmcExecuteDataCommand(FdoExtension,
+                                             CommandIndex,
+                                             Argument,
+                                             CommandFlags,
+                                             TRUE,
+                                             FALSE,
+                                             DataBuffer,
+                                             DataLength,
+                                             &MesonResponse);
+        if (Response != NULL)
+        {
+            Response[0] = MesonResponse;
+        }
+        if (NT_SUCCESS(Status))
+        {
+            Status = SdBusR1Status(MesonResponse);
+        }
+        return Status;
+    }
 
     /* Wait for DATA_INHIBIT to clear (hardware readiness) */
     Timeout = SD_CMD_TIMEOUT_MS * 100;
@@ -986,6 +1014,11 @@ SdBusSetEmmcHostBusWidth(
     if (FdoExtension->HostType == SdBusHostDwmmc)
     {
         DwMmcSetBusWidth(FdoExtension, (UCHAR)SdBusEmmcHostWidthFromExtCsd(BusWidth));
+        return;
+    }
+    if (FdoExtension->HostType == SdBusHostMeson)
+    {
+        MesonMmcSetBusWidth(FdoExtension, (UCHAR)SdBusEmmcHostWidthFromExtCsd(BusWidth));
         return;
     }
 
@@ -2156,6 +2189,10 @@ SdBusProgramClock(
     if (FdoExtension->HostType == SdBusHostDwmmc)
     {
         return DwMmcSetClock(FdoExtension, TargetClockKhz);
+    }
+    if (FdoExtension->HostType == SdBusHostMeson)
+    {
+        return MesonMmcSetClock(FdoExtension, TargetClockKhz);
     }
 
     if (TargetClockKhz != 0 && FdoExtension->MaxClockFrequency == 0)
