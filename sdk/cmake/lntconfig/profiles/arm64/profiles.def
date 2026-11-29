@@ -5,6 +5,7 @@ config PROFILE_ARM64
     value generic "Generic ARM64"
     value profile_raspberry "Raspberry Pi 3/5"
     value profile_raspberry4 "Raspberry Pi 4"
+    value profile_vontar_x3 "Vontar X3 (Amlogic S905X3)"
     value profile_nintendo_switch "Nintendo Switch (minimal)"
     value profile_macbook_m3 "MacBook (Apple M3)"
     default generic
@@ -24,6 +25,10 @@ config PROFILE_ARM64
       driver with its OpenGL and Direct3D user-mode drivers. Its firmware
       publishes the GPU under the same ACPI ID as the Pi 3, so the two
       display drivers cannot share an image.
+
+      Vontar X3 includes the selected Armbian device tree on the EFI boot
+      partition and the Meson SD/eMMC bus driver package. Hardware support is
+      at an initial, unvalidated bring-up stage.
 
       Nintendo Switch (minimal) builds the SD card image started from
       hekate's L4T loader through Switchroot's U-Boot with its EFI loader
