@@ -6,6 +6,7 @@
  */
 
 #include "cyw43455.h"
+#include "pcie.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -178,6 +179,12 @@ CywChipRecognize(
     Adapter->ChipId = RegData & CID_ID_MASK;
     Adapter->ChipRev = (RegData & CID_REV_MASK) >> CID_REV_SHIFT;
 
+    /* SDIO PID 4339 reports chipcommon ID 4335 on revision 2. */
+    if (Adapter->ChipId == BRCM_CC_4335_CHIP_ID && Adapter->ChipRev == 2)
+    {
+        Adapter->ChipId = BRCM_CC_4339_CHIP_ID;
+    }
+
     switch (Adapter->ChipId)
     {
         case BRCM_CC_43430_CHIP_ID:
@@ -202,6 +209,16 @@ CywChipRecognize(
             Adapter->ClmPath = CYW_FW_43455_CLM;
             Adapter->NvramPath = CYW_FW_43455_NVRAM;
             Adapter->F2Watermark = CY_43455_F2_WATERMARK;
+            Adapter->UseExtendedWatermark = TRUE;
+            break;
+
+        case BRCM_CC_4339_CHIP_ID:
+            Adapter->CpuCoreType = CywCpuCoreArmCr4;
+            Adapter->RamBase = CYW4339_RAMBASE;
+            Adapter->FirmwarePath = CYW_FW_4339_BIN;
+            Adapter->ClmPath = NULL;
+            Adapter->NvramPath = CYW_FW_4339_NVRAM;
+            Adapter->F2Watermark = CY_4339_F2_WATERMARK;
             Adapter->UseExtendedWatermark = TRUE;
             break;
 
@@ -244,6 +261,7 @@ CywStripNvram(
     _In_reads_bytes_(RawSize) const UCHAR *Raw,
     _In_ ULONG RawSize,
     _In_opt_z_ PCSTR Extra,
+    _In_ BOOLEAN OmitMacAddress,
     _Outptr_ PUCHAR *Nvram,
     _Out_ PULONG Size)
 {
@@ -292,7 +310,13 @@ CywStripNvram(
         if (Raw[i] == '\n')
         {
             if (OutLen > EntryStart &&
-                CywNvramEntryOverridden(Stripped + EntryStart, OutLen - EntryStart, Extra))
+                ((OmitMacAddress &&
+                  CywNvramEntryOverridden(Stripped + EntryStart,
+                                          OutLen - EntryStart,
+                                          "macaddr=")) ||
+                 CywNvramEntryOverridden(Stripped + EntryStart,
+                                         OutLen - EntryStart,
+                                         Extra)))
             {
                 OutLen = EntryStart;
             }
@@ -307,7 +331,13 @@ CywStripNvram(
         Stripped[OutLen++] = Raw[i++];
     }
     if (OutLen > EntryStart &&
-        CywNvramEntryOverridden(Stripped + EntryStart, OutLen - EntryStart, Extra))
+        ((OmitMacAddress &&
+          CywNvramEntryOverridden(Stripped + EntryStart,
+                                  OutLen - EntryStart,
+                                  "macaddr=")) ||
+         CywNvramEntryOverridden(Stripped + EntryStart,
+                                 OutLen - EntryStart,
+                                 Extra)))
     {
         OutLen = EntryStart;
     }
@@ -370,7 +400,9 @@ CywDownloadNvram(
         return Status;
     }
 
-    Status = CywStripNvram(Raw, RawSize, NULL, &Stripped, &OutLen);
+    Status = CywStripNvram(Raw, RawSize, NULL,
+                           Adapter->ChipId == BRCM_CC_4339_CHIP_ID,
+                           &Stripped, &OutLen);
     CywFree(Raw);
     if (!NT_SUCCESS(Status))
     {
@@ -498,7 +530,7 @@ CywDownloadClm(
 {
     NTSTATUS Status;
 
-    if (Adapter == NULL || (Adapter->ClmPath == NULL && Adapter->BusType == CywBusSdio))
+    if (Adapter == NULL)
     {
         return STATUS_INVALID_PARAMETER;
     }
@@ -741,6 +773,7 @@ CywChipEnumerateCores(
     }
 
     Adapter->Cm3WrapBase = 0;
+    Adapter->Cr4CoreBase = 0;
     Adapter->Cr4WrapBase = 0;
     Adapter->D11WrapBase = 0;
     Adapter->SocramCoreBase = 0;
@@ -826,10 +859,12 @@ CywChipEnumerateCores(
         }
         else if (CoreId == BCMA_CORE_ARM_CR4)
         {
-            if (WrapperBase == 0 || Adapter->Cr4WrapBase != 0)
+            if (RegisterBase == 0 || WrapperBase == 0 ||
+                Adapter->Cr4CoreBase != 0 || Adapter->Cr4WrapBase != 0)
             {
                 return STATUS_DEVICE_CONFIGURATION_ERROR;
             }
+            Adapter->Cr4CoreBase = RegisterBase;
             Adapter->Cr4WrapBase = WrapperBase;
         }
         else if (CoreId == BCMA_CORE_80211)
@@ -1212,6 +1247,64 @@ CywChipGetSocramSize(
 
 static
 NTSTATUS
+CywChipGetCr4RamSize(
+    _Inout_ PCYW_ADAPTER Adapter)
+{
+    ULONG Capability;
+    ULONG BankCount;
+    ULONG Index;
+    ULONGLONG RamSize = 0;
+    NTSTATUS Status;
+
+    if (Adapter == NULL || Adapter->Cr4CoreBase == 0)
+        return STATUS_INVALID_PARAMETER;
+
+    Status = CywBackplaneReadl(Adapter,
+                               Adapter->Cr4CoreBase + ARMCR4_REG_CAP,
+                               &Capability);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    BankCount = (Capability & ARMCR4_CAP_TCBANB_MASK) +
+                ((Capability & ARMCR4_CAP_TCBBNB_MASK) >> ARMCR4_CAP_TCBBNB_SHIFT);
+    if (BankCount == 0 ||
+        BankCount > (ARMCR4_CAP_TCBANB_MASK +
+                     (ARMCR4_CAP_TCBBNB_MASK >> ARMCR4_CAP_TCBBNB_SHIFT)))
+        return STATUS_DEVICE_DATA_ERROR;
+
+    for (Index = 0; Index < BankCount; Index++)
+    {
+        ULONG BankInfo;
+        ULONG Unit = ARMCR4_BANK_SIZE_UNIT;
+
+        Status = CywBackplaneWritel(Adapter,
+                                    Adapter->Cr4CoreBase + ARMCR4_REG_BANKIDX,
+                                    Index);
+        if (NT_SUCCESS(Status))
+        {
+            Status = CywBackplaneReadl(Adapter,
+                                       Adapter->Cr4CoreBase + ARMCR4_REG_BANKINFO,
+                                       &BankInfo);
+        }
+        if (!NT_SUCCESS(Status))
+            return Status;
+
+        if (BankInfo & ARMCR4_BANK_1K_UNITS)
+            Unit /= 8;
+        RamSize += ((BankInfo & ARMCR4_BANK_SIZE_MASK) + 1ULL) * Unit;
+        if (RamSize > CYW_CHIP_MAX_MEMSIZE)
+            return STATUS_DEVICE_DATA_ERROR;
+    }
+
+    if (RamSize == 0)
+        return STATUS_DEVICE_DATA_ERROR;
+
+    Adapter->RamSize = (ULONG)RamSize;
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
 CywChipSetActive(
     _In_ PCYW_ADAPTER Adapter,
     _In_ ULONG Rstvec)
@@ -1365,6 +1458,14 @@ CywChipBringUp(
         {
             return Status;
         }
+        if (Adapter->ChipId == BRCM_CC_4339_CHIP_ID)
+        {
+            Status = CywChipGetCr4RamSize(Adapter);
+            if (!NT_SUCCESS(Status))
+            {
+                return Status;
+            }
+        }
     }
     else
     {
@@ -1419,7 +1520,8 @@ CywChipBringUp(
     {
         Status = CywSdioWriteByte(Adapter, CYW_SDIO_FUNC_BACKPLANE,
                                   SBSDIO_FUNC1_MESBUSYCTRL,
-                                  CY_43455_MES_WATERMARK |
+                                  (Adapter->ChipId == BRCM_CC_4339_CHIP_ID ?
+                                   CY_4339_MES_WATERMARK : CY_43455_MES_WATERMARK) |
                                   SBSDIO_MESBUSYCTRL_ENAB);
         if (!NT_SUCCESS(Status))
         {
@@ -1517,7 +1619,12 @@ CywChipConfigureFirmware(
         }
     }
 
-    Status = CywSetCountry(Adapter, CYW_DEFAULT_COUNTRY);
+    Status = Adapter->ClmPath != NULL ?
+        CywSetCountry(Adapter, CYW_DEFAULT_COUNTRY) : STATUS_SUCCESS;
+    if (Adapter->ClmPath == NULL)
+    {
+        DPRINT1("CYW: no CLM blob selected; keeping firmware regulatory defaults\n");
+    }
     if (!NT_SUCCESS(Status))
     {
         return Status;

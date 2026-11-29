@@ -56,6 +56,8 @@
 
 #define CY_43455_F2_WATERMARK           0x60
 #define CY_43455_MES_WATERMARK          0x50
+#define CY_4339_F2_WATERMARK            48
+#define CY_4339_MES_WATERMARK           80
 #define CY_DEFAULT_F2_WATERMARK         0x08
 #define SBSDIO_MESBUSYCTRL_ENAB         0x80
 #define SBSDIO_DEVCTL_F2WM_ENAB         0x10
@@ -85,6 +87,8 @@
 
 #define BRCM_CC_4345_CHIP_ID            0x4345
 #define BRCM_CC_43430_CHIP_ID           43430
+#define BRCM_CC_4335_CHIP_ID            0x4335
+#define BRCM_CC_4339_CHIP_ID            0x4339
 
 #define BCMA_CORE_CHIPCOMMON            0x800
 #define BCMA_CORE_80211                 0x812
@@ -96,6 +100,7 @@
 
 #define CYW43455_RAMBASE                0x198000
 #define CYW43455_RAMSIZE                0x0C8000
+#define CYW4339_RAMBASE                 0x180000
 
 #define ARMCR4_BCMA_IOCTL_CPUHALT       0x20
 #define D11_BCMA_IOCTL_PHYCLOCKEN       0x04
@@ -189,6 +194,8 @@
 #define CYW_FW_43455_BIN                CYW_FW_DIR L"brcmfmac43455-sdio.bin"
 #define CYW_FW_43455_CLM                CYW_FW_DIR L"brcmfmac43455-sdio.clm_blob"
 #define CYW_FW_43455_NVRAM              CYW_FW_DIR L"brcmfmac43455-sdio.txt"
+#define CYW_FW_4339_BIN                 CYW_FW_DIR L"brcmfmac4339-sdio.bin"
+#define CYW_FW_4339_NVRAM               CYW_FW_DIR L"brcmfmac4339-sdio.txt"
 
 #define CYW_NVRAM_TOKEN(words)          ((((~(words)) << 16) & 0xFFFF0000) | ((words) & 0x0000FFFF))
 
@@ -838,6 +845,7 @@ typedef struct _CYW_ADAPTER
     UCHAR F2Watermark;
     BOOLEAN UseExtendedWatermark;
     ULONG Cm3WrapBase;
+    ULONG Cr4CoreBase;
     ULONG Cr4WrapBase;
     ULONG D11WrapBase;
     ULONG SocramCoreBase;
@@ -1000,7 +1008,7 @@ NTSTATUS CywChipDownloadFirmware(_In_ PCYW_ADAPTER Adapter);
 NTSTATUS CywChipBringUp(_In_ PCYW_ADAPTER Adapter);
 NTSTATUS CywChipConfigureFirmware(_In_ PCYW_ADAPTER Adapter);
 NTSTATUS CywReadFile(_In_ PCWSTR Path, _Outptr_ PUCHAR *Buffer, _Out_ PULONG Size);
-NTSTATUS CywStripNvram(_In_reads_bytes_(RawSize) const UCHAR *Raw, _In_ ULONG RawSize, _In_opt_z_ PCSTR Extra, _Outptr_ PUCHAR *Nvram, _Out_ PULONG Size);
+NTSTATUS CywStripNvram(_In_reads_bytes_(RawSize) const UCHAR *Raw, _In_ ULONG RawSize, _In_opt_z_ PCSTR Extra, _In_ BOOLEAN OmitMacAddress, _Outptr_ PUCHAR *Nvram, _Out_ PULONG Size);
 ULONG CywEromDescriptorType(_In_ ULONG Descriptor);
 NTSTATUS CywEromReadDescriptor(_In_ PCYW_ADAPTER Adapter, _Inout_ PULONG EromAddress, _Inout_ PULONG Remaining, _Out_ PULONG Descriptor);
 NTSTATUS CywEromGetCoreBases(_In_ PCYW_ADAPTER Adapter, _Inout_ PULONG EromAddress, _Inout_ PULONG Remaining, _Out_ PULONG RegisterBase, _Out_ PULONG WrapperBase);
