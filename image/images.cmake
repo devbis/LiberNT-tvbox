@@ -631,6 +631,13 @@ if(STARFIVE_JH7110_SUPPORT)
         -add ${STARFIVE_JH7110_UENV} vf2_uEnv.txt)
     list(APPEND _preinstall_partition_deps ${STARFIVE_JH7110_DTB} ${STARFIVE_JH7110_UENV})
 endif()
+if(VONTAR_X3_SUPPORT)
+    list(APPEND _preinstall_boot_partition_files
+        -mkdir dtb
+        -mkdir dtb/amlogic
+        -add ${VONTAR_X3_DTB} dtb/amlogic/meson-sm1-hk1box-vontar-x3.dtb)
+    list(APPEND _preinstall_partition_deps ${VONTAR_X3_DTB})
+endif()
 macro(libernt_standard_disk_ids)
     string(UUID _standard_disk NAMESPACE 354fa6e5-5e45-49af-91bf-1fd2754e470a NAME "LiberNT standard disk" TYPE SHA1)
     libernt_standard_disk_signature(_standard_signature)
