@@ -49,8 +49,15 @@ typedef enum _ARM64_UART_INTERFACE
      * access describes it. Values travel in the loader block, so new
      * interfaces are appended. */
     Arm64UartNs16550Mmio32,
+    Arm64UartMeson,
     Arm64UartMax
 } ARM64_UART_INTERFACE;
+
+#define ARM64_MESON_UART_WFIFO       0x000
+#define ARM64_MESON_UART_RFIFO       0x004
+#define ARM64_MESON_UART_STATUS      0x00C
+#define ARM64_MESON_UART_RX_EMPTY    (1U << 20)
+#define ARM64_MESON_UART_TX_FULL     (1U << 21)
 
 /*
  * PL011 UART register offsets
@@ -599,6 +606,15 @@ EarlyUartPutc(CHAR Ch)
             EARLY_UART_WRITE_AT(BaseVa, ARM64_BCM2835_MINI_UART_IO, (UINT32)(UCHAR)Ch);
             break;
 
+        case Arm64UartMeson:
+            while (EARLY_UART_READ_AT(BaseVa, ARM64_MESON_UART_STATUS) & ARM64_MESON_UART_TX_FULL)
+            {
+                EARLY_UART_YIELD();
+            }
+
+            EARLY_UART_WRITE_AT(BaseVa, ARM64_MESON_UART_WFIFO, (UINT32)(UCHAR)Ch);
+            break;
+
         case Arm64UartQcomGeni:
             EarlyUartQcomGeniPutc(Ch);
             break;
@@ -658,6 +674,13 @@ EarlyUartGetc(_Out_ UCHAR *Byte)
             }
 
             *Byte = (UCHAR)(EARLY_UART_READ_AT(BaseVa, ARM64_BCM2835_MINI_UART_IO) & 0xFF);
+            break;
+
+        case Arm64UartMeson:
+            if (EARLY_UART_READ_AT(BaseVa, ARM64_MESON_UART_STATUS) & ARM64_MESON_UART_RX_EMPTY)
+                return FALSE;
+
+            *Byte = (UCHAR)(EARLY_UART_READ_AT(BaseVa, ARM64_MESON_UART_RFIFO) & 0xFF);
             break;
 
         case Arm64UartQcomGeni:

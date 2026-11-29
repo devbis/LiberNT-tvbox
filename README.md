@@ -87,7 +87,7 @@ LiberNT brings modern hardware and platforms to the NT architecture.
 | **64-bit first** | The kernel, HAL and FreeLoader run on amd64, arm64 and riscv64. |
 | **UEFI boot** | Boots on UEFI firmware, with a GOP framebuffer and early display support. The preinstalled disk boots with UEFI or BIOS. |
 | **Modern buses and storage** | PCIe, PCI, Plug and Play, USB with xHCI, SD/eMMC, and storage and bus drivers. |
-| **Board support** | Real boards, including the Raspberry Pi and its RP1 I/O controller. |
+| **Board support** | Real boards, including the Raspberry Pi and its RP1 I/O controller. See the [Vontar X3 porting status](VONTAR_X3_PORTING.md) for the S905X3 bring-up work. |
 | **The Windows 11 driver model** | Windows 11 (NT10) compatibility and driver-model work, checked against Windows 11 itself. |
 | **Graphics and x86 apps on Arm** | The graphics driver model with Mesa, and WoW64 with FEX, are build options you can switch on. |
 | **LiberNT Setup** | Lists drives the way Windows Setup does, creates, deletes, formats, shrinks and extends partitions, and installs LiberNT on NTFS with the EFI system partition it needs. |
@@ -103,7 +103,7 @@ LiberNT brings modern hardware and platforms to the NT architecture.
 | Architecture | Prebuilt images | Build from source | Notes |
 | --- | :---: | :---: | --- |
 | **amd64** | ✓ | ✓ | Clang (default) or GCC |
-| **arm64** | ✓ | ✓ | Includes Raspberry Pi support |
+| **arm64** | ✓ | ✓ | Includes Raspberry Pi support; Vontar X3 is not yet supported |
 | **riscv64** | ✓ | ✓ | A separate image is built for JH7110 boards |
 | **i386** | ✓ | ✓ | 32-bit x86 |
 
