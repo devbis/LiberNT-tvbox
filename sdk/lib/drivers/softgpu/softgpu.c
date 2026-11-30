@@ -1478,8 +1478,14 @@ SoftGpuStartDevice(
     }
 #endif
 
+#if defined(SOFTGPU_PLATFORM_RENDER_ONLY)
+    /* Render-only adapter: no output source and no monitor; dxgkrnl starts it in the render-only role. */
+    Device->NumSources   = 0;
+    Device->NumChildren  = 0;
+#else
     Device->NumSources   = Device->RenderOnly ? 0 : 1;
     Device->NumChildren  = Device->RenderOnly ? 0 : 1;
+#endif
 
     *NumberOfVideoPresentSources = Device->NumSources;
     *NumberOfChildren            = Device->NumChildren;

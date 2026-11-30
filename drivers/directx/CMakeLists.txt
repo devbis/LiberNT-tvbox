@@ -41,6 +41,17 @@ if(REACTOS_USE_WDDM AND
 endif()
 if(REACTOS_USE_WDDM AND
    (REACTOS_WDDM_TARGET_LEVEL GREATER_EQUAL 2000) AND
+   (ARCH STREQUAL "arm64") AND H96_MAX_V11_SUPPORT)
+    add_subdirectory(rk3328display)  # RK3318/RK3328 VOP desktop output using the firmware framebuffer
+    add_subdirectory(mali-450/probe)  # log-only Mali-450 register probe for bring-up
+endif()
+if(REACTOS_USE_WDDM AND
+   (REACTOS_WDDM_TARGET_LEVEL GREATER_EQUAL 2000) AND
+   (ARCH STREQUAL "arm64") AND RK3318_SUPPORT)
+    add_subdirectory(mali-450)  # Rockchip RK3318/RK3328 Mali-450 MP WDDM2 miniport (scaffold, no 3D)
+endif()
+if(REACTOS_USE_WDDM AND
+   (REACTOS_WDDM_TARGET_LEVEL GREATER_EQUAL 2000) AND
    (ARCH STREQUAL "riscv64") AND SPACEMIT_K1_SUPPORT)
     add_subdirectory(k1xdpu)
 endif()

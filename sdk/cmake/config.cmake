@@ -215,6 +215,7 @@ cmake_dependent_option(MESA_LLVMPIPE_FROM_SOURCE
                        "ENABLE_MESA_LLVMPIPE" OFF)
 
 option(ENABLE_MESA_PANFROST "Build the Panfrost Mali-G31 Direct3D 10 UMD (arm64, needs VONTAR_X3_SUPPORT). Experimental, not run on hardware." OFF)
+option(ENABLE_MESA_LIMA "Build the Lima Mali-450 driver into the Mesa WGL ICD (arm64, needs RK3318_SUPPORT). Experimental, not run on hardware." OFF)
 
 option(ENABLE_LNTWEB "Whether to build lntweb.dll, the HTML, CSS and JavaScript view of the web browser
 (litehtml, plutovg, lunasvg and QuickJS). Clang builds only; CI turns it on for its clang release builds." OFF)
