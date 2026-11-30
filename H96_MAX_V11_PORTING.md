@@ -32,10 +32,21 @@ Armbian installation on this particular box when available.
 - No Rockchip `idbloader.img`/`u-boot.itb` is bundled or installed yet. The
   first-stage loader must be built and installed separately for this board,
   then configured to launch `EFI/BOOT/BOOTAA64.EFI` and pass the H96 DTB.
-- Rockchip RK3318 MMC/eMMC, USB, Ethernet, HDMI/VPU, and board-specific audio
-  drivers are not yet implemented in LiberNT. The H96 profile currently
-  supplies boot metadata only; it does not claim a bootable or usable H96
-  system.
+- ARM64 early UART discovery now accepts the RK3328 DesignWare APB UART
+  described by `/chosen/stdout-path`, provided the DT reports its 32-bit,
+  four-byte-stride register layout. ACPI SPCR generation already describes
+  this layout. This enables early diagnostics; it does not establish an
+  interactive Windows serial logon or prove that a particular PCB routes the
+  UART pins to its connector.
+- The common DesignWare MMC backend now has RK3328/RK3318 CRU glue for SDMMC,
+  SDIO, eMMC, and SDMMC_EXT. It matches the H96 DT compatibles, enables each
+  controller's CRU clocks, pulses the matching reset, and runs the controller
+  from the 24 MHz crystal. The initial implementation intentionally stays at
+  standard-mode clock rates. Board pinctrl and voltage/power sequencing are
+  not implemented, and the SP2734C Wi-Fi function remains out of scope.
+- Rockchip USB host, Ethernet, HDMI/VPU, and board-specific audio drivers are
+  not yet implemented in LiberNT. The H96 profile and MMC glue are bring-up
+  pieces; they do not claim a bootable or usable H96 system.
 
 ## Bring-up sequence
 

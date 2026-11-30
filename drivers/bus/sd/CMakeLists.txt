@@ -20,6 +20,7 @@ list(APPEND SOURCE
     meson.c
     k1x.c
     jh7110.c
+    rk3328.c
     hardware.h
     sdhost.h
     dwmmc.h
