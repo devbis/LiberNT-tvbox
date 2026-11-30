@@ -1,0 +1,6 @@
+add_library(arm64dwc3 MODULE arm64dwc3.c arm64dwc3.rc)
+set_module_type(arm64dwc3 kernelmodedriver)
+target_link_libraries(arm64dwc3 fdtdrv)
+add_importlibs(arm64dwc3 ntoskrnl hal)
+add_cd_file(TARGET arm64dwc3 DESTINATION reactos/system32/drivers NO_CAB FOR all)
+add_driver_inf(arm64dwc3 arm64dwc3.inf)

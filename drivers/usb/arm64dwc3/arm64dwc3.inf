@@ -1,0 +1,49 @@
+; PROJECT:     LiberNT ARM64 DWC3 USB Glue Driver
+; LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+
+[Version]
+Signature="$Windows NT$"
+Class=USB
+ClassGUID={36FC9E60-C465-11CF-8056-444553540000}
+Provider=%LiberNT%
+DriverVer=11/29/2026,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir=12
+
+[Manufacturer]
+%Manufacturer%=Arm64Dwc3Mfg
+
+[Arm64Dwc3Mfg]
+%Arm64Dwc3Usb.DeviceDesc%=Arm64Dwc3Usb_Inst,FDT\amlogic_meson-g12a-usb-ctrl
+%Arm64Dwc3Usb.DeviceDesc%=Arm64Dwc3Usb_Inst,FDT\rockchip_rk3328-dwc3
+
+[Arm64Dwc3Usb_Inst.NT]
+CopyFiles=Arm64Dwc3Usb_CopyFiles
+
+[Arm64Dwc3Usb_CopyFiles]
+arm64dwc3.sys
+
+[Arm64Dwc3Usb_Inst.NT.Services]
+AddService=arm64dwc3,0x00000002,Arm64Dwc3Usb_Service
+
+[Arm64Dwc3Usb_Service]
+DisplayName=%Arm64Dwc3Usb.ServiceDesc%
+ServiceType=1
+StartType=0
+ErrorControl=1
+ServiceBinary=%12%\arm64dwc3.sys
+LoadOrderGroup=Boot Bus Extender
+
+[SourceDisksNames]
+1=%DiskName%,,,
+
+[SourceDisksFiles]
+arm64dwc3.sys=1
+
+[Strings]
+LiberNT="LiberNT Project"
+Manufacturer="(Standard USB host controllers)"
+DiskName="LiberNT ARM64 DWC3 USB Driver Disk"
+Arm64Dwc3Usb.DeviceDesc="ARM64 DWC3 USB host controller glue"
+Arm64Dwc3Usb.ServiceDesc="ARM64 DWC3 USB Glue Driver"
