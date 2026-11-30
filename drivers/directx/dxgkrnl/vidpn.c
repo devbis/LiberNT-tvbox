@@ -1982,7 +1982,10 @@ DxgkVidPnCreateForAdapter(
     ULONG NumSources, NumTargets, TargetCapacity;
     ULONG i, ModePairCount, PathCount;
     ULONG BoundTargets;
+    ULONG SeedTargetIndex = MAXULONG;
     BOOLEAN SeedDefaultTopology;
+    BOOLEAN SeedAlwaysConnectedTarget = FALSE;
+    D3DDDI_VIDEO_PRESENT_TARGET_ID SeedTargetId = 0;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -2064,19 +2067,68 @@ DxgkVidPnCreateForAdapter(
 
     /*
      * A full WDDM miniport's source and child counts describe capacities, not
-     * source-to-target wiring.  Start it with the contractually valid empty
-     * topology; child-status/hot-plug discovery will add only paths that are
-     * actually connected.  Display-only and BasicDisplay adapters need their
-     * pre-seeded path during early boot because they provide the desktop
-     * framebuffer before child discovery runs.
+     * source-to-target wiring.  Keep the initial topology empty unless the
+     * cached child descriptors already identify a permanently connected
+     * output.  That connection is authoritative before child PDO creation;
+     * waiting for the later hot-plug pass leaves early desktop handoff
+     * headless and retires the firmware framebuffer adapter.
      */
+    if (Adapter->MiniportContext != NULL &&
+        !Adapter->MiniportContext->IsDisplayOnlyDriver &&
+        !Adapter->MiniportContext->IsBasicDisplayFallback)
+    {
+        KIRQL ChildIrql;
+
+        KeAcquireSpinLock(&Adapter->ChildListLock, &ChildIrql);
+        for (i = 0; Adapter->ChildDescriptors != NULL &&
+                    i < Adapter->NumberOfChildren; i++)
+        {
+            PDXGK_CHILD_DESCRIPTOR Child = &Adapter->ChildDescriptors[i];
+
+            if (Child->ChildDeviceType == TypeVideoOutput &&
+                Child->ChildCapabilities.HpdAwareness == HpdAwarenessAlwaysConnected)
+            {
+                SeedTargetId = Child->ChildUid;
+                SeedAlwaysConnectedTarget = TRUE;
+                break;
+            }
+        }
+        KeReleaseSpinLock(&Adapter->ChildListLock, ChildIrql);
+    }
+
     SeedDefaultTopology =
         Adapter->MiniportContext != NULL &&
         (Adapter->MiniportContext->IsDisplayOnlyDriver ||
-         Adapter->MiniportContext->IsBasicDisplayFallback);
-    /* A seeded default path names its target by position, so only an unseeded topology takes the cached uids */
-    if (!SeedDefaultTopology)
+         Adapter->MiniportContext->IsBasicDisplayFallback ||
+         SeedAlwaysConnectedTarget);
+
+    /* Resolve the connected child uid to the positional target-mode slot. */
+    if (SeedAlwaysConnectedTarget)
+    {
         DxgkpBindVidPnTargetsToCachedChildren(Adapter, VidPn, BoundTargets);
+        SeedTargetIndex = DxgkVidPnTargetIndexFromId(VidPn, SeedTargetId);
+        if (SeedTargetIndex == MAXULONG)
+        {
+            DXGKRNL_WARN("DxgkVidPnCreateForAdapter: always-connected child %lu "
+                         "has no target slot; leaving the initial topology empty\n",
+                         SeedTargetId);
+            SeedAlwaysConnectedTarget = FALSE;
+            SeedDefaultTopology =
+                Adapter->MiniportContext != NULL &&
+                (Adapter->MiniportContext->IsDisplayOnlyDriver ||
+                 Adapter->MiniportContext->IsBasicDisplayFallback);
+        }
+        else
+        {
+            DXGKRNL_INFO("DxgkVidPnCreateForAdapter: seeding source 0 to "
+                         "always-connected child %lu\n", SeedTargetId);
+        }
+    }
+    else if (!SeedDefaultTopology)
+    {
+        DxgkpBindVidPnTargetsToCachedChildren(Adapter, VidPn, BoundTargets);
+    }
+
     ModePairCount = (NumSources < NumTargets) ? NumSources : NumTargets;
     if (ModePairCount > DXGKP_MAX_PATHS)
         ModePairCount = DXGKP_MAX_PATHS;
@@ -2086,11 +2138,22 @@ DxgkVidPnCreateForAdapter(
     for (i = 0; i < ModePairCount; i++)
     {
         if (i < PathCount)
-            DxgkpPopulateDefaultPath(&VidPn->Paths[i], i, i);
+        {
+            D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId =
+                (i == 0 && SeedAlwaysConnectedTarget) ? SeedTargetId : i;
+
+            DxgkpPopulateDefaultPath(&VidPn->Paths[i], i, TargetId);
+        }
         DxgkpPopulateDefaultModes(
             VidPn->SourceModeSets[i],
             VidPn->TargetModeSets[i],
             VidPn->MonitorModeSets[i]);
+    }
+    if (SeedAlwaysConnectedTarget && SeedTargetIndex >= ModePairCount)
+    {
+        DxgkpPopulateDefaultModes(NULL,
+                                 VidPn->TargetModeSets[SeedTargetIndex],
+                                 VidPn->MonitorModeSets[SeedTargetIndex]);
     }
     VidPn->NumPaths = PathCount;
 
