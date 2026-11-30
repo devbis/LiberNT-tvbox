@@ -145,8 +145,72 @@ if(ARCH STREQUAL "arm64")
             message(FATAL_ERROR
                 "H96 Max V11: set H96_MAX_V11_DTB to the matching rk3318-box.dtb from this board's Armbian image")
         endif()
-        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${H96_MAX_V11_DTB}")
-        message(STATUS "ARM64: H96 Max V11 RK3318 DTB will be added to the boot partition")
+        set(H96_MAX_V11_UBOOT_IMG "" CACHE FILEPATH "Rockchip miniloader-format uboot.img with EFI support for H96 Max V11")
+        if(NOT H96_MAX_V11_UBOOT_IMG OR NOT EXISTS "${H96_MAX_V11_UBOOT_IMG}")
+            message(FATAL_ERROR
+                "H96 Max V11: set H96_MAX_V11_UBOOT_IMG to a Rockchip loaderimage-packed EFI U-Boot")
+        endif()
+        set(H96_MAX_V11_TRUSTOS_IMG "" CACHE FILEPATH "RK3318 trustos.img from the matching board BSP/Multitool")
+        if(NOT H96_MAX_V11_TRUSTOS_IMG OR NOT EXISTS "${H96_MAX_V11_TRUSTOS_IMG}")
+            message(FATAL_ERROR
+                "H96 Max V11: set H96_MAX_V11_TRUSTOS_IMG to a matching RK3318 trustos.img")
+        endif()
+        set(_h96_chain_uboot_default
+            "${CMAKE_SOURCE_DIR}/LiberNT-H96-Max-V11-U-Boot-Chain.uImage")
+        if(NOT EXISTS "${_h96_chain_uboot_default}" AND
+           EXISTS "${CMAKE_SOURCE_DIR}/../h96-max-v11/LiberNT-H96-Max-V11-U-Boot-Chain.uImage")
+            set(_h96_chain_uboot_default
+                "${CMAKE_SOURCE_DIR}/../h96-max-v11/LiberNT-H96-Max-V11-U-Boot-Chain.uImage")
+        endif()
+        set(H96_MAX_V11_CHAIN_UBOOT_IMAGE "${_h96_chain_uboot_default}" CACHE FILEPATH
+            "Linux-protocol uImage used to hand off to the EFI-enabled U-Boot")
+        if(NOT EXISTS "${H96_MAX_V11_CHAIN_UBOOT_IMAGE}")
+            message(FATAL_ERROR
+                "H96 Max V11: build chainload/build-chain-image.sh and set H96_MAX_V11_CHAIN_UBOOT_IMAGE to its output")
+        endif()
+        set(H96_MAX_V11_UBOOT_PARTITION_SECTOR 16384 CACHE STRING "GPT start sector for H96 Max V11 uboot")
+        set(H96_MAX_V11_TRUST_PARTITION_SECTOR 24576 CACHE STRING "GPT start sector for H96 Max V11 trust")
+        set(H96_MAX_V11_BOOT_PARTITION_START_MB 16 CACHE STRING "Start of the H96 Max V11 SD boot partition in MiB")
+
+        foreach(_h96_sector_var
+                H96_MAX_V11_UBOOT_PARTITION_SECTOR
+                H96_MAX_V11_TRUST_PARTITION_SECTOR
+                H96_MAX_V11_BOOT_PARTITION_START_MB)
+            if(NOT "${${_h96_sector_var}}" MATCHES "^[0-9]+$")
+                message(FATAL_ERROR "H96 Max V11: ${_h96_sector_var} must be a non-negative integer")
+            endif()
+        endforeach()
+
+        file(SIZE "${H96_MAX_V11_UBOOT_IMG}" _h96_uboot_size)
+        file(SIZE "${H96_MAX_V11_TRUSTOS_IMG}" _h96_trust_size)
+        if(NOT _h96_uboot_size EQUAL 4194304 OR NOT _h96_trust_size EQUAL 4194304)
+            message(FATAL_ERROR
+                "H96 Max V11: uboot.img and trustos.img must each be exactly 4 MiB")
+        endif()
+        math(EXPR _h96_uboot_end "${H96_MAX_V11_UBOOT_PARTITION_SECTOR} + ${_h96_uboot_size} / 512")
+        math(EXPR _h96_trust_end "${H96_MAX_V11_TRUST_PARTITION_SECTOR} + ${_h96_trust_size} / 512")
+        math(EXPR _h96_boot_partition_start_sector "${H96_MAX_V11_BOOT_PARTITION_START_MB} * 2048")
+        if(H96_MAX_V11_TRUST_PARTITION_SECTOR LESS _h96_uboot_end OR
+           _h96_boot_partition_start_sector LESS _h96_trust_end)
+            message(FATAL_ERROR
+                "H96 Max V11: uboot, trust, and FAT partitions must not overlap")
+        endif()
+
+        foreach(_h96_boot_file
+                "${H96_MAX_V11_DTB}"
+                "${H96_MAX_V11_UBOOT_IMG}"
+                "${H96_MAX_V11_TRUSTOS_IMG}"
+                "${H96_MAX_V11_CHAIN_UBOOT_IMAGE}")
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_h96_boot_file}")
+        endforeach()
+        set(H96_MAX_V11_BOOT_DIR "${_ARM64_BOOT_MEDIA_DIR}/rockchip/h96-max-v11")
+        set(H96_MAX_V11_EXTLINUX_CONF "${H96_MAX_V11_BOOT_DIR}/extlinux.conf")
+        if(NOT EXISTS "${H96_MAX_V11_EXTLINUX_CONF}")
+            message(FATAL_ERROR "H96 Max V11: required boot file is missing: ${H96_MAX_V11_EXTLINUX_CONF}")
+        endif()
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${H96_MAX_V11_EXTLINUX_CONF}")
+        message(STATUS "ARM64: H96 Max V11 GPT uboot/trust partitions will use the RK3318 miniloader boot path")
+        message(STATUS "ARM64: H96 Max V11 extlinux entry, chain U-Boot, and RK3318 DTB will be added to the boot partition")
     endif()
 
     option(NINTENDO_SWITCH_SUPPORT "Include the Tegra drivers and build the Nintendo Switch SD card that boots LiberNT from hekate" OFF)

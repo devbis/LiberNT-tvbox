@@ -515,6 +515,8 @@ set(_preinstall_boot_partition_size_mb 64)
 set(_preinstall_boot_partition_start_mb 1)
 if(SPACEMIT_K1_SUPPORT AND NOT ORANGEPI_RV2_SUPPORT)
     set(_preinstall_boot_partition_start_mb ${SPACEMIT_K1_BOOT_PARTITION_START_MB})
+elseif(H96_MAX_V11_SUPPORT)
+    set(_preinstall_boot_partition_start_mb ${H96_MAX_V11_BOOT_PARTITION_START_MB})
 endif()
 math(EXPR _preinstall_boot_partition_start "${_preinstall_boot_partition_start_mb} * 2048")
 math(EXPR _preinstall_boot_partition_sectors "${_preinstall_boot_partition_size_mb} * 2048")
@@ -622,6 +624,31 @@ if(ORANGEPI_RV2_SUPPORT)
     list(APPEND _preinstall_partition_deps
         ${SPACEMIT_K1_UBOOT_ENV} ${SPACEMIT_K1_BOOT_SCRIPT} ${SPACEMIT_K1_RV2_DTB})
 endif()
+if(H96_MAX_V11_SUPPORT)
+    # The Android miniloader scans GPT labels on removable media and can load
+    # these board-specific stages without replacing the eMMC bootloader.
+    # Keep the sector numbers used by RK3318 Android firmware and Armbian:
+    # uboot at LBA 16384, trust at LBA 24576, then the EFI volume at LBA 32768.
+    list(APPEND _liberntimg_mbr_args -gpt)
+    list(APPEND _liberntimg_leading_args
+        -data ${H96_MAX_V11_UBOOT_IMG}
+        -start ${H96_MAX_V11_UBOOT_PARTITION_SECTOR}
+        -size 8192
+        -guid ebd0a0a2-b9e5-4433-87c0-68b6b72699c7
+        -name uboot
+        -data ${H96_MAX_V11_TRUSTOS_IMG}
+        -start ${H96_MAX_V11_TRUST_PARTITION_SECTOR}
+        -size 8192
+        -guid ebd0a0a2-b9e5-4433-87c0-68b6b72699c7
+        -name trust)
+    list(APPEND _liberntimg_boot_partition_args
+        -guid c12a7328-f81f-11d2-ba4b-00a0c93ec93b
+        -name boot)
+    list(APPEND _liberntimg_system_partition_args
+        -guid ebd0a0a2-b9e5-4433-87c0-68b6b72699c7
+        -name LiberNT)
+    list(APPEND _liberntimg_deps ${H96_MAX_V11_UBOOT_IMG} ${H96_MAX_V11_TRUSTOS_IMG})
+endif()
 if(STARFIVE_JH7110_SUPPORT)
     set(_preinstall_boot_partition_fs fat32)
     list(APPEND _preinstall_boot_partition_files
@@ -647,10 +674,15 @@ if(VONTAR_X3_SUPPORT)
 endif()
 if(H96_MAX_V11_SUPPORT)
     list(APPEND _preinstall_boot_partition_files
+        -mkdir extlinux
+        -add ${H96_MAX_V11_EXTLINUX_CONF} extlinux/extlinux.conf
+        -add ${H96_MAX_V11_CHAIN_UBOOT_IMAGE} LiberNT-H96-Max-V11-U-Boot-Chain.uImage
         -mkdir dtb
         -mkdir dtb/rockchip
         -add ${H96_MAX_V11_DTB} dtb/rockchip/rk3318-box.dtb)
-    list(APPEND _preinstall_partition_deps ${H96_MAX_V11_DTB})
+    list(APPEND _preinstall_partition_deps
+        ${H96_MAX_V11_EXTLINUX_CONF}
+        ${H96_MAX_V11_CHAIN_UBOOT_IMAGE} ${H96_MAX_V11_DTB})
 endif()
 macro(libernt_standard_disk_ids)
     string(UUID _standard_disk NAMESPACE 354fa6e5-5e45-49af-91bf-1fd2754e470a NAME "LiberNT standard disk" TYPE SHA1)
