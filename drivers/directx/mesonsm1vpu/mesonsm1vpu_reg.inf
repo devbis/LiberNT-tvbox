@@ -1,0 +1,15 @@
+; PROJECT: LiberNT Amlogic SM1 VPU display miniport
+; SPDX-License-Identifier: GPL-3.0-or-later
+
+[AddReg]
+HKLM,"SYSTEM\CurrentControlSet\Services\mesonsm1vpu","ErrorControl",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Services\mesonsm1vpu","Group",0x00000000,"Video"
+HKLM,"SYSTEM\CurrentControlSet\Services\mesonsm1vpu","ImagePath",0x00020000,"system32\drivers\mesonsm1vpu.sys"
+HKLM,"SYSTEM\CurrentControlSet\Services\mesonsm1vpu","Start",0x00010001,0x00000003
+HKLM,"SYSTEM\CurrentControlSet\Services\mesonsm1vpu","Type",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\mesonsm1vpu","UserModeDriverName",0x00010000,"softgpuum.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\mesonsm1vpu","UserModeDriverNameWow",0x00010000,"softgpuum.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\mesonsm1vpu\Video","Service",0x00000000,"mesonsm1vpu"
+HKLM,"SYSTEM\CurrentControlSet\Services\mesonsm1vpu\Device0","InstalledDisplayDrivers",0x00010000,"framebuf"
+HKLM,"SYSTEM\CurrentControlSet\Services\mesonsm1vpu\Device0","Device Description",0x00000000,"Amlogic SM1 VPU Display"
+HKLM,"SYSTEM\CurrentControlSet\Services\mesonsm1vpu\Device0","VgaCompatible",0x00010001,0x00000000

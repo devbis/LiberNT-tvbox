@@ -1,0 +1,54 @@
+; LiberNT Amlogic SM1 VPU display miniport
+
+[Version]
+Signature="$Windows NT$"
+LayoutFile=layout.inf
+Class=Display
+ClassGUID={4D36E968-E325-11CE-BFC1-08002BE10318}
+Provider=%LiberNT%
+DriverVer=11/30/2026,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir=12
+MesonSm1Vpu.CopyFiles=12
+
+[Manufacturer]
+%LiberNT%=MesonSm1VpuModels,NTarm64
+
+[MesonSm1VpuModels.NTarm64]
+%MesonSm1Vpu.DeviceDesc%=MesonSm1Vpu_Install,FDT\amlogic_meson-g12a-vpu
+
+[MesonSm1Vpu_Install]
+CopyFiles=MesonSm1Vpu.CopyFiles
+AddReg=MesonSm1Vpu.Settings
+
+[MesonSm1Vpu.CopyFiles]
+mesonsm1vpu.sys
+
+[MesonSm1Vpu.Settings]
+HKR,,InstalledDisplayDrivers,%REG_MULTI_SZ%,framebuf
+HKR,,VgaCompatible,%REG_DWORD%,0
+HKR,,DefaultSettings.VRefresh,%REG_DWORD%,60
+HKR,,DefaultSettings.BitsPerPel,%REG_DWORD%,32
+HKR,,DefaultSettings.XResolution,%REG_DWORD%,1920
+HKR,,DefaultSettings.YResolution,%REG_DWORD%,1080
+HKR,,Device Description,%REG_SZ%,%MesonSm1Vpu.DeviceDesc%
+
+[MesonSm1Vpu_Install.Services]
+AddService=mesonsm1vpu,0x00000002,MesonSm1Vpu.Service
+
+[MesonSm1Vpu.Service]
+DisplayName=%MesonSm1Vpu.ServiceDesc%
+ServiceType=1
+StartType=3
+ErrorControl=0
+ServiceBinary=%12%\mesonsm1vpu.sys
+LoadOrderGroup=Video
+
+[Strings]
+LiberNT="LiberNT"
+MesonSm1Vpu.DeviceDesc="Amlogic SM1 VPU Display"
+MesonSm1Vpu.ServiceDesc="LiberNT Amlogic SM1 VPU Display Driver"
+REG_MULTI_SZ=0x00010000
+REG_DWORD=0x00010001
+REG_SZ=0x00000000
