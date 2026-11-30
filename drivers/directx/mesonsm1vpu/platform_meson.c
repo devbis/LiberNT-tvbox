@@ -1,0 +1,606 @@
+/*
+ * PROJECT:     LiberNT Amlogic SM1 VPU display miniport
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Native VPU OSD1 scanout provider
+ * COPYRIGHT:   Copyright 2026 LiberNT contributors
+ */
+
+#include "softgpu.h"
+#include "softgpu_2d_core.h"
+#include <libernt/drivers/fdtdrv.h>
+
+#define MSM1_TAG '1sVM'
+#define MSM1_REG(Reg) ((ULONG)(Reg) << 2)
+#define MSM1_CANVAS_DATA_LOW 0x00
+#define MSM1_CANVAS_DATA_HIGH 0x04
+#define MSM1_CANVAS_ADDRESS 0x08
+#define MSM1_CANVAS_READ_ENABLE (1UL << 8)
+#define MSM1_CANVAS_WRITE_ENABLE (1UL << 9)
+#define MSM1_OSD1_CTRL_STAT 0x1a10
+#define MSM1_OSD1_CTRL_STAT2 0x1a2d
+#define MSM1_OSD1_BLOCK0_W0 0x1a1b
+#define MSM1_OSD1_BLOCK0_W1 0x1a1c
+#define MSM1_OSD1_BLOCK0_W2 0x1a1d
+#define MSM1_OSD1_BLOCK0_W3 0x1a1e
+#define MSM1_OSD1_BLOCK0_W4 0x1a13
+#define MSM1_OSD_BLEND_CTRL 0x39b0
+#define MSM1_OSD_BLEND_DIN0_SCOPE_H 0x39b1
+#define MSM1_OSD_BLEND_DIN0_SCOPE_V 0x39b2
+#define MSM1_OSD_BLEND0_SIZE 0x39bb
+#define MSM1_OSD_BLEND1_SIZE 0x39bc
+#define MSM1_OSD1_BLEND_SRC_CTRL 0x1dfd
+#define MSM1_VPP_OUT_H_V_SIZE 0x1da5
+#define MSM1_OSD_ENABLE (1UL << 21)
+#define MSM1_OSD_BLOCK0_ENABLE 1UL
+#define MSM1_OSD_ENDIAN_LITTLE (1UL << 15)
+#define MSM1_OSD_BLOCK_32 (5UL << 8)
+#define MSM1_OSD_ARGB8888 (1UL << 2)
+#define MSM1_OSD_ALPHA_REPLACE (1UL << 14)
+#define MSM1_OSD_ALPHA_REPLACE_VALUE (0xffUL << 6)
+#define MSM1_OSD_BLEND_PATH_ENABLE (1UL << 20)
+#define MSM1_OSD_POSTBLEND_SOURCE (3UL << 8)
+#define MSM1_WIDTH_MIN 640UL
+#define MSM1_HEIGHT_MIN 480UL
+#define MSM1_DMA_LIMIT 0xffffffffULL
+
+typedef struct _MSM1_CONTEXT
+{
+    FDT_DRIVER_TREE Tree;
+    PUCHAR Vpu;
+    ULONG VpuSize;
+    PUCHAR Canvas;
+    ULONG CanvasSize;
+    ULONG CanvasId;
+    ULONG SavedCanvasLow;
+    ULONG SavedCanvasHigh;
+    ULONG SavedRegisters[13];
+    KSPIN_LOCK Lock;
+    ULONG Width;
+    ULONG Height;
+    ULONG Pitch;
+    PHYSICAL_ADDRESS Primary;
+    BOOLEAN PrimaryVisible;
+    BOOLEAN DisplayPowerOn;
+    BOOLEAN SavedStateValid;
+    BOOLEAN OwnsOutput;
+} MSM1_CONTEXT, *PMSM1_CONTEXT;
+
+static const ULONG Msm1SavedOffsets[RTL_NUMBER_OF(((PMSM1_CONTEXT)0)->SavedRegisters)] =
+{
+    MSM1_OSD1_CTRL_STAT,
+    MSM1_OSD1_CTRL_STAT2,
+    MSM1_OSD1_BLOCK0_W0,
+    MSM1_OSD1_BLOCK0_W1,
+    MSM1_OSD1_BLOCK0_W2,
+    MSM1_OSD1_BLOCK0_W3,
+    MSM1_OSD1_BLOCK0_W4,
+    MSM1_OSD_BLEND_CTRL,
+    MSM1_OSD_BLEND_DIN0_SCOPE_H,
+    MSM1_OSD_BLEND_DIN0_SCOPE_V,
+    MSM1_OSD_BLEND0_SIZE,
+    MSM1_OSD_BLEND1_SIZE,
+    MSM1_OSD1_BLEND_SRC_CTRL
+};
+
+static ULONG
+Msm1Read(
+    _In_ PMSM1_CONTEXT Context,
+    _In_ ULONG Register)
+{
+    return READ_REGISTER_ULONG((PULONG)(Context->Vpu + MSM1_REG(Register)));
+}
+
+static VOID
+Msm1Write(
+    _In_ PMSM1_CONTEXT Context,
+    _In_ ULONG Register,
+    _In_ ULONG Value)
+{
+    WRITE_REGISTER_ULONG((PULONG)(Context->Vpu + MSM1_REG(Register)), Value);
+}
+
+static VOID
+Msm1WriteCanvas(
+    _In_ PMSM1_CONTEXT Context,
+    _In_ ULONG Low,
+    _In_ ULONG High)
+{
+    WRITE_REGISTER_ULONG((PULONG)(Context->Canvas + MSM1_CANVAS_DATA_LOW), Low);
+    WRITE_REGISTER_ULONG((PULONG)(Context->Canvas + MSM1_CANVAS_DATA_HIGH), High);
+    WRITE_REGISTER_ULONG((PULONG)(Context->Canvas + MSM1_CANVAS_ADDRESS),
+                         MSM1_CANVAS_WRITE_ENABLE | Context->CanvasId);
+    (VOID)READ_REGISTER_ULONG((PULONG)(Context->Canvas + MSM1_CANVAS_DATA_HIGH));
+}
+
+static VOID
+Msm1ReadCanvas(
+    _Inout_ PMSM1_CONTEXT Context)
+{
+    WRITE_REGISTER_ULONG((PULONG)(Context->Canvas + MSM1_CANVAS_ADDRESS),
+                         MSM1_CANVAS_READ_ENABLE | Context->CanvasId);
+    Context->SavedCanvasLow = READ_REGISTER_ULONG((PULONG)(Context->Canvas + MSM1_CANVAS_DATA_LOW));
+    Context->SavedCanvasHigh = READ_REGISTER_ULONG((PULONG)(Context->Canvas + MSM1_CANVAS_DATA_HIGH));
+}
+
+static BOOLEAN
+Msm1ValidateMode(
+    _In_ ULONG Width,
+    _In_ ULONG Height)
+{
+    return Width >= MSM1_WIDTH_MIN &&
+           Height >= MSM1_HEIGHT_MIN &&
+           Width <= SOFTGPU_MAX_DISPLAY_WIDTH &&
+           Height <= SOFTGPU_MAX_DISPLAY_HEIGHT &&
+           Width <= 0x1fff && Height <= 0x1fff &&
+           Width <= MAXULONG / SOFTGPU_DISPLAY_BYTES_PER_PIXEL;
+}
+
+static VOID
+Msm1SaveOutput(
+    _Inout_ PMSM1_CONTEXT Context)
+{
+    ULONG Index;
+    ULONG Word0;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Msm1SavedOffsets); ++Index)
+        Context->SavedRegisters[Index] = Msm1Read(Context, Msm1SavedOffsets[Index]);
+
+    Word0 = Context->SavedRegisters[2];
+    Context->CanvasId = (Word0 >> 16) & 0xff;
+    Msm1ReadCanvas(Context);
+    Context->SavedStateValid = TRUE;
+}
+
+static VOID
+Msm1RestoreOutputLocked(
+    _Inout_ PMSM1_CONTEXT Context)
+{
+    ULONG Index;
+
+    if (!Context->OwnsOutput || !Context->SavedStateValid)
+        return;
+
+    Msm1Write(Context,
+              MSM1_OSD1_CTRL_STAT,
+              Msm1Read(Context, MSM1_OSD1_CTRL_STAT) &
+                  ~(MSM1_OSD_ENABLE | MSM1_OSD_BLOCK0_ENABLE));
+    Msm1WriteCanvas(Context, Context->SavedCanvasLow, Context->SavedCanvasHigh);
+    for (Index = 1; Index < RTL_NUMBER_OF(Msm1SavedOffsets); ++Index)
+        Msm1Write(Context, Msm1SavedOffsets[Index], Context->SavedRegisters[Index]);
+    KeMemoryBarrier();
+    Msm1Write(Context, MSM1_OSD1_CTRL_STAT, Context->SavedRegisters[0]);
+    Context->OwnsOutput = FALSE;
+}
+
+static NTSTATUS
+Msm1ProgramCanvas(
+    _Inout_ PMSM1_CONTEXT Context,
+    _In_ PHYSICAL_ADDRESS Address,
+    _In_ ULONG Pitch,
+    _In_ ULONG Height)
+{
+    ULONGLONG Physical = (ULONGLONG)Address.QuadPart;
+    ULONGLONG End;
+    ULONGLONG StrideUnits;
+    ULONG DataLow, DataHigh;
+
+    if (Physical == 0 || Pitch == 0 || Height == 0 ||
+        Physical > MSM1_DMA_LIMIT ||
+        (ULONGLONG)Pitch > MSM1_DMA_LIMIT - Physical ||
+        (ULONGLONG)Pitch > 0x3fff8 || Height > 0x1fff)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    End = Physical + (ULONGLONG)Pitch * Height;
+    if (End <= Physical || End - 1 > MSM1_DMA_LIMIT)
+        return STATUS_INVALID_PARAMETER;
+
+    StrideUnits = ((ULONGLONG)Pitch + 7) >> 3;
+    if (StrideUnits > 0x1fff)
+        return STATUS_INVALID_PARAMETER;
+
+    DataLow = (ULONG)((Physical + 7) >> 3) | ((ULONG)StrideUnits << 29);
+    DataHigh = (ULONG)(StrideUnits >> 3) | (Height << 9);
+    Msm1WriteCanvas(Context, DataLow, DataHigh);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+Msm1ApplyPrimaryLocked(
+    _Inout_ PMSM1_CONTEXT Context)
+{
+    ULONG Control, Control2, Word0, Blend;
+    NTSTATUS Status;
+
+    if (!Context->PrimaryVisible || !Context->DisplayPowerOn || Context->Primary.QuadPart == 0)
+    {
+        Control = Msm1Read(Context, MSM1_OSD1_CTRL_STAT);
+        Msm1Write(Context, MSM1_OSD1_CTRL_STAT,
+                  Control & ~(MSM1_OSD_ENABLE | MSM1_OSD_BLOCK0_ENABLE));
+        Context->OwnsOutput = TRUE;
+        return STATUS_SUCCESS;
+    }
+
+    Status = Msm1ProgramCanvas(Context, Context->Primary, Context->Pitch, Context->Height);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Control2 = Msm1Read(Context, MSM1_OSD1_CTRL_STAT2);
+    Control2 = (Control2 & ~MSM1_OSD_ALPHA_REPLACE) | MSM1_OSD_ALPHA_REPLACE;
+    Msm1Write(Context, MSM1_OSD1_CTRL_STAT2,
+              Control2 | MSM1_OSD_ALPHA_REPLACE_VALUE);
+
+    Word0 = (Context->CanvasId << 16) |
+            MSM1_OSD_ENDIAN_LITTLE |
+            MSM1_OSD_BLOCK_32 |
+            MSM1_OSD_ARGB8888;
+    Msm1Write(Context, MSM1_OSD1_BLOCK0_W0, Word0);
+    Msm1Write(Context, MSM1_OSD1_BLOCK0_W1, (Context->Width - 1) << 16);
+    Msm1Write(Context, MSM1_OSD1_BLOCK0_W2, (Context->Height - 1) << 16);
+    Msm1Write(Context, MSM1_OSD1_BLOCK0_W3, (Context->Width - 1) << 16);
+    Msm1Write(Context, MSM1_OSD1_BLOCK0_W4, (Context->Height - 1) << 16);
+
+    Blend = (1UL) |
+            (1UL << 20) |
+            (1UL << 24) |
+            (1UL << 25) |
+            (1UL << 26) |
+            (1UL << 27) |
+            (4UL << 29);
+    Msm1Write(Context, MSM1_OSD_BLEND_CTRL, Blend);
+    Msm1Write(Context, MSM1_OSD_BLEND_DIN0_SCOPE_H, (Context->Width - 1) << 16);
+    Msm1Write(Context, MSM1_OSD_BLEND_DIN0_SCOPE_V, (Context->Height - 1) << 16);
+    Msm1Write(Context, MSM1_OSD_BLEND0_SIZE, (Context->Height << 16) | Context->Width);
+    Msm1Write(Context, MSM1_OSD_BLEND1_SIZE, (Context->Height << 16) | Context->Width);
+
+    Control = MSM1_OSD_ENABLE | (0x100UL << 12) | MSM1_OSD_BLOCK0_ENABLE;
+    Msm1Write(Context, MSM1_OSD1_CTRL_STAT, Control);
+    Msm1Write(Context, MSM1_OSD1_BLEND_SRC_CTRL,
+              (Msm1Read(Context, MSM1_OSD1_BLEND_SRC_CTRL) & ~0x300UL) |
+                  MSM1_OSD_BLEND_PATH_ENABLE | MSM1_OSD_POSTBLEND_SOURCE);
+    KeMemoryBarrier();
+    Context->OwnsOutput = TRUE;
+    return STATUS_SUCCESS;
+}
+
+static VOID
+Msm1ReleaseContext(
+    _Inout_ PMSM1_CONTEXT Context,
+    _In_ BOOLEAN Restore)
+{
+    KIRQL OldIrql;
+
+    if (Restore && Context->Vpu != NULL && Context->Canvas != NULL)
+    {
+        KeAcquireSpinLock(&Context->Lock, &OldIrql);
+        Msm1RestoreOutputLocked(Context);
+        KeReleaseSpinLock(&Context->Lock, OldIrql);
+    }
+    if (Context->Canvas != NULL)
+        Context->Tree.Io->Unmap(Context->Canvas, Context->CanvasSize);
+    if (Context->Vpu != NULL)
+        Context->Tree.Io->Unmap(Context->Vpu, Context->VpuSize);
+    FdtDriverClose(&Context->Tree);
+    ExFreePoolWithTag(Context, MSM1_TAG);
+}
+
+static NTSTATUS
+NTAPI
+Msm1SetMode(
+    _Inout_ PSOFTGPU_DEVICE Device,
+    _In_ const SOFTGPU_DISPLAY_MODE *Mode)
+{
+    PMSM1_CONTEXT Context;
+
+    if (Device == NULL || Mode == NULL || Device->PlatformContext == NULL)
+        return STATUS_INVALID_PARAMETER;
+    Context = Device->PlatformContext;
+    if (Mode->Width != Context->Width || Mode->Height != Context->Height ||
+        Mode->Pitch < Context->Width * SOFTGPU_DISPLAY_BYTES_PER_PIXEL)
+    {
+        return STATUS_GRAPHICS_INVALID_VIDEO_PRESENT_SOURCE_MODE;
+    }
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+SoftGpuPlatformValidatePdo(
+    _In_ PDEVICE_OBJECT PhysicalDeviceObject)
+{
+    FDT_DRIVER_TREE Tree;
+    const VOID *Compatible;
+    ULONG Length;
+    NTSTATUS Status;
+    BOOLEAN Match;
+
+    if (PhysicalDeviceObject == NULL)
+        return STATUS_INVALID_PARAMETER;
+    Status = FdtDriverOpen(PhysicalDeviceObject, &Tree);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Compatible = FdtGetProperty(&Tree.Fdt, Tree.Node, "compatible", &Length);
+    Match = Compatible != NULL &&
+            FdtStringListContains(Compatible, Length, "amlogic,meson-g12a-vpu");
+    FdtDriverClose(&Tree);
+    return Match ? STATUS_SUCCESS : STATUS_DEVICE_CONFIGURATION_ERROR;
+}
+
+NTSTATUS
+SoftGpuPlatformQueryStart(
+    _In_ PSOFTGPU_DEVICE Device,
+    _In_ PDXGK_INTERFACE DxgkInterface,
+    _Out_ PSOFTGPU_PLATFORM_CONFIG Config)
+{
+    DXGK_DEVICE_INFO Information;
+    PMSM1_CONTEXT Context;
+    ULONG CanvasHandle, CanvasNode, OutputSize, Width, Height, Pitch;
+    ULONG64 SlabSize;
+    NTSTATUS Status;
+
+    if (Device == NULL || DxgkInterface == NULL || Config == NULL ||
+        DxgkInterface->DxgkCbGetDeviceInformation == NULL || Device->PlatformContext != NULL)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    RtlZeroMemory(Config, sizeof(*Config));
+    RtlZeroMemory(&Information, sizeof(Information));
+    Status = DxgkInterface->DxgkCbGetDeviceInformation(DxgkInterface->DeviceHandle,
+                                                       &Information);
+    if (!NT_SUCCESS(Status) || Information.PhysicalDeviceObject == NULL)
+        return NT_SUCCESS(Status) ? STATUS_DEVICE_CONFIGURATION_ERROR : Status;
+
+    Context = ExAllocatePoolZero(NonPagedPool, sizeof(*Context), MSM1_TAG);
+    if (Context == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    KeInitializeSpinLock(&Context->Lock);
+    Context->DisplayPowerOn = TRUE;
+    Status = FdtDriverOpen(Information.PhysicalDeviceObject, &Context->Tree);
+    if (!NT_SUCCESS(Status))
+        goto Failure;
+
+    Context->Vpu = FdtDriverMapReg(&Context->Tree, Context->Tree.Node, 0,
+                                   NULL, &Context->VpuSize);
+    if (Context->Vpu == NULL || Context->VpuSize < MSM1_REG(MSM1_VPP_OUT_H_V_SIZE) + sizeof(ULONG))
+    {
+        Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+        goto Failure;
+    }
+
+    if (!FdtReadU32(&Context->Tree.Fdt, Context->Tree.Node, "amlogic,canvas", &CanvasHandle))
+    {
+        Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+        goto Failure;
+    }
+    CanvasNode = FdtDriverFindPhandle(&Context->Tree, CanvasHandle);
+    if (CanvasNode == FDT_NO_NODE)
+    {
+        Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+        goto Failure;
+    }
+    Context->Canvas = FdtDriverMapReg(&Context->Tree, CanvasNode, 0,
+                                     NULL, &Context->CanvasSize);
+    if (Context->Canvas == NULL || Context->CanvasSize < MSM1_CANVAS_ADDRESS + sizeof(ULONG))
+    {
+        Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+        goto Failure;
+    }
+
+    Msm1SaveOutput(Context);
+    OutputSize = Msm1Read(Context, MSM1_VPP_OUT_H_V_SIZE);
+    Width = (OutputSize >> 16) & 0xffff;
+    Height = OutputSize & 0xffff;
+    if (!Msm1ValidateMode(Width, Height))
+    {
+        Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+        goto Failure;
+    }
+
+    if (Width > MAXULONG / SOFTGPU_DISPLAY_BYTES_PER_PIXEL)
+    {
+        Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+        goto Failure;
+    }
+    Pitch = Width * SOFTGPU_DISPLAY_BYTES_PER_PIXEL;
+    SlabSize = (ULONGLONG)Pitch * Height;
+    if (SlabSize == 0 || SlabSize > SOFTGPU_MAX_SURFACE_SIZE)
+    {
+        Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+        goto Failure;
+    }
+
+    Context->Width = Width;
+    Context->Height = Height;
+    Context->Pitch = Pitch;
+    Config->Width = Width;
+    Config->Height = Height;
+    Config->Format = D3DDDIFMT_X8R8G8B8;
+    Config->ScanoutPitch = Pitch;
+    Config->ScanoutSize = SlabSize;
+    Config->HighestFrameBufferAddress.QuadPart = MSM1_DMA_LIMIT;
+    Config->ModeCount = 1;
+    Config->CurrentMode = 0;
+    Config->Modes[0].Width = Width;
+    Config->Modes[0].Height = Height;
+    Config->Modes[0].Pitch = Pitch;
+    Config->Modes[0].PlatformMode = 0;
+    Config->SetMode = Msm1SetMode;
+    Device->PlatformContext = Context;
+    return STATUS_SUCCESS;
+
+Failure:
+    Msm1ReleaseContext(Context, FALSE);
+    return Status;
+}
+
+ULONG
+SoftGpuPlatformDmaBufferPrivateDataSize(VOID)
+{
+    return 0;
+}
+
+ULONG
+SoftGpuPlatformDmaBufferSegmentSet(VOID)
+{
+    return 0;
+}
+
+NTSTATUS
+SoftGpuPlatformStartScanout(
+    _Inout_ PSOFTGPU_DEVICE Device)
+{
+    if (Device == NULL || Device->PlatformContext == NULL)
+        return STATUS_DEVICE_NOT_READY;
+    Device->PlatformDirectScanout = TRUE;
+    Device->PlatformHardwarePointer = FALSE;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+SoftGpuPlatformStopScanout(
+    _Inout_ PSOFTGPU_DEVICE Device)
+{
+    PMSM1_CONTEXT Context;
+
+    if (Device == NULL || Device->PlatformContext == NULL)
+        return STATUS_SUCCESS;
+    Context = Device->PlatformContext;
+    Device->PlatformContext = NULL;
+    Device->PlatformDirectScanout = FALSE;
+    Msm1ReleaseContext(Context, TRUE);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+SoftGpuPlatformSetPrimary(
+    _Inout_ PSOFTGPU_DEVICE Device,
+    _In_ PHYSICAL_ADDRESS PrimaryAddress,
+    _In_ ULONG Pitch,
+    _In_ ULONG Width,
+    _In_ ULONG Height,
+    _In_ BOOLEAN Visible)
+{
+    PMSM1_CONTEXT Context;
+    KIRQL OldIrql;
+    NTSTATUS Status;
+
+    if (Device == NULL || Device->PlatformContext == NULL)
+        return STATUS_DEVICE_NOT_READY;
+    Context = Device->PlatformContext;
+    if (Width != Context->Width || Height != Context->Height ||
+        Pitch < Width * SOFTGPU_DISPLAY_BYTES_PER_PIXEL ||
+        Pitch > SOFTGPU_MAX_DISPLAY_PITCH)
+    {
+        return STATUS_GRAPHICS_INVALID_VIDEO_PRESENT_SOURCE_MODE;
+    }
+
+    KeAcquireSpinLock(&Context->Lock, &OldIrql);
+    Context->Primary = PrimaryAddress;
+    Context->Pitch = Pitch;
+    Context->PrimaryVisible = Visible;
+    Status = Msm1ApplyPrimaryLocked(Context);
+    KeReleaseSpinLock(&Context->Lock, OldIrql);
+    return Status;
+}
+
+NTSTATUS
+SoftGpuPlatformPresentDisplayOnly(
+    _Inout_ PSOFTGPU_DEVICE Device,
+    _In_ const DXGKARG_PRESENT_DISPLAYONLY *PresentDisplayOnly)
+{
+    UNREFERENCED_PARAMETER(Device);
+    UNREFERENCED_PARAMETER(PresentDisplayOnly);
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS
+SoftGpuPlatformUpdatePointer(
+    _Inout_ PSOFTGPU_DEVICE Device)
+{
+    UNREFERENCED_PARAMETER(Device);
+    return STATUS_NOT_SUPPORTED;
+}
+
+VOID
+SoftGpuPlatformScanoutWritten(
+    _Inout_ PSOFTGPU_DEVICE Device,
+    _In_ const RECT *Rect)
+{
+    UNREFERENCED_PARAMETER(Device);
+    UNREFERENCED_PARAMETER(Rect);
+    KeMemoryBarrier();
+}
+
+VOID
+SoftGpuPlatformFillNodeMetadata(
+    _In_ ULONG NodeOrdinal,
+    _Out_ DXGKARG_GETNODEMETADATA *GetNodeMetadata)
+{
+    static const WCHAR FriendlyName[] = L"3D";
+
+    UNREFERENCED_PARAMETER(NodeOrdinal);
+    GetNodeMetadata->EngineType = DXGK_ENGINE_TYPE_3D;
+    RtlCopyMemory(GetNodeMetadata->FriendlyName, FriendlyName, sizeof(FriendlyName));
+}
+
+VOID
+SoftGpuPlatformInitializeTiming(
+    _Inout_ PSOFTGPU_DEVICE Device)
+{
+    if (Device != NULL)
+        InterlockedExchange(&Device->ScanoutVBlankAvailable, 0);
+}
+
+BOOLEAN
+SoftGpuPlatformWaitForVerticalBlank(
+    _Inout_ PSOFTGPU_DEVICE Device)
+{
+    UNREFERENCED_PARAMETER(Device);
+    return FALSE;
+}
+
+NTSTATUS
+SoftGpuPlatformQueryScanLine(
+    _In_ PSOFTGPU_DEVICE Device,
+    _Inout_ PDXGKARG_GETSCANLINE GetScanLine)
+{
+    if (Device == NULL || GetScanLine == NULL || GetScanLine->VidPnTargetId != 0)
+        return STATUS_INVALID_PARAMETER;
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS
+SoftGpuPlatformQueryDescriptor(
+    _In_ PSOFTGPU_DEVICE Device,
+    _Inout_ PDXGK_DEVICE_DESCRIPTOR DeviceDescriptor)
+{
+    if (Device == NULL || DeviceDescriptor == NULL)
+        return STATUS_INVALID_PARAMETER;
+    return STATUS_MONITOR_NO_DESCRIPTOR;
+}
+
+MEMORY_CACHING_TYPE
+SoftGpuPlatformSegmentCacheType(VOID)
+{
+    return MmWriteCombined;
+}
+
+NTSTATUS
+SoftGpuPlatformSetDisplayPower(
+    _Inout_ PSOFTGPU_DEVICE Device,
+    _In_ BOOLEAN On)
+{
+    PMSM1_CONTEXT Context;
+    KIRQL OldIrql;
+    NTSTATUS Status;
+
+    if (Device == NULL || Device->PlatformContext == NULL)
+        return STATUS_DEVICE_NOT_READY;
+    Context = Device->PlatformContext;
+    KeAcquireSpinLock(&Context->Lock, &OldIrql);
+    Context->DisplayPowerOn = On;
+    Status = Msm1ApplyPrimaryLocked(Context);
+    KeReleaseSpinLock(&Context->Lock, OldIrql);
+    return Status;
+}
