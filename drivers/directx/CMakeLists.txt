@@ -36,6 +36,7 @@ endif()
 if(REACTOS_USE_WDDM AND
    (REACTOS_WDDM_TARGET_LEVEL GREATER_EQUAL 2000) AND
    (ARCH STREQUAL "arm64") AND VONTAR_X3_SUPPORT)
+    add_subdirectory(mesonsm1vpu)
     add_subdirectory(mali-g31)  # Vontar X3 (Amlogic S905X3) Mali-G31 WDDM2 miniport and D3DKMT user-mode support
 endif()
 if(REACTOS_USE_WDDM AND
