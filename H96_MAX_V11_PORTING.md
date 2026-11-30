@@ -15,6 +15,9 @@ DDR blob, and an `idbloader.img` plus `u-boot.itb` boot chain:
 - [H96 Max V11 specifications](https://www.h96max.com/products-details/h96-max-v11-android-tv-box)
 - [Armbian board configuration](https://github.com/armbian/build/blob/main/config/boards/rk3318-box.tvb)
 - [Armbian RK3318 Box image](https://armbian.com/boards/rk3318-box)
+- [Linux RK3328 device tree](https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/rockchip/rk3328.dtsi)
+- [Linux RK3328 clock description](https://github.com/torvalds/linux/blob/master/drivers/clk/rockchip/clk-rk3328.c)
+- [RK3328 Technical Reference Manual](https://rockchip.fr/Rockchip%20RK3328%20TRM%20V1.1%20Part1.pdf)
 
 These are reference inputs, not proof that every H96 Max V11 PCB revision has
 the same memory wiring, storage, or peripherals. Use the DTB from the running
@@ -51,12 +54,21 @@ Armbian installation on this particular box when available.
 ## Bring-up sequence
 
 1. Capture the exact board revision, running Armbian DTB, and read-only UART
-   boot log. Keep the Android firmware and internal storage untouched while
-   recording the reference data.
-2. Build a board-compatible Rockchip U-Boot from the Armbian recipe. Confirm
-   EFI application launch and FDT handoff before writing a loader to internal
-   storage. Preserve a recovery path through the Rockchip maskrom interface.
-3. Bring up the ARM64 loader handoff, memory map, CPU/GIC/PSCI/timer ACPI
+   boot log. Keep the Android firmware and internal storage untouched.
+2. Prepare a LiberNT boot medium on removable storage. Do not treat USB mass
+   storage as a BootROM device: the RK3328 reference boot flow checks eMMC,
+   SPI NOR, SPI NAND, and SD in that order, then offers USB OTG download mode.
+   Verify the corresponding RK3318 behavior before relying on it.
+3. Build a board-compatible Rockchip U-Boot with a RAM-boot path, then use it
+   only from RAM to start LiberNT from USB storage. A 2025 U-Boot patch series
+   introduced MaskROM RAM boot for RK3328, and the local U-Boot v2026.07 tree
+   now contains `rockchip-ramboot.config`. Armbian's RK3318 board recipe names
+   `rk3318_ddr_333Mhz_v1.16.bin`; the H96 board DT and RAM-boot flow still need
+   adaptation and device confirmation. If RAM boot is unavailable, use a
+   removable SD boot only if the existing Android bootloader can chain to it.
+   Never use `rkdeveloptool wl`, erase commands, or an Android recovery image
+   during this non-destructive bring-up.
+4. Bring up the ARM64 loader handoff, memory map, CPU/GIC/PSCI/timer ACPI
    generation, and UART diagnostics using the board DTB.
 4. Implement storage and USB host support so the common LiberNT image can
    access its boot and installation media.
@@ -66,3 +78,9 @@ Armbian installation on this particular box when available.
 The shared ARM64 EFI path can reuse LiberNT's DTB-to-ACPI platform table
 generation. Device-specific peripherals still need either FDT-aware drivers or
 additional ACPI descriptions.
+
+The RK3328 BootROM reference is the [RK3328 TRM, boot procedure](https://rockchip.fr/Rockchip%20RK3328%20TRM%20V1.1%20Part1.pdf).
+The board-specific DDR blob is listed in the [Armbian RK3318 board recipe](https://github.com/armbian/build/blob/main/config/boards/rk3318-box.tvb).
+The [U-Boot RAM-boot configuration](https://github.com/u-boot/u-boot/blob/master/board/rockchip/rockchip-ramboot.config)
+provides the MaskROM image option, but does not establish compatibility with
+this specific RK3318 board or its Android boot configuration.
