@@ -2,6 +2,7 @@
 set(REALTEK_BT_FIRMWARE_DIR "" CACHE PATH "Directory holding Realtek Bluetooth rtl*_fw.bin and rtl*_config.bin files")
 set(INTEL_BT_FIRMWARE_DIR "" CACHE PATH "Directory holding Intel Bluetooth ibt-*.sfi and ibt-*.ddc files")
 set(BROADCOM_BT_FIRMWARE_DIR "" CACHE PATH "Directory holding Broadcom Bluetooth BCM*.hcd patch RAM files")
+set(BRCM_BT_FIRMWARE_DIR "" CACHE PATH "Directory holding Broadcom Bluetooth BCM4335C0.hcd firmware")
 
 if(INTEL_BT_FIRMWARE_DIR)
     file(GLOB _intel_bt_firmware ${INTEL_BT_FIRMWARE_DIR}/ibt-*.sfi ${INTEL_BT_FIRMWARE_DIR}/ibt-*.ddc ${INTEL_BT_FIRMWARE_DIR}/LICENCE.ibt_firmware)
@@ -24,6 +25,11 @@ if(BROADCOM_BT_FIRMWARE_DIR)
     endforeach()
 endif()
 
+if(BRCM_BT_FIRMWARE_DIR AND EXISTS "${BRCM_BT_FIRMWARE_DIR}/BCM4335C0.hcd")
+    add_cd_file(FILE "${BRCM_BT_FIRMWARE_DIR}/BCM4335C0.hcd"
+        DESTINATION reactos/system32/drivers/brcm NO_CAB FOR all)
+endif()
+
 if((ARCH STREQUAL "arm64") AND APPLE_SILICON_SUPPORT)
     add_subdirectory(bcmpcibt)
 endif()
@@ -36,3 +42,7 @@ add_subdirectory(hidbth)
 add_subdirectory(hidbthle)
 add_subdirectory(rtkh5bt)
 add_subdirectory(vbthhci)
+
+if((ARCH STREQUAL "arm64") AND VONTAR_X3_SUPPORT)
+    add_subdirectory(brcmbtuart)
+endif()
