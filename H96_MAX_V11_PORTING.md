@@ -84,12 +84,9 @@ Armbian installation on this particular box when available.
   standard-mode clock rates. Board pinctrl and voltage/power sequencing are
   not implemented, and the SP2734C Wi-Fi function remains out of scope.
 - The H96 profile enables the RK3328 DWC3/xHCI glue. It enables the three
-  DWC3 CRU clocks and exposes its xHCI core through LiberNT's existing USB
-  stack. For RK3328, the glue accepts both `dr_mode = "host"` and the common
-  `dr_mode = "otg"` DT setting, then pins the controller to host mode because
-  LiberNT currently exposes only the xHCI host interface. The separate USB2
-  EHCI/OHCI host pair, native HDMI/VOP scanout, and board-specific audio are
-  still not implemented.
+  DWC3 CRU clocks, sets the controller to host mode, and exposes its xHCI core
+  through LiberNT's existing USB stack. The USB2 EHCI/OHCI host controllers,
+  HDMI/VPU, and board-specific audio are still not implemented.
 - The H96 profile now also includes the first RK3328 GMAC2PHY path in the
   existing ARM64 DWMAC miniport. It enables the MAC clocks, configures the
   integrated RMII PHY through the Rockchip GRF, pulses the MAC/PHY resets,
@@ -123,8 +120,8 @@ Armbian installation on this particular box when available.
    generation, and UART diagnostics using the board DTB.
 5. Bring up the DWC3/xHCI controller, then implement the USB2 EHCI/OHCI host
    paths and validate USB input and removable storage.
-6. Add Rockchip HDMI/VPU scanout and then Ethernet. Investigate SP2734C Wi-Fi
-   separately after identifying its firmware/NVRAM inputs and SDIO wiring.
+6. Add Rockchip HDMI/VPU scanout. Investigate SP2734C Wi-Fi separately after
+   identifying its firmware/NVRAM inputs and SDIO wiring.
 
 The shared ARM64 EFI path can reuse LiberNT's DTB-to-ACPI platform table
 generation. Device-specific peripherals still need either FDT-aware drivers or
