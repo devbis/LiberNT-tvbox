@@ -1,7 +1,7 @@
 /*
- * PROJECT:     LiberNT Amlogic DWMAC Ethernet Driver
+ * PROJECT:     LiberNT ARM64 DWMAC Ethernet Driver
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Amlogic G12A/SM1 DWMAC 3.70a NDIS 6.30 miniport header
+ * PURPOSE:     Amlogic G12A/SM1 and RK3328 DWMAC 3.70a NDIS 6.30 miniport header
  * COPYRIGHT:   Copyright 2026 LiberNT contributors
  */
 
@@ -183,6 +183,25 @@
 #define MESON_EFUSE_SHMEM_OUT_SMC 0x82000021u
 #define MESON_EFUSE_SHMEM_SIZE 4096u
 
+#define RK3328_CRU_CLKGATE_BASE 0x200u
+#define RK3328_CRU_SOFTRST_BASE 0x300u
+#define RK3328_CRU_MIN_SIZE 0x400u
+#define RK3328_GRF_MAC_CON2 0x0908u
+#define RK3328_GRF_MACPHY_CON0 0x0b00u
+#define RK3328_GRF_MACPHY_CON1 0x0b04u
+#define RK3328_GRF_MACPHY_CON2 0x0b08u
+#define RK3328_GRF_MACPHY_CON3 0x0b0cu
+#define RK3328_GRF_MIN_SIZE 0x0b10u
+
+#define RK3328_SCLK_MAC2PHY_RXTX 83u
+#define RK3328_SCLK_MAC2PHY_SRC 84u
+#define RK3328_SCLK_MAC2PHY_REF 85u
+#define RK3328_SCLK_MAC2PHY_OUT 86u
+#define RK3328_ACLK_MAC2PHY 149u
+#define RK3328_PCLK_MAC2PHY 222u
+#define RK3328_SRST_GMAC2PHY_A 98u
+#define RK3328_SRST_MACPHY 100u
+
 typedef struct _MESONG12_DWMAC_DESCRIPTOR
 {
     volatile ULONG Des0;
@@ -227,6 +246,12 @@ typedef struct _MESONG12_DWMAC_ADAPTER
     PUCHAR MdioMuxBase;
     ULONG MdioMuxLength;
     PHYSICAL_ADDRESS MdioMuxPhysical;
+    PUCHAR RkGrfBase;
+    ULONG RkGrfLength;
+    PHYSICAL_ADDRESS RkGrfPhysical;
+    PUCHAR RkCruBase;
+    ULONG RkCruLength;
+    PHYSICAL_ADDRESS RkCruPhysical;
     PUCHAR EfuseOutputBase;
     ULONG EfuseOutputLength;
     PHYSICAL_ADDRESS EfuseOutputPhysical;
@@ -264,12 +289,17 @@ typedef struct _MESONG12_DWMAC_ADAPTER
     ULONG PacketFilter;
     ULONG Lookahead;
     ULONG64 LinkSpeed;
+    ULONG64 MaximumLinkSpeed;
     NDIS_MEDIA_CONNECT_STATE MediaConnectState;
     NDIS_MEDIA_DUPLEX_STATE MediaDuplexState;
     NDIS_MINIPORT_TIMER LinkTimer;
     BOOLEAN LinkTimerInitialized;
     BOOLEAN DatapathReady;
+    BOOLEAN HardwarePowered;
     BOOLEAN HhiMapped;
+    BOOLEAN RkGrfMapped;
+    BOOLEAN RkCruMapped;
+    BOOLEAN Rockchip;
     BOOLEAN PrgMapped;
     BOOLEAN MdioMuxMapped;
     BOOLEAN EfuseMapped;

@@ -1,4 +1,4 @@
-; PROJECT: LiberNT Amlogic G12A/SM1 Ethernet miniport
+; PROJECT: LiberNT ARM64 DWMAC Ethernet miniport
 ; LICENSE: GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
 
 [Version]
@@ -17,6 +17,7 @@ DefaultDestDir=12
 
 [MesonMfg.NTARM64]
 %MesonDwmac.DeviceDesc%=MesonDwmac_Inst,FDT\amlogic_meson-g12a-dwmac
+%MesonDwmac.DeviceDesc%=MesonDwmac_Inst,FDT\rockchip_rk3328-gmac
 
 [MesonDwmac_Inst.NT]
 Characteristics=0x4
@@ -54,7 +55,7 @@ mesong12dwmac.sys=1
 
 [Strings]
 LiberNT="LiberNT Project"
-Manufacturer="Amlogic"
-DiskName="LiberNT Amlogic Ethernet Driver Disk"
-MesonDwmac.DeviceDesc="Amlogic Meson G12A/SM1 Gigabit Ethernet Controller"
-MesonDwmac.ServiceDesc="Amlogic Meson DWMAC Ethernet Miniport"
+Manufacturer="LiberNT"
+DiskName="LiberNT ARM64 Ethernet Driver Disk"
+MesonDwmac.DeviceDesc="ARM64 Synopsys DWMAC Ethernet Controller"
+MesonDwmac.ServiceDesc="LiberNT ARM64 DWMAC Ethernet Miniport"
