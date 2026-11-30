@@ -1,0 +1,47 @@
+; PROJECT:     LiberNT Broadcom Bluetooth UART transport
+; LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+; PURPOSE:     Vontar X3 AP6335i Bluetooth HCI transport installation file
+
+[Version]
+Signature="$Windows NT$"
+Class=System
+ClassGUID={4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider=%ProviderName%
+CatalogFile=brcmbtuart.cat
+DriverVer=11/30/2026,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir=12
+
+[Manufacturer]
+%ManufacturerName%=BroadcomMfg,NTarm64
+
+[BroadcomMfg.NTarm64]
+%BRCMBT.DeviceDesc%=BRCMBT_Inst,FDT\brcm_bcm43438-bt
+
+[BRCMBT_Inst.NT]
+CopyFiles=BRCMBT_CopyFiles.NT
+
+[BRCMBT_CopyFiles.NT]
+brcmbtuart.sys
+
+[BRCMBT_Inst.NT.Services]
+AddService=brcmbtuart,0x00000002,BRCMBT_Service_Inst
+
+[BRCMBT_Service_Inst]
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\brcmbtuart.sys
+
+[SourceDisksNames]
+1=%DiskName%,,,
+
+[SourceDisksFiles]
+brcmbtuart.sys=1
+
+[Strings]
+ProviderName="LiberNT contributors"
+ManufacturerName="Broadcom"
+DiskName="Broadcom UART Bluetooth Driver Disk"
+BRCMBT.DeviceDesc="Broadcom BCM43438 UART Bluetooth transport"
