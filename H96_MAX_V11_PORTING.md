@@ -14,9 +14,11 @@ DDR blob, and an `idbloader.img` plus `u-boot.itb` boot chain:
 
 - [H96 Max V11 specifications](https://www.h96max.com/products-details/h96-max-v11-android-tv-box)
 - [Armbian board configuration](https://github.com/armbian/build/blob/main/config/boards/rk3318-box.tvb)
+- [Armbian RK3318 Box device tree](https://github.com/armbian/build/blob/main/patch/kernel/archive/rockchip64-6.18/dt/rk3318-box.dts)
 - [Armbian RK3318 Box image](https://armbian.com/boards/rk3318-box)
 - [Linux RK3328 device tree](https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/rockchip/rk3328.dtsi)
 - [Linux RK3328 clock description](https://github.com/torvalds/linux/blob/master/drivers/clk/rockchip/clk-rk3328.c)
+- [Linux RK3328 USB2 PHY description](https://github.com/torvalds/linux/blob/master/drivers/phy/rockchip/phy-rockchip-inno-usb2.c)
 - [RK3328 Technical Reference Manual](https://rockchip.fr/Rockchip%20RK3328%20TRM%20V1.1%20Part1.pdf)
 
 These are reference inputs, not proof that every H96 Max V11 PCB revision has
@@ -28,49 +30,45 @@ Armbian installation on this particular box when available.
 - `profile_h96_max_v11` enables H96 Max V11 boot-media support and packages the
   board DTB at `dtb/rockchip/rk3318-box.dtb` in the preinstalled image. It also
   packages a Linux-protocol legacy uImage containing the transition U-Boot and
-  an `extlinux/extlinux.conf` entry. The stock Android U-Boot enters the
-  transition U-Boot through `sysboot` and `bootm`, avoiding the vendor
-  U-Boot 2017.09 `source` path that failed while parsing the generated script.
-  The transition
-  U-Boot's built-in `bootcmd` then loads LiberNT's EFI application and DTB.
-  Neither stage writes eMMC or saves environment. This unit's ROM UART log
+  an `extlinux/extlinux.conf` entry. The card's GPT contains the stock RK3318
+  Multitool `uboot.img` in Rockchip miniloader format and a matching `trust`
+  image. The board's early loader scans these GPT partitions and loads U-Boot
+  from the card. That U-Boot scans extlinux and starts the transition image;
+  the transition U-Boot then loads LiberNT's EFI application and DTB. This SD
+  path does not write eMMC or save its environment. This unit's UART log
   reports 4 GiB of DDR3, so transition U-Boot skips probing the already
   initialized RK3328 DRAM controller. It caps its usable RAM top at
   `0xff000000`, matching the ceiling in the stock Linux boot log.
 - Configure with `-DROSCONFIG_PROFILE=profile_h96_max_v11` and provide the
-  matching `rk3318-box.dtb`, an EFI-enabled Rockchip miniloader-format
-  `uboot.img`, and the matching `trustos.img` through `H96_MAX_V11_DTB`,
+  matching Armbian `rk3318-box.dtb`, Rockchip miniloader-format `uboot.img`
+  and RK3318 `trustos.img` from the Multitool BSP through `H96_MAX_V11_DTB`,
   `H96_MAX_V11_UBOOT_IMG`, and `H96_MAX_V11_TRUSTOS_IMG`. Build the transition
-  U-Boot with `CONFIG_EFI_LOADER=y`, `CONFIG_ENV_IS_NOWHERE=y`, and
+  U-Boot with
+  `CONFIG_EFI_LOADER=y`, `CONFIG_ENV_IS_NOWHERE=y`, and
   `CONFIG_BOOTCOMMAND="run libernt_efi_boot"`, produce
   `u-boot-dtb.bin`, wrap it with
   `subprojects/h96-max-v11/chainload/build-chain-image.sh`, and provide the
-  resulting uImage through `H96_MAX_V11_CHAIN_UBOOT_IMAGE`. Package the
-  miniloader image with
-  Rockchip's `loaderimage --pack --uboot u-boot-dtb.bin uboot.img 0x800000`;
-  this address matches this U-Boot build's `CONFIG_TEXT_BASE`. Since upstream
+  resulting uImage through `H96_MAX_V11_CHAIN_UBOOT_IMAGE`. Since upstream
   U-Boot has no `rk3318-box` tree, its internal control DTB is
-  `rk3318-a95x-z2`; the boot script passes the exact Armbian `rk3318-box.dtb`
-  from the FAT partition to the transition handoff and EFI application. The
-  trust image comes from the RK3318 Multitool BSP. The image writer creates a GPT with
-  `uboot` at LBA 16384, `trust` at LBA 24576, the EFI partition at LBA 32768,
-  and the NTFS system partition at LBA 163840. The two Rockchip partitions are
-  each 4 MiB, matching the vendor miniloader's layout.
+  `rk3318-a95x-z2`; the extlinux entry passes the exact Armbian
+  `rk3318-box.dtb` from the FAT partition to the transition handoff and EFI
+  application. The trust image comes from the RK3318 Multitool BSP. The image
+  writer creates a GPT with `uboot` at LBA 16384, `trust` at LBA 24576, the
+  EFI partition at LBA 32768, and the NTFS system partition at LBA 163840.
 - The profile does not enable Wi-Fi or Amlogic drivers. `RK3318_SUPPORT` only
   gates the experimental Mali-450 WDDM scanout fallback and remains OFF in
   this bring-up profile; it is not a 3D driver.
-- The H96 SD image follows the RK3318 Android-miniloader path documented by
-  the Armbian community: the existing early loader finds GPT partitions named
-  `uboot` and `trust` on the SD card, then launches the board's EFI-enabled
-  U-Boot and its boot script. This keeps the Android eMMC bootloader intact.
-  The H96 guide uses Multitool from SD; a separate community report documents
-  booting Armbian from SD while Android remains on eMMC by placing `uboot.img`
-  at sector 16384 and `trustos.img` at sector 24576
-  ([RK3318/RK3328 forum thread, page 36](https://forum.armbian.com/topic/26978-csc-armbian-for-rk3318rk3328-tv-box-boards/page/36/)).
-  The image is intended to boot automatically on power-up with the SD card
-  inserted. The audio-jack button entered Android recovery in the captured
-  UART log; leave it released for this boot attempt. No eMMC write is part of
-  this SD image workflow.
+- The board's early Rockchip loader scans GPT boot partitions on the SD card.
+  UART output from this unit showed it reading LBA 16384 and rejecting an
+  Armbian U-Boot FIT (`d0 0d fe ed`) with `tag:LOADER error`; this path expects
+  the Rockchip miniloader-format `uboot.img`. The SD image therefore stores the
+  Multitool BSP `uboot.img` at LBA 16384, with `trustos.img` at LBA 24576. The
+  transition U-Boot remains in the FAT boot partition as an extlinux-loaded
+  legacy uImage. This is intended to boot from SD without changing eMMC.
+  The Armbian H96 guide also boots its Multitool from SD
+  ([guide](https://forum.armbian.com/topic/29325-a-guide-to-installing-armbian-on-the-h96-max-v11/)).
+  The audio-jack button entered Android recovery in the captured UART log; leave
+  it released for this boot attempt. No eMMC write is part of this SD workflow.
 - ARM64 early UART discovery now accepts the RK3328 DesignWare APB UART
   described by `/chosen/stdout-path`, provided the DT reports its 32-bit,
   four-byte-stride register layout. ACPI SPCR generation already describes
@@ -90,14 +88,20 @@ Armbian installation on this particular box when available.
   LiberNT currently exposes only the xHCI host interface. The separate USB2
   EHCI/OHCI nodes use a lower filter that enables the RK3328 host clock,
   USB480M PHY clock output, and host PHY port from the controller's FDT
-  clock/PHY phandles. The board's VBUS regulator or GPIO is not controlled yet,
-  so USB device power still depends on the H96 board wiring and boot firmware
-  state. A display-only WDDM miniport now matches the RK3328 VOP and copies the
-  desktop into the firmware POST framebuffer. This preserves the bootloader's
+  clock/PHY phandles. USB initialization also enables the `vcc_host_vbus` and
+  `vcc_otg_vbus` fixed regulators described by the Armbian RK3318 Box DT, using
+  its GPIO0 PA0/PA2 assignments and the matching GPIO pinctrl groups. Different
+  rail names or pin wiring are left untouched. A display-only WDDM miniport now
+  matches the RK3328 VOP and copies the desktop into the firmware POST
+  framebuffer. This preserves the bootloader's
   current HDMI mode and does not configure VOP timing, HDMI PHY, hotplug, or
   mode changes. It requires the bootloader/EFI handoff to leave a valid GOP
   framebuffer and the VOP scanout active. Board-specific audio is still not
   implemented.
+- The common USB HID, keyboard, and mouse drivers are included in the system
+  setup INF set. A wireless keyboard/touchpad receiver that exposes standard
+  USB HID interfaces should use these existing drivers once its USB port is
+  powered and enumerated.
 - The H96 profile now also includes the first RK3328 GMAC2PHY path in the
   existing ARM64 DWMAC miniport. It enables the MAC clocks, configures the
   integrated RMII PHY through the Rockchip GRF, pulses the MAC/PHY resets,
@@ -118,19 +122,19 @@ Armbian installation on this particular box when available.
    bits, no parity, 1 stop bit, and no flow control ([board report and UART
    settings](https://forum.armbian.com/topic/29325-a-guide-to-installing-armbian-on-the-h96-max-v11/?comment=237290&do=findComment)).
    Capture a read-only boot log while leaving Android eMMC untouched.
-2. Obtain `rk3318-box.dtb` from an Armbian image for this exact board revision,
-   and use the matching RK3318 `trustos.img` from Multitool's `bsp` directory.
-   Package the EFI-enabled U-Boot as Rockchip `uboot.img` and build the GPT SD
-   image with named `uboot` and `trust` partitions.
+2. Obtain `rk3318-box.dtb` from Armbian, and use the stock Rockchip
+   miniloader-format `uboot.img` and matching RK3318 `trustos.img` from the
+   Multitool BSP. Build the GPT SD image with `uboot` at LBA
+   16384 and `trust` at LBA 24576.
 3. Insert the SD card and power on with UART capture running; do not press the
-   recovery button. The early Android miniloader should select the SD boot
-   partitions before it falls back to Android on eMMC. If Android still starts,
-   record the miniloader's `find part:uboot` / `find part:trust` lines and stop
-   there; do not write bootloader data to eMMC.
+   recovery button. The early loader should read the SD card's `uboot` partition
+   in Rockchip `LOADER` format. If Android still starts, record the UART log and stop there;
+   do not write bootloader data or environment to eMMC.
 4. Bring up the ARM64 loader handoff, memory map, CPU/GIC/PSCI/timer ACPI
    generation, and UART diagnostics using the board DTB.
 5. Bring up DWC3/xHCI and USB2 EHCI/OHCI host controllers, then validate USB
-   input and removable storage. USB2 VBUS control still needs board wiring data.
+   input and removable storage. The Armbian RK3318 Box DT's VBUS GPIO controls
+   are now included in host initialization.
 6. Validate the firmware-framebuffer HDMI path, then add native Rockchip VOP
    modesetting and HDMI hotplug/audio. Investigate SP2734C Wi-Fi separately
    after identifying its firmware/NVRAM inputs and SDIO wiring.

@@ -9,6 +9,7 @@
 #include <initguid.h>
 #include <wdmguid.h>
 #include <libernt/drivers/fdtdrv.h>
+#include "rk3328vbus.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -668,6 +669,8 @@ Arm64Dwc3InitializeController(_Inout_ PARM64_DWC3_EXTENSION Extension)
     {
         CoreNode = Tree.Node;
         Status = Arm64Dwc3EnableRk3328Clocks(&Tree);
+        if (NT_SUCCESS(Status))
+            Status = Rk3328EnableH96UsbVbus(&Tree);
         if (NT_SUCCESS(Status))
             Status = Arm64Dwc3ConfigureDwc3Core(&Tree, CoreNode, Extension, FALSE);
     }

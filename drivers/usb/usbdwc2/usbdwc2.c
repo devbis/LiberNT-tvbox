@@ -494,6 +494,9 @@ Dwc2ConfigureFifos(
 {
     ULONG FifoDepth;
     ULONG HardwareConfig3;
+    ULONG HostNonPeriodicFifoSize;
+    ULONG HostPeriodicFifoSize;
+    ULONG HostRxFifoSize;
     ULONG NonPeriodicSize;
     ULONG PeriodicSize;
     ULONG RequiredDepth;
@@ -511,7 +514,10 @@ Dwc2ConfigureFifos(
 
     HardwareConfig3 = Dwc2ReadRegister(Extension, DWC2_GHWCFG3);
     FifoDepth = (HardwareConfig3 & DWC2_GHWCFG3_DFIFO_DEPTH_MASK) >> DWC2_GHWCFG3_DFIFO_DEPTH_SHIFT;
-    RequiredDepth = DWC2_HOST_RX_FIFO_SIZE + DWC2_HOST_NPERIODIC_TX_FIFO_SIZE + DWC2_HOST_PERIODIC_TX_FIFO_SIZE;
+    HostRxFifoSize = DWC2_HOST_RX_FIFO_SIZE;
+    HostNonPeriodicFifoSize = DWC2_HOST_NPERIODIC_TX_FIFO_SIZE;
+    HostPeriodicFifoSize = DWC2_HOST_PERIODIC_TX_FIFO_SIZE;
+    RequiredDepth = HostRxFifoSize + HostNonPeriodicFifoSize + HostPeriodicFifoSize;
     DPRINT("[DWC2] dynamic FIFO before partition depth=%lu required=%lu RX=%08lx NP=%08lx P=%08lx\n",
             FifoDepth,
             RequiredDepth,
@@ -520,18 +526,33 @@ Dwc2ConfigureFifos(
             Dwc2ReadRegister(Extension, DWC2_HPTXFSIZ));
     if (FifoDepth < RequiredDepth)
     {
-        DPRINT1("[DWC2] dynamic FIFO too small: depth=%lu required=%lu; preserving firmware partition\n", FifoDepth, RequiredDepth);
-        Dwc2DumpControllerState(Extension, "dynamic FIFO too small");
-        return TRUE;
+        /* RK3328 has a 972-word FIFO. Match the smaller Rockchip allocation
+         * used by Linux: RX=516+implemented channels, NPTX=128, PTX=256. */
+        HostRxFifoSize = 516 + Extension->NumberOfChannels;
+        HostNonPeriodicFifoSize = 128;
+        HostPeriodicFifoSize = 256;
+        RequiredDepth = HostRxFifoSize + HostNonPeriodicFifoSize + HostPeriodicFifoSize;
+        if (FifoDepth < RequiredDepth)
+        {
+            DPRINT1("[DWC2] dynamic FIFO too small: depth=%lu minimum=%lu; preserving firmware partition\n", FifoDepth, RequiredDepth);
+            Dwc2DumpControllerState(Extension, "dynamic FIFO too small");
+            return TRUE;
+        }
+
+        DPRINT1("[DWC2] fitting dynamic FIFO to hardware: depth=%lu RX=%lu NP=%lu P=%lu\n",
+                FifoDepth,
+                HostRxFifoSize,
+                HostNonPeriodicFifoSize,
+                HostPeriodicFifoSize);
     }
 
-    NonPeriodicSize = (DWC2_HOST_NPERIODIC_TX_FIFO_SIZE << DWC2_FIFOSIZE_DEPTH_SHIFT) | DWC2_HOST_RX_FIFO_SIZE;
-    PeriodicSize = (DWC2_HOST_PERIODIC_TX_FIFO_SIZE << DWC2_FIFOSIZE_DEPTH_SHIFT) | (DWC2_HOST_RX_FIFO_SIZE + DWC2_HOST_NPERIODIC_TX_FIFO_SIZE);
-    Dwc2WriteRegister(Extension, DWC2_GRXFSIZ, DWC2_HOST_RX_FIFO_SIZE);
+    NonPeriodicSize = (HostNonPeriodicFifoSize << DWC2_FIFOSIZE_DEPTH_SHIFT) | HostRxFifoSize;
+    PeriodicSize = (HostPeriodicFifoSize << DWC2_FIFOSIZE_DEPTH_SHIFT) | (HostRxFifoSize + HostNonPeriodicFifoSize);
+    Dwc2WriteRegister(Extension, DWC2_GRXFSIZ, HostRxFifoSize);
     Dwc2WriteRegister(Extension, DWC2_GNPTXFSIZ, NonPeriodicSize);
     Dwc2WriteRegister(Extension, DWC2_HPTXFSIZ, PeriodicSize);
 
-    if (Dwc2ReadRegister(Extension, DWC2_GRXFSIZ) != DWC2_HOST_RX_FIFO_SIZE ||
+    if (Dwc2ReadRegister(Extension, DWC2_GRXFSIZ) != HostRxFifoSize ||
         Dwc2ReadRegister(Extension, DWC2_GNPTXFSIZ) != NonPeriodicSize ||
         Dwc2ReadRegister(Extension, DWC2_HPTXFSIZ) != PeriodicSize)
     {
@@ -545,9 +566,9 @@ Dwc2ConfigureFifos(
 
     DPRINT("[DWC2] dynamic FIFO depth=%lu configured RX=%lu NP=%lu P=%lu\n",
             FifoDepth,
-            DWC2_HOST_RX_FIFO_SIZE,
-            DWC2_HOST_NPERIODIC_TX_FIFO_SIZE,
-            DWC2_HOST_PERIODIC_TX_FIFO_SIZE);
+            HostRxFifoSize,
+            HostNonPeriodicFifoSize,
+            HostPeriodicFifoSize);
     return TRUE;
 }
 

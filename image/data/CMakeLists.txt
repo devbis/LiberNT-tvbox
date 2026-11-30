@@ -19,6 +19,9 @@ add_registry_inf(
 
 if(ARCH STREQUAL "arm64")
     add_registry_inf(hivesys_arm64.inf)
+    if(RK3328_USB_SUPPORT)
+        add_registry_inf(hivesys_rk3328_usb.inf)
+    endif()
     if(RPI3_SUPPORT OR RPI4_SUPPORT OR RPI5_SUPPORT OR APPLE_SILICON_SUPPORT OR CYW43XX_WIFI_SUPPORT)
         add_registry_inf(hivesys_cyw43455.inf)
     endif()

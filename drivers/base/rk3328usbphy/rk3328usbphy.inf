@@ -1,0 +1,67 @@
+; PROJECT: LiberNT RK3328/RK3318 USB 2.0 host PHY filter
+; LICENSE: GPL-3.0-or-later
+
+[Version]
+Signature="$Windows NT$"
+Class=USB
+ClassGUID={36FC9E60-C465-11CF-8056-444553540000}
+Provider=%ProviderName%
+CatalogFile=rk3328usbphy.cat
+DriverVer=11/30/2026,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir=12
+
+[Manufacturer]
+%ManufacturerName%=RockchipMfg,NTARM64
+
+[RockchipMfg.NTARM64]
+%RK3328_EHCI.DeviceDesc%=RK3328_EHCI_Inst,FDT\generic-ehci
+%RK3328_OHCI.DeviceDesc%=RK3328_OHCI_Inst,FDT\generic-ohci
+
+[RK3328_EHCI_Inst.NT]
+Include=usbport.inf
+Needs=EHCI_Inst.NT
+CopyFiles=RK3328_USBPHY_CopyFiles
+AddReg=RK3328_USBPHY_AddReg
+
+[RK3328_OHCI_Inst.NT]
+Include=usbport.inf
+Needs=OHCI_Inst.NT
+CopyFiles=RK3328_USBPHY_CopyFiles
+AddReg=RK3328_USBPHY_AddReg
+
+[RK3328_USBPHY_CopyFiles]
+rk3328usbphy.sys
+
+[RK3328_USBPHY_AddReg]
+HKR,,LowerFilters,0x00010000,"rk3328usbphy"
+
+[RK3328_EHCI_Inst.NT.Services]
+Include=usbport.inf
+Needs=EHCI_Inst.NT.Services
+AddService=rk3328usbphy,0x00000000,RK3328_USBPHY_Service
+
+[RK3328_OHCI_Inst.NT.Services]
+Include=usbport.inf
+Needs=OHCI_Inst.NT.Services
+AddService=rk3328usbphy,0x00000000,RK3328_USBPHY_Service
+
+[RK3328_USBPHY_Service]
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\rk3328usbphy.sys
+
+[SourceDisksNames]
+1=%DiskName%,,,
+
+[SourceDisksFiles]
+rk3328usbphy.sys=1
+
+[Strings]
+ProviderName="LiberNT Project"
+ManufacturerName="Rockchip"
+DiskName="LiberNT RK3328/RK3318 USB 2.0 Driver Disk"
+RK3328_EHCI.DeviceDesc="RK3328/RK3318 EHCI USB 2.0 Host Controller"
+RK3328_OHCI.DeviceDesc="RK3328/RK3318 OHCI USB 2.0 Host Controller"

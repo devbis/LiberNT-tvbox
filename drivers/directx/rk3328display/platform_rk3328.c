@@ -333,6 +333,19 @@ Rk3328DisplayProgramMode(_In_ ULONG Index)
 NTSTATUS
 SoftGpuPlatformValidatePdo(_In_ PDEVICE_OBJECT PhysicalDeviceObject)
 {
+    /*
+     * DxgkDdiAddDevice runs before the HAL receives IRP_MN_START_DEVICE for
+     * this PDO. The HAL publishes FdtPath while handling that start request,
+     * so FdtDriverOpen cannot be used from this callback yet. The INF already
+     * binds this miniport only to the RK3328 VOP hardware ID; validate the
+     * actual FDT node later in SoftGpuPlatformQueryStart.
+     */
+    return PhysicalDeviceObject != NULL ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
+}
+
+static NTSTATUS
+Rk3328DisplayValidateStartedPdo(_In_ PDEVICE_OBJECT PhysicalDeviceObject)
+{
     FDT_DRIVER_TREE Tree;
     NTSTATUS Status;
     BOOLEAN Match;
@@ -369,7 +382,7 @@ SoftGpuPlatformQueryStart(_In_ PSOFTGPU_DEVICE Device,
                                                        &Information);
     if (!NT_SUCCESS(Status) || Information.PhysicalDeviceObject == NULL)
         return NT_SUCCESS(Status) ? STATUS_DEVICE_CONFIGURATION_ERROR : Status;
-    Status = SoftGpuPlatformValidatePdo(Information.PhysicalDeviceObject);
+    Status = Rk3328DisplayValidateStartedPdo(Information.PhysicalDeviceObject);
     if (!NT_SUCCESS(Status))
         return Status;
 
