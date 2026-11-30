@@ -1,0 +1,14 @@
+/*
+ * PROJECT:     LiberNT Mali-450 WDDM miniport
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Version resource
+ * COPYRIGHT:   Copyright 2026 LiberNT contributors
+ */
+
+#define REACTOS_VERSION_DLL
+#define REACTOS_STR_FILE_DESCRIPTION  "LiberNT Mali-450 WDDM Driver"
+#define REACTOS_STR_INTERNAL_NAME     "mali_450"
+#define REACTOS_STR_ORIGINAL_FILENAME "mali_450.sys"
+#define REACTOS_STR_PRODUCT_VERSION   "1.0.0.0"
+#define REACTOS_STR_FILE_VERSION      "1.0.0.0"
+#include <libernt/version.rc>

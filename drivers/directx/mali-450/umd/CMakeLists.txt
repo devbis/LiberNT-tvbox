@@ -1,0 +1,40 @@
+# PROJECT:     LiberNT Mali-450 user-mode support
+# LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+# PURPOSE:     D3DKMT helper library for a Mesa lima winsys
+# COPYRIGHT:   Copyright 2026 LiberNT contributors
+
+add_library(m450kmt STATIC m450_pack.c m450kmt.c)
+add_dependencies(m450kmt psdk)
+set_target_properties(m450kmt PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${REACTOS_BINARY_DIR}/sdk/lib/m450kmt")
+
+# Console test: the clear job through D3DKMT, dxgkrnl and the miniport.
+add_executable(m450kmttest m450kmttest.c)
+set_module_type(m450kmttest win32cui)
+target_link_libraries(m450kmttest m450kmt)
+add_importlibs(m450kmttest gdi32 msvcrt kernel32 ntdll)
+add_dependencies(m450kmttest psdk)
+
+# OpenGL smoke test for the lima ICD (clear and a triangle, read back).
+add_executable(m450gltest m450gltest.c)
+set_module_type(m450gltest win32cui)
+add_importlibs(m450gltest opengl32 gdi32 user32 msvcrt kernel32)
+
+# Direct3D 9 smoke test (wined3d over the lima OpenGL ICD).
+add_executable(m450d3d9test m450d3d9test.c)
+set_module_type(m450d3d9test win32cui)
+add_importlibs(m450d3d9test d3d9 gdi32 user32 msvcrt kernel32)
+
+# On-screen OpenGL demo for the lima ICD (spinning cube and triangle, FPS).
+add_executable(m450gldemo m450gldemo.c)
+set_module_type(m450gldemo win32cui)
+add_importlibs(m450gldemo opengl32 gdi32 user32 msvcrt kernel32)
+
+# Prints the capabilities of the lima OpenGL ICD that matter to wined3d (extensions, FBO layouts).
+add_executable(m450glcaps m450glcaps.c)
+set_module_type(m450glcaps win32cui)
+add_importlibs(m450glcaps opengl32 gdi32 user32 msvcrt kernel32)
+
+# GDI blit micro benchmark for the desktop output.
+add_executable(m450gdibench m450gdibench.c)
+set_module_type(m450gdibench win32cui)
+add_importlibs(m450gdibench gdi32 user32 msvcrt kernel32)
