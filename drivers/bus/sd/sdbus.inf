@@ -114,6 +114,7 @@ HKR, , SilentInstall,  0, 1
 %SpacemiT_K1_SD.DeviceDesc% = sdbus_Inst, FDT\spacemit_k1-x-sdhci
 %StarFive_JH7110_MMC.DeviceDesc% = sdbus_Inst, FDT\starfive_jh7110-mmc
 %Amlogic_Meson_AXG_MMC.DeviceDesc% = sdbus_Inst, FDT\amlogic_meson-axg-mmc
+%Rockchip_RK3328_MMC.DeviceDesc% = sdbus_Inst, FDT\rockchip_rk3328-dw-mshc
 
 [ControlFlags]
 ExcludeFromSelect = *
@@ -187,6 +188,7 @@ Broadcom_BCM2836_ARASAN.DeviceDesc = "Broadcom BCM2836 Arasan SD Host Controller
 SpacemiT_K1_SD.DeviceDesc = "SpacemiT K1 SD Host Controller"
 StarFive_JH7110_MMC.DeviceDesc = "StarFive JH7110 SD/MMC Host Controller"
 Amlogic_Meson_AXG_MMC.DeviceDesc = "Amlogic Meson AXG SD/eMMC Host Controller"
+Rockchip_RK3328_MMC.DeviceDesc = "Rockchip RK3328/RK3318 DesignWare SD/MMC Host Controller"
 
 SPSVCINST_ASSOCSERVICE = 0x00000002
 SERVICE_KERNEL_DRIVER  = 1
