@@ -1,0 +1,57 @@
+# H96 Max V11 (Rockchip RK3318) port
+
+This is the second ARM64 TV-box target alongside VONTAR X3. The OS image and
+ARM64 EFI loader remain common; this board has its own Rockchip boot chain,
+DTB, and hardware drivers. Wi-Fi is intentionally excluded until the SP2734C
+module support is handled as a separate task.
+
+## Board reference
+
+The H96 Max V11 product specification identifies RK3318, quad-core Cortex-A53,
+Mali-450, and 2/4 GB DDR3. Armbian maintains a community `rk3318-box` target
+with `rockchip/rk3318-box.dtb`, an `rk3318-box_defconfig` U-Boot build, a Rockchip
+DDR blob, and an `idbloader.img` plus `u-boot.itb` boot chain:
+
+- [H96 Max V11 specifications](https://www.h96max.com/products-details/h96-max-v11-android-tv-box)
+- [Armbian board configuration](https://github.com/armbian/build/blob/main/config/boards/rk3318-box.tvb)
+- [Armbian RK3318 Box image](https://armbian.com/boards/rk3318-box)
+
+These are reference inputs, not proof that every H96 Max V11 PCB revision has
+the same memory wiring, storage, or peripherals. Use the DTB from the running
+Armbian installation on this particular box when available.
+
+## Current LiberNT integration
+
+- `profile_h96_max_v11` enables H96 Max V11 boot-media support and packages the
+  board DTB at `dtb/rockchip/rk3318-box.dtb` in the preinstalled image.
+- Configure with `-DROSCONFIG_PROFILE=profile_h96_max_v11` and provide
+  `-DH96_MAX_V11_DTB=/path/to/rk3318-box.dtb`.
+- The profile does not enable Wi-Fi or Amlogic drivers. `RK3318_SUPPORT` only
+  gates the experimental Mali-450 WDDM scanout fallback and remains OFF in
+  this bring-up profile; it is not a 3D driver.
+- No Rockchip `idbloader.img`/`u-boot.itb` is bundled or installed yet. The
+  first-stage loader must be built and installed separately for this board,
+  then configured to launch `EFI/BOOT/BOOTAA64.EFI` and pass the H96 DTB.
+- Rockchip RK3318 MMC/eMMC, USB, Ethernet, HDMI/VPU, and board-specific audio
+  drivers are not yet implemented in LiberNT. The H96 profile currently
+  supplies boot metadata only; it does not claim a bootable or usable H96
+  system.
+
+## Bring-up sequence
+
+1. Capture the exact board revision, running Armbian DTB, and read-only UART
+   boot log. Keep the Android firmware and internal storage untouched while
+   recording the reference data.
+2. Build a board-compatible Rockchip U-Boot from the Armbian recipe. Confirm
+   EFI application launch and FDT handoff before writing a loader to internal
+   storage. Preserve a recovery path through the Rockchip maskrom interface.
+3. Bring up the ARM64 loader handoff, memory map, CPU/GIC/PSCI/timer ACPI
+   generation, and UART diagnostics using the board DTB.
+4. Implement storage and USB host support so the common LiberNT image can
+   access its boot and installation media.
+5. Add Rockchip HDMI/VPU scanout and then Ethernet. Investigate SP2734C Wi-Fi
+   separately after identifying its firmware/NVRAM inputs and SDIO wiring.
+
+The shared ARM64 EFI path can reuse LiberNT's DTB-to-ACPI platform table
+generation. Device-specific peripherals still need either FDT-aware drivers or
+additional ACPI descriptions.
