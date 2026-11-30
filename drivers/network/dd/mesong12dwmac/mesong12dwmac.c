@@ -1,7 +1,7 @@
 /*
- * PROJECT:     LiberNT Amlogic DWMAC Ethernet Driver
+ * PROJECT:     LiberNT ARM64 DWMAC Ethernet Driver
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Amlogic G12A/SM1 DWMAC 3.70a NDIS 6.30 miniport
+ * PURPOSE:     Amlogic G12A/SM1 and RK3328 DWMAC 3.70a NDIS 6.30 miniport
  * COPYRIGHT:   Copyright 2026 LiberNT contributors
  */
 
@@ -41,6 +41,13 @@ static const NDIS_OID MesonGmacSupportedOids[] =
     OID_802_3_MULTICAST_LIST,
     OID_802_3_MAXIMUM_LIST_SIZE
 };
+
+static VOID
+MesonGmacRkWriteMasked(
+    _In_ PUCHAR Registers,
+    _In_ ULONG Offset,
+    _In_ USHORT Mask,
+    _In_ USHORT Value);
 
 static __inline ULONG
 MesonGmacRead32(
@@ -200,7 +207,7 @@ static VOID
 MesonGmacStopHardware(
     _In_ PMESONG12_DWMAC_ADAPTER Adapter)
 {
-    if (!Adapter->RegisterBase)
+    if (!Adapter->RegisterBase || !Adapter->HardwarePowered)
         return;
 
     MesonGmacWrite32(Adapter, MESON_DMA_INTERRUPT_ENABLE, 0);
@@ -211,6 +218,7 @@ MesonGmacStopHardware(
                   MesonGmacRead32(Adapter, MESON_MAC_CONFIG) &
                   ~(MESON_MAC_CONFIG_TE | MESON_MAC_CONFIG_RE));
     MesonGmacWrite32(Adapter, MESON_DMA_STATUS, MESON_DMA_STATUS_ALL);
+    Adapter->HardwarePowered = FALSE;
 }
 
 static VOID
@@ -240,6 +248,18 @@ MesonGmacUnmapResources(
         MmUnmapIoSpace(Adapter->MdioMuxBase, Adapter->MdioMuxLength);
         Adapter->MdioMuxBase = NULL;
         Adapter->MdioMuxMapped = FALSE;
+    }
+    if (Adapter->RkGrfMapped)
+    {
+        MmUnmapIoSpace(Adapter->RkGrfBase, Adapter->RkGrfLength);
+        Adapter->RkGrfBase = NULL;
+        Adapter->RkGrfMapped = FALSE;
+    }
+    if (Adapter->RkCruMapped)
+    {
+        MmUnmapIoSpace(Adapter->RkCruBase, Adapter->RkCruLength);
+        Adapter->RkCruBase = NULL;
+        Adapter->RkCruMapped = FALSE;
     }
     if (Adapter->HhiMapped)
     {
@@ -561,7 +581,14 @@ MesonGmacProbePhy(
     UCHAR Address;
 
     if (MesonGmacReadPhyId(Adapter, Adapter->PhyAddress, &Adapter->PhyId))
-        return TRUE;
+    {
+        if (!Adapter->Rockchip || Adapter->PhyId == 0x1234d400u)
+            return TRUE;
+        return FALSE;
+    }
+
+    if (Adapter->Rockchip)
+        return FALSE;
 
     for (Address = 0; Address < 32; Address++)
     {
@@ -592,7 +619,8 @@ MesonGmacConfigurePhy(
         Restart = TRUE;
     }
 
-    if (MesonGmacMdioRead(Adapter, Adapter->PhyAddress, MESON_MII_CTRL1000, &Value) == NDIS_STATUS_SUCCESS &&
+    if (!Adapter->Rockchip &&
+        MesonGmacMdioRead(Adapter, Adapter->PhyAddress, MESON_MII_CTRL1000, &Value) == NDIS_STATUS_SUCCESS &&
         !(Value & MESON_ADVERTISE_1000FULL))
     {
         MesonGmacMdioWrite(Adapter, Adapter->PhyAddress, MESON_MII_CTRL1000,
@@ -626,6 +654,16 @@ MesonGmacApplyLinkState(
     if (Adapter->MediaDuplexState == MediaDuplexStateFull)
         Config |= MESON_MAC_CONFIG_DM;
     MesonGmacWrite32(Adapter, MESON_MAC_CONFIG, Config);
+
+    if (Adapter->Rockchip)
+    {
+        USHORT SpeedMask = (1u << 2) | (1u << 7);
+        USHORT SpeedValue = (Adapter->LinkSpeed == MESONG12_DWMAC_LINK_SPEED_100M) ? SpeedMask : 0;
+        MesonGmacRkWriteMasked(Adapter->RkGrfBase,
+                               RK3328_GRF_MAC_CON2,
+                               SpeedMask,
+                               SpeedValue);
+    }
 }
 
 static BOOLEAN
@@ -657,19 +695,22 @@ MesonGmacRefreshLink(
 
         if (MesonGmacMdioRead(Adapter, Adapter->PhyAddress, MESON_MII_ADVERTISE, &Advertise) != NDIS_STATUS_SUCCESS ||
             MesonGmacMdioRead(Adapter, Adapter->PhyAddress, MESON_MII_LPA, &Lpa) != NDIS_STATUS_SUCCESS ||
-            MesonGmacMdioRead(Adapter, Adapter->PhyAddress, MESON_MII_CTRL1000, &Control1000) != NDIS_STATUS_SUCCESS ||
-            MesonGmacMdioRead(Adapter, Adapter->PhyAddress, MESON_MII_STAT1000, &Status1000) != NDIS_STATUS_SUCCESS)
+            (!Adapter->Rockchip &&
+             (MesonGmacMdioRead(Adapter, Adapter->PhyAddress, MESON_MII_CTRL1000, &Control1000) != NDIS_STATUS_SUCCESS ||
+              MesonGmacMdioRead(Adapter, Adapter->PhyAddress, MESON_MII_STAT1000, &Status1000) != NDIS_STATUS_SUCCESS)))
         {
             Adapter->MediaConnectState = MediaConnectStateDisconnected;
             Adapter->MediaDuplexState = MediaDuplexStateUnknown;
             Adapter->LinkSpeed = NDIS_LINK_SPEED_UNKNOWN;
         }
-        else if ((Control1000 & MESON_ADVERTISE_1000FULL) && (Status1000 & MESON_LPA_1000FULL))
+        else if (!Adapter->Rockchip &&
+                 (Control1000 & MESON_ADVERTISE_1000FULL) && (Status1000 & MESON_LPA_1000FULL))
         {
             Adapter->LinkSpeed = MESONG12_DWMAC_LINK_SPEED_1G;
             Adapter->MediaDuplexState = MediaDuplexStateFull;
         }
-        else if ((Control1000 & MESON_ADVERTISE_1000HALF) && (Status1000 & MESON_LPA_1000HALF))
+        else if (!Adapter->Rockchip &&
+                 (Control1000 & MESON_ADVERTISE_1000HALF) && (Status1000 & MESON_LPA_1000HALF))
         {
             Adapter->LinkSpeed = MESONG12_DWMAC_LINK_SPEED_1G;
         }
@@ -1235,6 +1276,248 @@ MesonGmacMapPhyReset(
     return NDIS_STATUS_SUCCESS;
 }
 
+static VOID
+MesonGmacRkWriteMasked(
+    _In_ PUCHAR Registers,
+    _In_ ULONG Offset,
+    _In_ USHORT Mask,
+    _In_ USHORT Value)
+{
+    WRITE_REGISTER_ULONG((PULONG)(Registers + Offset),
+                          ((ULONG)Mask << 16) | (Value & Mask));
+}
+
+static BOOLEAN
+MesonGmacRkEnableClock(
+    _In_ PMESONG12_DWMAC_ADAPTER Adapter,
+    _In_ ULONG ClockId)
+{
+    ULONG RegisterOffset, Bit;
+
+    switch (ClockId)
+    {
+        case RK3328_SCLK_MAC2PHY_SRC:
+            RegisterOffset = RK3328_CRU_CLKGATE_BASE + 3 * sizeof(ULONG);
+            Bit = 0;
+            break;
+        case RK3328_SCLK_MAC2PHY_RXTX:
+            RegisterOffset = RK3328_CRU_CLKGATE_BASE + 9 * sizeof(ULONG);
+            Bit = 1;
+            break;
+        case RK3328_SCLK_MAC2PHY_REF:
+            RegisterOffset = RK3328_CRU_CLKGATE_BASE + 9 * sizeof(ULONG);
+            Bit = 3;
+            break;
+        case RK3328_SCLK_MAC2PHY_OUT:
+            RegisterOffset = RK3328_CRU_CLKGATE_BASE + 9 * sizeof(ULONG);
+            Bit = 2;
+            break;
+        case RK3328_ACLK_MAC2PHY:
+            RegisterOffset = RK3328_CRU_CLKGATE_BASE + 26 * sizeof(ULONG);
+            Bit = 0;
+            break;
+        case RK3328_PCLK_MAC2PHY:
+            RegisterOffset = RK3328_CRU_CLKGATE_BASE + 26 * sizeof(ULONG);
+            Bit = 1;
+            break;
+        default:
+            return FALSE;
+    }
+
+    MesonGmacRkWriteMasked(Adapter->RkCruBase,
+                           RegisterOffset,
+                           (USHORT)(1u << Bit),
+                           0);
+    return TRUE;
+}
+
+static VOID
+MesonGmacRkPulseReset(
+    _In_ PMESONG12_DWMAC_ADAPTER Adapter,
+    _In_ ULONG ResetId)
+{
+    ULONG Offset;
+    USHORT Mask;
+
+    Offset = RK3328_CRU_SOFTRST_BASE + (ResetId / 16) * sizeof(ULONG);
+    Mask = (USHORT)(1u << (ResetId % 16));
+    MesonGmacRkWriteMasked(Adapter->RkCruBase, Offset, Mask, Mask);
+    KeStallExecutionProcessor(10);
+    MesonGmacRkWriteMasked(Adapter->RkCruBase, Offset, Mask, 0);
+}
+
+static BOOLEAN
+MesonGmacRkValidateReset(
+    _In_ PFDT_DRIVER_TREE Tree,
+    _In_ ULONG Node,
+    _In_ ULONG CruNode,
+    _In_ ULONG ExpectedReset)
+{
+    const UCHAR *Resets;
+    ULONG Length, Provider;
+
+    Resets = FdtGetProperty(&Tree->Fdt, Node, "resets", &Length);
+    if (Resets == NULL || Length != 2 * sizeof(ULONG))
+        return FALSE;
+
+    Provider = FdtDriverFindPhandle(Tree, FdtReadBigEndian32(Resets));
+    return Provider == CruNode &&
+           FdtReadBigEndian32(Resets + sizeof(ULONG)) == ExpectedReset;
+}
+
+static NDIS_STATUS
+MesonGmacReadRockchipConfiguration(
+    _Inout_ PFDT_DRIVER_TREE Tree,
+    _In_ PMESONG12_DWMAC_ADAPTER Adapter)
+{
+    const UCHAR *Cells;
+    const VOID *Property, *Compatible;
+    ULONG Length, Index, ClockId, Provider, CruNode, GrfNode, PhyNode;
+    ULONG SeenClocks = 0, RxTxCount = 0;
+    ULONG64 Address, Size;
+    NDIS_STATUS NdisStatus;
+    NDIS_HANDLE ConfigurationHandle = NULL;
+    PVOID NetworkAddress = NULL;
+    UINT NetworkAddressLength = 0;
+
+    Compatible = FdtGetProperty(&Tree->Fdt, Tree->Node, "compatible", &Length);
+    if (Adapter->RegisterLength < MESON_DMA_INTERRUPT_ENABLE + sizeof(ULONG) ||
+        Compatible == NULL ||
+        !FdtStringListContains(Compatible, Length, "rockchip,rk3328-gmac") ||
+        !FdtDriverReadReg(Tree, Tree->Node, 0, &Address, &Size) ||
+        Address != 0xff550000ULL ||
+        Address != (ULONG64)Adapter->RegisterPhysical.QuadPart ||
+        Size < MESON_DMA_INTERRUPT_ENABLE + sizeof(ULONG) ||
+        Size > Adapter->RegisterLength)
+    {
+        return NDIS_STATUS_NOT_SUPPORTED;
+    }
+
+    Cells = FdtGetProperty(&Tree->Fdt, Tree->Node, "clocks", &Length);
+    if (Cells == NULL || Length != 7 * 2 * sizeof(ULONG))
+        return NDIS_STATUS_ADAPTER_NOT_FOUND;
+
+    CruNode = FDT_NO_NODE;
+    for (Index = 0; Index < 7; ++Index)
+    {
+        Provider = FdtDriverFindPhandle(Tree,
+                                        FdtReadBigEndian32(Cells + Index * 2 * sizeof(ULONG)));
+        if (Provider == FDT_NO_NODE || (CruNode != FDT_NO_NODE && Provider != CruNode))
+            return NDIS_STATUS_ADAPTER_NOT_FOUND;
+        CruNode = Provider;
+
+        ClockId = FdtReadBigEndian32(Cells + (Index * 2 + 1) * sizeof(ULONG));
+        switch (ClockId)
+        {
+            case RK3328_SCLK_MAC2PHY_SRC:
+                SeenClocks |= 1u << 0;
+                break;
+            case RK3328_SCLK_MAC2PHY_RXTX:
+                ++RxTxCount;
+                SeenClocks |= 1u << 1;
+                break;
+            case RK3328_SCLK_MAC2PHY_REF:
+                SeenClocks |= 1u << 2;
+                break;
+            case RK3328_ACLK_MAC2PHY:
+                SeenClocks |= 1u << 3;
+                break;
+            case RK3328_PCLK_MAC2PHY:
+                SeenClocks |= 1u << 4;
+                break;
+            case RK3328_SCLK_MAC2PHY_OUT:
+                SeenClocks |= 1u << 5;
+                break;
+            default:
+                return NDIS_STATUS_NOT_SUPPORTED;
+        }
+    }
+
+    if (SeenClocks != 0x3fu || RxTxCount != 2)
+        return NDIS_STATUS_ADAPTER_NOT_FOUND;
+
+    Compatible = FdtGetProperty(&Tree->Fdt, CruNode, "compatible", &Length);
+    if (Compatible == NULL || !FdtStringListContains(Compatible, Length, "rockchip,rk3328-cru") ||
+        !FdtDriverReadReg(Tree, CruNode, 0, &Address, &Size) ||
+        Size < RK3328_CRU_MIN_SIZE || Size > MAXULONG ||
+        !MesonGmacMapPhysical(Address, Size, &Adapter->RkCruBase))
+    {
+        return NDIS_STATUS_ADAPTER_NOT_FOUND;
+    }
+    Adapter->RkCruPhysical.QuadPart = Address;
+    Adapter->RkCruLength = (ULONG)Size;
+    Adapter->RkCruMapped = TRUE;
+
+    if (!FdtReadU32(&Tree->Fdt, Tree->Node, "rockchip,grf", &Provider) ||
+        (GrfNode = FdtDriverFindPhandle(Tree, Provider)) == FDT_NO_NODE)
+    {
+        return NDIS_STATUS_ADAPTER_NOT_FOUND;
+    }
+    Compatible = FdtGetProperty(&Tree->Fdt, GrfNode, "compatible", &Length);
+    if (Compatible == NULL || !FdtStringListContains(Compatible, Length, "rockchip,rk3328-grf") ||
+        !FdtDriverReadReg(Tree, GrfNode, 0, &Address, &Size) ||
+        Size < RK3328_GRF_MIN_SIZE || Size > MAXULONG ||
+        !MesonGmacMapPhysical(Address, Size, &Adapter->RkGrfBase))
+    {
+        return NDIS_STATUS_ADAPTER_NOT_FOUND;
+    }
+    Adapter->RkGrfPhysical.QuadPart = Address;
+    Adapter->RkGrfLength = (ULONG)Size;
+    Adapter->RkGrfMapped = TRUE;
+
+    if (!FdtReadU32(&Tree->Fdt, Tree->Node, "phy-handle", &Provider) ||
+        (PhyNode = FdtDriverFindPhandle(Tree, Provider)) == FDT_NO_NODE ||
+        !FdtReadU32(&Tree->Fdt, PhyNode, "reg", &ClockId) || ClockId != 0 ||
+        FdtGetProperty(&Tree->Fdt, PhyNode, "phy-is-integrated", &Length) == NULL ||
+        !MesonGmacRkValidateReset(Tree, Tree->Node, CruNode, RK3328_SRST_GMAC2PHY_A) ||
+        !MesonGmacRkValidateReset(Tree, PhyNode, CruNode, RK3328_SRST_MACPHY))
+    {
+        return NDIS_STATUS_ADAPTER_NOT_FOUND;
+    }
+    Compatible = FdtGetProperty(&Tree->Fdt, PhyNode, "compatible", &Length);
+    if (Compatible == NULL ||
+        !FdtStringListContains(Compatible, Length, "ethernet-phy-id1234.d400"))
+    {
+        return NDIS_STATUS_NOT_SUPPORTED;
+    }
+    Property = FdtGetProperty(&Tree->Fdt, Tree->Node, "phy-mode", &Length);
+    if (Property == NULL || !FdtStringListContains(Property, Length, "rmii"))
+        return NDIS_STATUS_NOT_SUPPORTED;
+
+    Adapter->PhyAddress = 0;
+    Adapter->Rockchip = TRUE;
+    Adapter->MaximumLinkSpeed = MESONG12_DWMAC_LINK_SPEED_100M;
+
+    Property = FdtGetProperty(&Tree->Fdt, Tree->Node, "local-mac-address", &Length);
+    if (Property == NULL || Length != ETH_LENGTH_OF_ADDRESS ||
+        !MesonGmacIsValidMacAddress(Property))
+    {
+        Property = FdtGetProperty(&Tree->Fdt, Tree->Node, "mac-address", &Length);
+    }
+    if (Property == NULL || Length != ETH_LENGTH_OF_ADDRESS ||
+        !MesonGmacIsValidMacAddress(Property))
+    {
+        DPRINT1("MESONG12_DWMAC: RK3328 GMAC2PHY DT has no valid MAC address\n");
+        return NDIS_STATUS_ADAPTER_NOT_FOUND;
+    }
+    RtlCopyMemory(Adapter->PermanentMacAddress, Property, ETH_LENGTH_OF_ADDRESS);
+    RtlCopyMemory(Adapter->CurrentMacAddress, Adapter->PermanentMacAddress, ETH_LENGTH_OF_ADDRESS);
+
+    NdisOpenConfiguration(&NdisStatus, &ConfigurationHandle, Adapter->MiniportHandle);
+    if (NdisStatus == NDIS_STATUS_SUCCESS)
+    {
+        NdisReadNetworkAddress(&NdisStatus, &NetworkAddress, &NetworkAddressLength, ConfigurationHandle);
+        if (NdisStatus == NDIS_STATUS_SUCCESS && NetworkAddressLength == ETH_LENGTH_OF_ADDRESS &&
+            MesonGmacIsValidMacAddress(NetworkAddress))
+        {
+            RtlCopyMemory(Adapter->CurrentMacAddress, NetworkAddress, ETH_LENGTH_OF_ADDRESS);
+        }
+        NdisCloseConfiguration(ConfigurationHandle);
+    }
+
+    return NDIS_STATUS_SUCCESS;
+}
+
 static NDIS_STATUS
 MesonGmacReadConfiguration(
     _In_ PMESONG12_DWMAC_ADAPTER Adapter)
@@ -1262,8 +1545,18 @@ MesonGmacReadConfiguration(
     }
 
     Compatible = FdtGetProperty(&Tree.Fdt, Tree.Node, "compatible", &Length);
-    if (Adapter->RegisterLength < MESON_DMA_INTERRUPT_ENABLE + sizeof(ULONG) ||
-        !Compatible || !FdtStringListContains(Compatible, Length, "amlogic,meson-g12a-dwmac") ||
+    if (Adapter->RegisterLength < MESON_DMA_INTERRUPT_ENABLE + sizeof(ULONG) || !Compatible)
+    {
+        Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+        goto Done;
+    }
+    if (FdtStringListContains(Compatible, Length, "rockchip,rk3328-gmac"))
+    {
+        NdisStatus = MesonGmacReadRockchipConfiguration(&Tree, Adapter);
+        FdtDriverClose(&Tree);
+        return NdisStatus;
+    }
+    if (!FdtStringListContains(Compatible, Length, "amlogic,meson-g12a-dwmac") ||
         !FdtDriverReadReg(&Tree, Tree.Node, 0, &Address, &Size) ||
         Address != (ULONG64)Adapter->RegisterPhysical.QuadPart ||
         Size < MESON_DMA_INTERRUPT_ENABLE + sizeof(ULONG) || Size > Adapter->RegisterLength ||
@@ -1542,10 +1835,80 @@ MesonGmacResetPhy(
 }
 
 static NDIS_STATUS
+MesonGmacRkPowerOn(
+    _In_ PMESONG12_DWMAC_ADAPTER Adapter)
+{
+    static const ULONG ClockIds[] =
+    {
+        RK3328_SCLK_MAC2PHY_SRC,
+        RK3328_SCLK_MAC2PHY_RXTX,
+        RK3328_SCLK_MAC2PHY_REF,
+        RK3328_ACLK_MAC2PHY,
+        RK3328_PCLK_MAC2PHY,
+        RK3328_SCLK_MAC2PHY_OUT
+    };
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(ClockIds); ++Index)
+    {
+        if (!MesonGmacRkEnableClock(Adapter, ClockIds[Index]))
+            return NDIS_STATUS_NOT_SUPPORTED;
+    }
+
+    MesonGmacRkPulseReset(Adapter, RK3328_SRST_GMAC2PHY_A);
+
+    /* Select RMII for gmac2phy and the integrated Ethernet PHY. */
+    MesonGmacRkWriteMasked(Adapter->RkGrfBase,
+                           RK3328_GRF_MAC_CON2,
+                           0x0270u,
+                           0x0210u);
+    MesonGmacRkWriteMasked(Adapter->RkGrfBase,
+                           RK3328_GRF_MACPHY_CON1,
+                           (USHORT)(1u << 9),
+                           (USHORT)(1u << 9));
+
+    MesonGmacRkWriteMasked(Adapter->RkGrfBase,
+                           RK3328_GRF_MACPHY_CON0,
+                           (USHORT)(1u << 14),
+                           (USHORT)(1u << 14));
+    MesonGmacRkWriteMasked(Adapter->RkGrfBase,
+                           RK3328_GRF_MACPHY_CON0,
+                           (USHORT)(3u << 6),
+                           (USHORT)(1u << 6));
+    MesonGmacRkWriteMasked(Adapter->RkGrfBase,
+                           RK3328_GRF_MACPHY_CON2,
+                           0xffffu,
+                           0x1234u);
+    MesonGmacRkWriteMasked(Adapter->RkGrfBase,
+                           RK3328_GRF_MACPHY_CON3,
+                           0x003fu,
+                           0x0035u);
+
+    /* Disable the PHY while asserting its CRU reset, then bring it up. */
+    MesonGmacRkWriteMasked(Adapter->RkGrfBase,
+                           RK3328_GRF_MACPHY_CON0,
+                           1u,
+                           0);
+    MesonGmacRkPulseReset(Adapter, RK3328_SRST_MACPHY);
+    KeStallExecutionProcessor(10);
+    MesonGmacRkWriteMasked(Adapter->RkGrfBase,
+                           RK3328_GRF_MACPHY_CON0,
+                           1u,
+                           1u);
+    KeStallExecutionProcessor(30000);
+
+    Adapter->MaximumLinkSpeed = MESONG12_DWMAC_LINK_SPEED_100M;
+    return NDIS_STATUS_SUCCESS;
+}
+
+static NDIS_STATUS
 MesonGmacPowerOn(
     _In_ PMESONG12_DWMAC_ADAPTER Adapter)
 {
     ULONG Value;
+
+    if (Adapter->Rockchip)
+        return MesonGmacRkPowerOn(Adapter);
 
     Value = READ_REGISTER_ULONG((PULONG)(Adapter->HhiRegisterBase + MESON_HHI_MEM_PD_REG0));
     WRITE_REGISTER_ULONG((PULONG)(Adapter->HhiRegisterBase + MESON_HHI_MEM_PD_REG0),
@@ -1643,8 +2006,8 @@ MesonGmacSetGeneralAttributes(
     GenAttrs.MediaType = NdisMedium802_3;
     GenAttrs.PhysicalMediumType = NdisPhysicalMedium802_3;
     GenAttrs.MtuSize = MESONG12_DWMAC_MTU;
-    GenAttrs.MaxXmitLinkSpeed = MESONG12_DWMAC_LINK_SPEED_1G;
-    GenAttrs.MaxRcvLinkSpeed = MESONG12_DWMAC_LINK_SPEED_1G;
+    GenAttrs.MaxXmitLinkSpeed = Adapter->MaximumLinkSpeed;
+    GenAttrs.MaxRcvLinkSpeed = Adapter->MaximumLinkSpeed;
     GenAttrs.XmitLinkSpeed = Adapter->LinkSpeed;
     GenAttrs.RcvLinkSpeed = Adapter->LinkSpeed;
     GenAttrs.MediaConnectState = Adapter->MediaConnectState;
@@ -2028,6 +2391,7 @@ MesonGmacInitializeEx(
     RtlZeroMemory(Adapter, sizeof(*Adapter));
     Adapter->MiniportHandle = MiniportAdapterHandle;
     Adapter->Lookahead = MESONG12_DWMAC_MTU;
+    Adapter->MaximumLinkSpeed = MESONG12_DWMAC_LINK_SPEED_1G;
     Adapter->LinkSpeed = NDIS_LINK_SPEED_UNKNOWN;
     Adapter->MediaConnectState = MediaConnectStateDisconnected;
     Adapter->MediaDuplexState = MediaDuplexStateUnknown;
@@ -2059,6 +2423,7 @@ MesonGmacInitializeEx(
     Status = MesonGmacPowerOn(Adapter);
     if (Status != NDIS_STATUS_SUCCESS)
         goto Failure;
+    Adapter->HardwarePowered = TRUE;
 
     MesonGmacResetPhy(Adapter);
 

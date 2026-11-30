@@ -1,4 +1,4 @@
-# PROJECT: LiberNT Amlogic G12A/SM1 Ethernet miniport
+# PROJECT: LiberNT ARM64 DWMAC Ethernet miniport
 # LICENSE: GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
 
 add_definitions(
