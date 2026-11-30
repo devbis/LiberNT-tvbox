@@ -1,0 +1,16 @@
+/*
+ * PROJECT:         LiberNT Mali-450 hardware probe
+ * LICENSE:         GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * COPYRIGHT:       Copyright 2026 LiberNT contributors
+ */
+
+#include <windows.h>
+#include <ntverp.h>
+
+#define VER_FILETYPE                    VFT_DRV
+#define VER_FILESUBTYPE                 VFT2_DRV_SYSTEM
+#define VER_FILEDESCRIPTION_STR         "Mali-450 Hardware Probe"
+#define VER_INTERNALNAME_STR            "m450probe"
+#define VER_ORIGINALFILENAME_STR        "m450probe.sys"
+
+#include "common.ver"

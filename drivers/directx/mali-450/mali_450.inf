@@ -1,0 +1,56 @@
+; PROJECT:     LiberNT Mali-450 WDDM miniport
+; LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+; COPYRIGHT:   Copyright 2026 LiberNT contributors
+
+[Version]
+Signature="$Windows NT$"
+LayoutFile=layout.inf
+Class=Display
+ClassGUID={4D36E968-E325-11CE-BFC1-08002BE10318}
+Provider=%LiberNT%
+DriverVer=01/01/2026,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir=12
+Mali450.Miniport_CopyFiles=12
+
+[Manufacturer]
+%LiberNT%=LiberNT,NTarm64
+
+[LiberNT.NTarm64]
+%Mali450.DeviceDesc%=Mali450_Install,FDT\rockchip_rk3328-mali
+
+[Mali450_Install]
+CopyFiles=Mali450.Miniport_CopyFiles
+AddReg=Mali450_SoftwareSettings
+
+[Mali450.Miniport_CopyFiles]
+mali_450.sys
+
+[Mali450_SoftwareSettings]
+HKR,,InstalledDisplayDrivers,%REG_MULTI_SZ%,framebuf
+HKR,,VgaCompatible,%REG_DWORD%,0
+HKR,,DefaultSettings.VRefresh,%REG_DWORD%,1
+HKR,,DefaultSettings.BitsPerPel,%REG_DWORD%,32
+HKR,,DefaultSettings.XResolution,%REG_DWORD%,1024
+HKR,,DefaultSettings.YResolution,%REG_DWORD%,768
+HKR,,"Device Description",%REG_SZ%,"%Mali450.DeviceDesc%"
+
+[Mali450_Install.Services]
+AddService=mali_450,0x00000002,Mali450_Service
+
+[Mali450_Service]
+DisplayName=%Mali450.ServiceDesc%
+ServiceType=1
+StartType=3
+ErrorControl=0
+ServiceBinary=%12%\mali_450.sys
+LoadOrderGroup=Video
+
+[Strings]
+LiberNT="LiberNT"
+Mali450.DeviceDesc="Arm Mali-450 MP GPU (WDDM)"
+Mali450.ServiceDesc="LiberNT Mali-450 WDDM Driver"
+REG_MULTI_SZ=0x00010000
+REG_DWORD=0x00010001
+REG_SZ=0x00000000
