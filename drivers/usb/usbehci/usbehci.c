@@ -6,6 +6,7 @@
  */
 
 #include "usbehci.h"
+#include "rk3328usbphy_prepare.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -1085,6 +1086,7 @@ EHCI_InitializeHardware(IN PEHCI_EXTENSION EhciExtension)
     PEHCI_HC_CAPABILITY_REGISTERS CapabilityRegisters;
     PEHCI_HW_REGISTERS OperationalRegs;
     EHCI_USB_COMMAND Command;
+    EHCI_USB_STATUS Status;
     LARGE_INTEGER EndTime;
     LARGE_INTEGER CurrentTime;
     EHCI_HC_STRUCTURAL_PARAMS StructuralParams;
@@ -1094,14 +1096,69 @@ EHCI_InitializeHardware(IN PEHCI_EXTENSION EhciExtension)
     OperationalRegs = EhciExtension->OperationalRegs;
     CapabilityRegisters = EhciExtension->CapabilityRegisters;
 
+    WRITE_REGISTER_ULONG(&OperationalRegs->HcInterruptEnable.AsULONG, 0);
+
+    Command.AsULONG = READ_REGISTER_ULONG(&OperationalRegs->HcCommand.AsULONG);
+    Command.AsynchronousEnable = 0;
+    Command.PeriodicEnable = 0;
+    WRITE_REGISTER_ULONG(&OperationalRegs->HcCommand.AsULONG, Command.AsULONG);
+
+    KeQuerySystemTime(&EndTime);
+    EndTime.QuadPart += 200 * 10000;
+
+    do
+    {
+        Status.AsULONG = READ_REGISTER_ULONG(&OperationalRegs->HcStatus.AsULONG);
+        KeQuerySystemTime(&CurrentTime);
+
+        if (!Status.AsynchronousStatus && !Status.PeriodicStatus)
+            break;
+    }
+    while (CurrentTime.QuadPart < EndTime.QuadPart);
+
+    if (Status.AsynchronousStatus || Status.PeriodicStatus)
+    {
+        DPRINT1("EHCI_InitializeHardware: schedule stop timeout CMD=0x%08lx STS=0x%08lx\n",
+                READ_REGISTER_ULONG(&OperationalRegs->HcCommand.AsULONG),
+                Status.AsULONG);
+        return MP_STATUS_HW_ERROR;
+    }
+
+    Command.AsULONG = READ_REGISTER_ULONG(&OperationalRegs->HcCommand.AsULONG);
+    Command.Run = 0;
+    WRITE_REGISTER_ULONG(&OperationalRegs->HcCommand.AsULONG, Command.AsULONG);
+
+    KeQuerySystemTime(&EndTime);
+    EndTime.QuadPart += 200 * 10000;
+
+    do
+    {
+        Status.AsULONG = READ_REGISTER_ULONG(&OperationalRegs->HcStatus.AsULONG);
+        KeQuerySystemTime(&CurrentTime);
+
+        if (Status.HCHalted)
+            break;
+    }
+    while (CurrentTime.QuadPart < EndTime.QuadPart);
+
+    if (!Status.HCHalted)
+    {
+        DPRINT1("EHCI_InitializeHardware: halt timeout CMD=0x%08lx STS=0x%08lx\n",
+                READ_REGISTER_ULONG(&OperationalRegs->HcCommand.AsULONG),
+                Status.AsULONG);
+        return MP_STATUS_HW_ERROR;
+    }
+
+    DPRINT1("EHCI_InitializeHardware: inherited controller halted CMD=0x%08lx STS=0x%08lx\n",
+            READ_REGISTER_ULONG(&OperationalRegs->HcCommand.AsULONG),
+            Status.AsULONG);
+
     Command.AsULONG = READ_REGISTER_ULONG(&OperationalRegs->HcCommand.AsULONG);
     Command.Reset = 1;
     WRITE_REGISTER_ULONG(&OperationalRegs->HcCommand.AsULONG, Command.AsULONG);
 
     KeQuerySystemTime(&EndTime);
-    EndTime.QuadPart += 100 * 10000; // 100 msec
-
-    DPRINT("EHCI_InitializeHardware: Start reset ... \n");
+    EndTime.QuadPart += 100 * 10000;
 
     while (TRUE)
     {
@@ -1115,7 +1172,11 @@ EHCI_InitializeHardware(IN PEHCI_EXTENSION EhciExtension)
         {
             if (Command.Reset == 1)
             {
-                DPRINT_EHCI("EHCI_InitializeHardware: Reset failed!\n");
+                DPRINT1("EHCI_InitializeHardware: reset timeout CMD=0x%08lx STS=0x%08lx CAPLEN=0x%02x HCS=0x%08lx\n",
+                        Command.AsULONG,
+                        READ_REGISTER_ULONG(&OperationalRegs->HcStatus.AsULONG),
+                        READ_REGISTER_UCHAR(&CapabilityRegisters->RegistersLength),
+                        READ_REGISTER_ULONG(&CapabilityRegisters->StructParameters.AsULONG));
                 return MP_STATUS_HW_ERROR;
             }
 
@@ -1334,6 +1395,21 @@ EHCI_StartController(IN PVOID ehciExtension,
                 Resources->ResourcesTypes);
 
         return MP_STATUS_ERROR;
+    }
+
+    /* USBPORT's optional lower filter is not always selected for FDT devices.
+     * Prepare the RK3328 clock/reset/VBUS/PHY here as well, before touching the
+     * EHCI controller. The helper is a no-op on unrelated devices. */
+    if (Resources->LowerDeviceObject != NULL)
+    {
+        NTSTATUS Status = Rk3328UsbPhyPrepare(Resources->LowerDeviceObject);
+
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("EHCI_StartController: platform USB preparation failed 0x%08lx\n",
+                    Status);
+            return MP_STATUS_HW_ERROR;
+        }
     }
 
     CapabilityRegisters = (PEHCI_HC_CAPABILITY_REGISTERS)Resources->ResourceBase;

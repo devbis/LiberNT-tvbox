@@ -1,6 +1,7 @@
-add_library(arm64dwc3 MODULE arm64dwc3.c arm64dwc3.rc)
+add_library(arm64dwc3 MODULE arm64dwc3.c ../../base/rk3328usbphy/rk3328vbus.c arm64dwc3.rc)
 set_module_type(arm64dwc3 kernelmodedriver)
 target_link_libraries(arm64dwc3 fdtdrv)
+target_include_directories(arm64dwc3 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../base/rk3328usbphy)
 add_importlibs(arm64dwc3 ntoskrnl hal)
 add_cd_file(TARGET arm64dwc3 DESTINATION reactos/system32/drivers NO_CAB FOR all)
 add_driver_inf(arm64dwc3 arm64dwc3.inf)

@@ -625,10 +625,6 @@ if(ORANGEPI_RV2_SUPPORT)
         ${SPACEMIT_K1_UBOOT_ENV} ${SPACEMIT_K1_BOOT_SCRIPT} ${SPACEMIT_K1_RV2_DTB})
 endif()
 if(H96_MAX_V11_SUPPORT)
-    # The Android miniloader scans GPT labels on removable media and can load
-    # these board-specific stages without replacing the eMMC bootloader.
-    # Keep the sector numbers used by RK3318 Android firmware and Armbian:
-    # uboot at LBA 16384, trust at LBA 24576, then the EFI volume at LBA 32768.
     list(APPEND _liberntimg_mbr_args -gpt)
     list(APPEND _liberntimg_leading_args
         -data ${H96_MAX_V11_UBOOT_IMG}
@@ -647,7 +643,8 @@ if(H96_MAX_V11_SUPPORT)
     list(APPEND _liberntimg_system_partition_args
         -guid ebd0a0a2-b9e5-4433-87c0-68b6b72699c7
         -name LiberNT)
-    list(APPEND _liberntimg_deps ${H96_MAX_V11_UBOOT_IMG} ${H96_MAX_V11_TRUSTOS_IMG})
+    list(APPEND _liberntimg_deps
+        ${H96_MAX_V11_UBOOT_IMG} ${H96_MAX_V11_TRUSTOS_IMG})
 endif()
 if(STARFIVE_JH7110_SUPPORT)
     set(_preinstall_boot_partition_fs fat32)
