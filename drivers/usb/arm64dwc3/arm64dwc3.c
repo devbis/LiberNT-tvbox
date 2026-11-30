@@ -1,7 +1,7 @@
 /*
- * PROJECT:     LiberNT Amlogic Meson G12A/SM1 USB Glue Driver
+ * PROJECT:     LiberNT ARM64 DWC3 USB Glue Driver
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Initializes the Meson USB2 host path and exposes its DWC3 core
+ * PURPOSE:     Initializes supported ARM64 DWC3 host paths and exposes the xHCI core
  * COPYRIGHT:   Copyright 2026 LiberNT contributors
  */
 
@@ -13,9 +13,9 @@
 #define NDEBUG
 #include <debug.h>
 
-#define MESON_DWC3_TAG                 '3wGM'
-#define MESON_DWC3_FDO                 0x4F444D47UL
-#define MESON_DWC3_PDO                 0x4F445047UL
+#define ARM64_DWC3_TAG                 '3wGM'
+#define ARM64_DWC3_FDO                 0x4F444D47UL
+#define ARM64_DWC3_PDO                 0x4F445047UL
 
 #define MESON_RESET_LEVEL              0x7C
 #define MESON_HHI_GCLK_MPEG1            0x144
@@ -71,19 +71,27 @@
 #define DWC3_GFLADJ_30MHZ_SDBND_SEL    (1UL << 7)
 #define DWC3_REGISTER_SPAN             0xC634
 
-typedef struct _MESON_DWC3_EXTENSION
+#define RK3328_CRU_CLKGATE_BASE        0x200
+#define RK3328_CRU_SIZE                0x400
+#define RK3328_USB3OTG_GATE             4
+#define RK3328_PERI_GATE                19
+#define RK3328_SCLK_USB3OTG_REF         96
+#define RK3328_SCLK_USB3OTG_SUSPEND     97
+#define RK3328_ACLK_USB3OTG             132
+
+typedef struct _ARM64_DWC3_EXTENSION
 {
     ULONG Type;
     PDEVICE_OBJECT Self;
     PDEVICE_OBJECT LowerDevice;
     PDEVICE_OBJECT PhysicalDevice;
     PDEVICE_OBJECT Child;
-    struct _MESON_DWC3_EXTENSION *Parent;
+    struct _ARM64_DWC3_EXTENSION *Parent;
     BOOLEAN ChildReported;
     ULONG64 CoreBase;
     ULONG CoreSize;
     ULONG CoreInterrupt;
-} MESON_DWC3_EXTENSION, *PMESON_DWC3_EXTENSION;
+} ARM64_DWC3_EXTENSION, *PARM64_DWC3_EXTENSION;
 
 DRIVER_INITIALIZE DriverEntry;
 
@@ -97,37 +105,43 @@ HalArm64TranslateDeviceTreeInterrupt(
     _Out_ PBOOLEAN EdgeTriggered);
 
 static ULONG
-MesonRead(_In_ PUCHAR Registers, _In_ ULONG Offset)
+Arm64Dwc3Read(_In_ PUCHAR Registers, _In_ ULONG Offset)
 {
     return READ_REGISTER_ULONG((PULONG)(Registers + Offset));
 }
 
 static VOID
-MesonWrite(_In_ PUCHAR Registers, _In_ ULONG Offset, _In_ ULONG Value)
+Arm64Dwc3Write(_In_ PUCHAR Registers, _In_ ULONG Offset, _In_ ULONG Value)
 {
     WRITE_REGISTER_ULONG((PULONG)(Registers + Offset), Value);
 }
 
 static VOID
-MesonUpdate(_In_ PUCHAR Registers, _In_ ULONG Offset, _In_ ULONG Mask, _In_ ULONG Value)
+Arm64Dwc3Update(_In_ PUCHAR Registers, _In_ ULONG Offset, _In_ ULONG Mask, _In_ ULONG Value)
 {
-    MesonWrite(Registers, Offset, (MesonRead(Registers, Offset) & ~Mask) | (Value & Mask));
+    Arm64Dwc3Write(Registers, Offset, (Arm64Dwc3Read(Registers, Offset) & ~Mask) | (Value & Mask));
 }
 
 static VOID
-MesonDelayUs(_In_ ULONG Microseconds)
+Arm64Dwc3WriteMasked(_In_ PUCHAR Registers, _In_ ULONG Offset, _In_ USHORT Mask, _In_ USHORT Value)
+{
+    WRITE_REGISTER_ULONG((PULONG)(Registers + Offset), ((ULONG)Mask << 16) | (Value & Mask));
+}
+
+static VOID
+Arm64Dwc3DelayUs(_In_ ULONG Microseconds)
 {
     KeStallExecutionProcessor(Microseconds);
 }
 
 static PUCHAR
-MesonMapNodeReg(_In_ PFDT_DRIVER_TREE Tree, _In_ ULONG Node, _Out_ PULONG Size)
+Arm64Dwc3MapNodeReg(_In_ PFDT_DRIVER_TREE Tree, _In_ ULONG Node, _Out_ PULONG Size)
 {
     return FdtDriverMapReg(Tree, Node, 0, NULL, Size);
 }
 
 static NTSTATUS
-MesonResetPulse(
+Arm64Dwc3MesonResetPulse(
     _In_ PFDT_DRIVER_TREE Tree,
     _In_ ULONG DeviceNode,
     _In_ ULONG ExpectedId)
@@ -155,7 +169,7 @@ MesonResetPulse(
         !FdtStringListContains(Compatible, Length, "amlogic,meson-axg-reset"))
         return STATUS_NOT_SUPPORTED;
 
-    Registers = MesonMapNodeReg(Tree, Provider, &Size);
+    Registers = Arm64Dwc3MapNodeReg(Tree, Provider, &Size);
     if (Registers == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
     Offset = MESON_RESET_LEVEL + (ResetId / 32) * sizeof(ULONG);
@@ -166,11 +180,11 @@ MesonResetPulse(
     }
 
     Mask = 1UL << (ResetId % 32);
-    Value = MesonRead(Registers, Offset);
-    MesonWrite(Registers, Offset, Value & ~Mask);
-    MesonDelayUs(10);
-    Value = MesonRead(Registers, Offset);
-    MesonWrite(Registers, Offset, Value | Mask);
+    Value = Arm64Dwc3Read(Registers, Offset);
+    Arm64Dwc3Write(Registers, Offset, Value & ~Mask);
+    Arm64Dwc3DelayUs(10);
+    Value = Arm64Dwc3Read(Registers, Offset);
+    Arm64Dwc3Write(Registers, Offset, Value | Mask);
     Status = STATUS_SUCCESS;
 
 Done:
@@ -179,7 +193,7 @@ Done:
 }
 
 static NTSTATUS
-MesonEnableUsbPowerDomain(_In_ PFDT_DRIVER_TREE Tree)
+Arm64Dwc3MesonEnableUsbPowerDomain(_In_ PFDT_DRIVER_TREE Tree)
 {
     const UCHAR *Domains;
     const VOID *Compatible;
@@ -212,8 +226,8 @@ MesonEnableUsbPowerDomain(_In_ PFDT_DRIVER_TREE Tree)
     if (HhiNode == FDT_NO_NODE || AoNode == FDT_NO_NODE)
         return STATUS_DEVICE_CONFIGURATION_ERROR;
 
-    Hhi = MesonMapNodeReg(Tree, HhiNode, &HhiSize);
-    Ao = MesonMapNodeReg(Tree, AoNode, &AoSize);
+    Hhi = Arm64Dwc3MapNodeReg(Tree, HhiNode, &HhiSize);
+    Ao = Arm64Dwc3MapNodeReg(Tree, AoNode, &AoSize);
     if (Hhi == NULL || Ao == NULL)
     {
         Status = STATUS_INSUFFICIENT_RESOURCES;
@@ -227,15 +241,15 @@ MesonEnableUsbPowerDomain(_In_ PFDT_DRIVER_TREE Tree)
     }
 
     /* SM1 USB domain: clear sleep, power the USB SRAMs, then clear isolation. */
-    Value = MesonRead(Ao, MESON_AO_PWR_SLEEP0);
-    MesonWrite(Ao, MESON_AO_PWR_SLEEP0, Value & ~(1UL << 17));
-    MesonDelayUs(20);
-    Value = MesonRead(Hhi, MESON_HHI_MEM_PD_REG0);
-    MesonWrite(Hhi, MESON_HHI_MEM_PD_REG0, Value & ~(3UL << 30));
-    MesonDelayUs(20);
-    Value = MesonRead(Ao, MESON_AO_PWR_ISO0);
-    MesonWrite(Ao, MESON_AO_PWR_ISO0, Value & ~(1UL << 17));
-    MesonDelayUs(20);
+    Value = Arm64Dwc3Read(Ao, MESON_AO_PWR_SLEEP0);
+    Arm64Dwc3Write(Ao, MESON_AO_PWR_SLEEP0, Value & ~(1UL << 17));
+    Arm64Dwc3DelayUs(20);
+    Value = Arm64Dwc3Read(Hhi, MESON_HHI_MEM_PD_REG0);
+    Arm64Dwc3Write(Hhi, MESON_HHI_MEM_PD_REG0, Value & ~(3UL << 30));
+    Arm64Dwc3DelayUs(20);
+    Value = Arm64Dwc3Read(Ao, MESON_AO_PWR_ISO0);
+    Arm64Dwc3Write(Ao, MESON_AO_PWR_ISO0, Value & ~(1UL << 17));
+    Arm64Dwc3DelayUs(20);
     Status = STATUS_SUCCESS;
 
 Done:
@@ -247,7 +261,7 @@ Done:
 }
 
 static NTSTATUS
-MesonEnableUsbClock(_In_ PFDT_DRIVER_TREE Tree)
+Arm64Dwc3MesonEnableUsbClock(_In_ PFDT_DRIVER_TREE Tree)
 {
     const UCHAR *Clocks;
     const VOID *Compatible;
@@ -275,7 +289,7 @@ MesonEnableUsbClock(_In_ PFDT_DRIVER_TREE Tree)
     if (HhiNode == FDT_NO_NODE)
         return STATUS_DEVICE_CONFIGURATION_ERROR;
 
-    Hhi = MesonMapNodeReg(Tree, HhiNode, &Size);
+    Hhi = Arm64Dwc3MapNodeReg(Tree, HhiNode, &Size);
     if (Hhi == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
     if (Size < MESON_HHI_GCLK_MPEG1 + sizeof(ULONG))
@@ -285,44 +299,44 @@ MesonEnableUsbClock(_In_ PFDT_DRIVER_TREE Tree)
     }
 
     /* CLKID_USB gates HHI_GCLK_MPEG1 bit 26 on G12A/SM1. */
-    Value = MesonRead(Hhi, MESON_HHI_GCLK_MPEG1);
-    MesonWrite(Hhi, MESON_HHI_GCLK_MPEG1, Value | (1UL << 26));
-    MesonDelayUs(10);
+    Value = Arm64Dwc3Read(Hhi, MESON_HHI_GCLK_MPEG1);
+    Arm64Dwc3Write(Hhi, MESON_HHI_GCLK_MPEG1, Value | (1UL << 26));
+    Arm64Dwc3DelayUs(10);
     Tree->Io->Unmap(Hhi, Size);
     Status = STATUS_SUCCESS;
     return Status;
 }
 
 static VOID
-MesonInitializeUsb2PhyRegisters(_In_ PUCHAR Registers)
+Arm64Dwc3MesonInitializeUsb2PhyRegisters(_In_ PUCHAR Registers)
 {
     ULONG Value;
 
     /* Disable ACA, then configure the USB2 PHY PLL for a 24 MHz crystal. */
-    MesonUpdate(Registers, MESON_USB2_PHY_R21, 1UL << 2, 0);
+    Arm64Dwc3Update(Registers, MESON_USB2_PHY_R21, 1UL << 2, 0);
     Value = 20UL | (1UL << 10) | (1UL << 22) | (1UL << 24) |
             (1UL << 26) | (1UL << 27) | (1UL << 28) | (1UL << 29);
-    MesonWrite(Registers, MESON_USB2_PHY_R16, Value);
-    MesonWrite(Registers, MESON_USB2_PHY_R17,
+    Arm64Dwc3Write(Registers, MESON_USB2_PHY_R16, Value);
+    Arm64Dwc3Write(Registers, MESON_USB2_PHY_R17,
                (7UL << 17) | (7UL << 20) | (2UL << 24) | (9UL << 28));
     Value = 1UL | (9UL << 2) | (0x27UL << 6) | (1UL << 14) | (7UL << 16) |
             (3UL << 19) | (1UL << 22) | (3UL << 26) | (1UL << 29) | (1UL << 31);
-    MesonWrite(Registers, MESON_USB2_PHY_R18, Value);
-    MesonDelayUs(100);
-    MesonWrite(Registers, MESON_USB2_PHY_R16,
+    Arm64Dwc3Write(Registers, MESON_USB2_PHY_R18, Value);
+    Arm64Dwc3DelayUs(100);
+    Arm64Dwc3Write(Registers, MESON_USB2_PHY_R16,
                20UL | (1UL << 10) | (1UL << 22) | (1UL << 24) |
                (1UL << 26) | (1UL << 27) | (1UL << 28));
 
-    MesonWrite(Registers, MESON_USB2_PHY_R20,
+    Arm64Dwc3Write(Registers, MESON_USB2_PHY_R20,
                (4UL << 1) | (1UL << 4) | (15UL << 9) | (1UL << 13) | (3UL << 14));
-    MesonWrite(Registers, MESON_USB2_PHY_R4, 0x000F0F0FUL | (1UL << 27));
-    MesonWrite(Registers, MESON_USB2_PHY_R3, (1UL << 2) | (3UL << 4));
-    MesonWrite(Registers, MESON_USB2_PHY_R14, 0);
-    MesonWrite(Registers, MESON_USB2_PHY_R13, (1UL << 15) | (7UL << 16));
+    Arm64Dwc3Write(Registers, MESON_USB2_PHY_R4, 0x000F0F0FUL | (1UL << 27));
+    Arm64Dwc3Write(Registers, MESON_USB2_PHY_R3, (1UL << 2) | (3UL << 4));
+    Arm64Dwc3Write(Registers, MESON_USB2_PHY_R14, 0);
+    Arm64Dwc3Write(Registers, MESON_USB2_PHY_R13, (1UL << 15) | (7UL << 16));
 }
 
 static NTSTATUS
-MesonValidateUsb2PhyClock(_In_ PFDT_DRIVER_TREE Tree, _In_ ULONG PhyNode)
+Arm64Dwc3MesonValidateUsb2PhyClock(_In_ PFDT_DRIVER_TREE Tree, _In_ ULONG PhyNode)
 {
     const UCHAR *Clocks;
     const VOID *Compatible;
@@ -343,7 +357,7 @@ MesonValidateUsb2PhyClock(_In_ PFDT_DRIVER_TREE Tree, _In_ ULONG PhyNode)
 }
 
 static NTSTATUS
-MesonInitializeUsb2Phys(_In_ PFDT_DRIVER_TREE Tree)
+Arm64Dwc3MesonInitializeUsb2Phys(_In_ PFDT_DRIVER_TREE Tree)
 {
     const UCHAR *Phys;
     ULONG Length, Index, Phandle, Node, Size, ResetId;
@@ -364,17 +378,17 @@ MesonInitializeUsb2Phys(_In_ PFDT_DRIVER_TREE Tree)
         Compatible = FdtGetProperty(&Tree->Fdt, Node, "compatible", &Length);
         if (Compatible == NULL || !FdtStringListContains(Compatible, Length, "amlogic,g12a-usb2-phy"))
             return STATUS_NOT_SUPPORTED;
-        Status = MesonValidateUsb2PhyClock(Tree, Node);
+        Status = Arm64Dwc3MesonValidateUsb2PhyClock(Tree, Node);
         if (!NT_SUCCESS(Status))
             return Status;
 
         ResetId = Index == 0 ? MESON_USB2_PHY_RESET0 : MESON_USB2_PHY_RESET1;
-        Status = MesonResetPulse(Tree, Node, ResetId);
+        Status = Arm64Dwc3MesonResetPulse(Tree, Node, ResetId);
         if (!NT_SUCCESS(Status))
             return Status;
         Tree->Io->Sleep(1);
 
-        Registers = MesonMapNodeReg(Tree, Node, &Size);
+        Registers = Arm64Dwc3MapNodeReg(Tree, Node, &Size);
         if (Registers == NULL)
             return STATUS_INSUFFICIENT_RESOURCES;
         if (Size < MESON_USB2_PHY_R21 + sizeof(ULONG))
@@ -382,17 +396,17 @@ MesonInitializeUsb2Phys(_In_ PFDT_DRIVER_TREE Tree)
             Tree->Io->Unmap(Registers, Size);
             return STATUS_DEVICE_CONFIGURATION_ERROR;
         }
-        MesonInitializeUsb2PhyRegisters(Registers);
+        Arm64Dwc3MesonInitializeUsb2PhyRegisters(Registers);
         Tree->Io->Unmap(Registers, Size);
     }
     return STATUS_SUCCESS;
 }
 
 static NTSTATUS
-MesonInitializeHostWrapper(_In_ PFDT_DRIVER_TREE Tree)
+Arm64Dwc3MesonInitializeHostWrapper(_In_ PFDT_DRIVER_TREE Tree)
 {
     ULONG Size, Index, Value;
-    PUCHAR Registers = MesonMapNodeReg(Tree, Tree->Node, &Size);
+    PUCHAR Registers = Arm64Dwc3MapNodeReg(Tree, Tree->Node, &Size);
 
     if (Registers == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -406,27 +420,27 @@ MesonInitializeHostWrapper(_In_ PFDT_DRIVER_TREE Tree)
     {
         ULONG Offset = Index * MESON_U2P_PORT_STRIDE + MESON_U2P_R0;
 
-        Value = MesonRead(Registers, Offset) | MESON_U2P_POWER_ON_RESET;
+        Value = Arm64Dwc3Read(Registers, Offset) | MESON_U2P_POWER_ON_RESET;
         if (Index == 1)
             Value |= MESON_U2P_ID_PULLUP | MESON_U2P_DRV_VBUS;
         Value = (Value & ~MESON_U2P_HOST_DEVICE) | MESON_U2P_HOST_DEVICE;
-        MesonWrite(Registers, Offset, Value);
-        MesonWrite(Registers, Offset, Value & ~MESON_U2P_POWER_ON_RESET);
+        Arm64Dwc3Write(Registers, Offset, Value);
+        Arm64Dwc3Write(Registers, Offset, Value & ~MESON_U2P_POWER_ON_RESET);
     }
 
-    MesonUpdate(Registers, MESON_USB_GLUE + MESON_USB_R1,
+    Arm64Dwc3Update(Registers, MESON_USB_GLUE + MESON_USB_R1,
                 MESON_USB_R1_FLADJ_MASK | MESON_USB_R1_U2_DISABLE_MASK | MESON_USB_R1_U3_DISABLE,
                 (0x20UL << 19) | MESON_USB_R1_U3_DISABLE);
-    MesonUpdate(Registers, MESON_USB_GLUE + MESON_USB_R5,
+    Arm64Dwc3Update(Registers, MESON_USB_GLUE + MESON_USB_R5,
                 MESON_USB_R5_ID_EN0 | MESON_USB_R5_ID_EN1 | MESON_USB_R5_ID_THRESHOLD,
                 MESON_USB_R5_ID_EN0 | MESON_USB_R5_ID_EN1 | MESON_USB_R5_ID_THRESHOLD);
-    MesonDelayUs(2);
+    Arm64Dwc3DelayUs(2);
     Tree->Io->Unmap(Registers, Size);
     return STATUS_SUCCESS;
 }
 
 static NTSTATUS
-MesonFindCoreInterrupt(
+Arm64Dwc3FindCoreInterrupt(
     _In_ PFDT_DRIVER_TREE Tree,
     _In_ ULONG Node,
     _Out_ PULONG Interrupt)
@@ -468,10 +482,11 @@ MesonFindCoreInterrupt(
 }
 
 static NTSTATUS
-MesonConfigureDwc3Core(
+Arm64Dwc3ConfigureDwc3Core(
     _In_ PFDT_DRIVER_TREE Tree,
     _In_ ULONG CoreNode,
-    _Inout_ PMESON_DWC3_EXTENSION Extension)
+    _Inout_ PARM64_DWC3_EXTENSION Extension,
+    _In_ BOOLEAN MesonQuirks)
 {
     ULONG64 Base, Size64;
     ULONG Size;
@@ -481,7 +496,7 @@ MesonConfigureDwc3Core(
     if (!FdtDriverReadReg(Tree, CoreNode, 0, &Base, &Size64) ||
         Size64 < DWC3_REGISTER_SPAN || Size64 > MAXULONG)
         return STATUS_DEVICE_CONFIGURATION_ERROR;
-    Status = MesonFindCoreInterrupt(Tree, CoreNode, &Extension->CoreInterrupt);
+    Status = Arm64Dwc3FindCoreInterrupt(Tree, CoreNode, &Extension->CoreInterrupt);
     if (!NT_SUCCESS(Status))
         return Status;
 
@@ -496,29 +511,118 @@ MesonConfigureDwc3Core(
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     }
 
-    MesonUpdate(Core, DWC3_GCTL, DWC3_GCTL_PRTCAP_MASK, DWC3_GCTL_PRTCAP_HOST);
-    MesonUpdate(Core, DWC3_GUSB2PHYCFG,
+    Arm64Dwc3Update(Core, DWC3_GCTL, DWC3_GCTL_PRTCAP_MASK, DWC3_GCTL_PRTCAP_HOST);
+    Arm64Dwc3Update(Core, DWC3_GUSB2PHYCFG,
                 DWC3_GUSB2PHYCFG_SUSPHY | DWC3_GUSB2PHYCFG_ENBLSLPM, 0);
-    MesonUpdate(Core, DWC3_GUSB3PIPECTL,
-                DWC3_GUSB3PIPECTL_SUSPHY | DWC3_GUSB3PIPECTL_DEPOCHANGE, 0);
-    MesonUpdate(Core, DWC3_GUCTL1, DWC3_GUCTL1_PARKMODE_DISABLE_SS,
-                DWC3_GUCTL1_PARKMODE_DISABLE_SS);
-    MesonUpdate(Core, DWC3_GFLADJ,
-                DWC3_GFLADJ_30MHZ_MASK | DWC3_GFLADJ_30MHZ_SDBND_SEL,
-                0x20UL | DWC3_GFLADJ_30MHZ_SDBND_SEL);
-    DbgPrint("mesong12adwc3: DWC3 host core at %I64x, interrupt %lu\n",
+    Arm64Dwc3Update(Core, DWC3_GUSB3PIPECTL,
+                    DWC3_GUSB3PIPECTL_SUSPHY |
+                    (MesonQuirks ? DWC3_GUSB3PIPECTL_DEPOCHANGE : 0),
+                    0);
+    if (MesonQuirks)
+    {
+        Arm64Dwc3Update(Core, DWC3_GUCTL1, DWC3_GUCTL1_PARKMODE_DISABLE_SS,
+                        DWC3_GUCTL1_PARKMODE_DISABLE_SS);
+        Arm64Dwc3Update(Core, DWC3_GFLADJ,
+                        DWC3_GFLADJ_30MHZ_MASK | DWC3_GFLADJ_30MHZ_SDBND_SEL,
+                        0x20UL | DWC3_GFLADJ_30MHZ_SDBND_SEL);
+    }
+    DbgPrint("arm64dwc3: DWC3 host core at %I64x, interrupt %lu\n",
              Extension->CoreBase, Extension->CoreInterrupt);
     Tree->Io->Unmap(Core, Size);
     return STATUS_SUCCESS;
 }
 
 static NTSTATUS
-MesonInitializeController(_Inout_ PMESON_DWC3_EXTENSION Extension)
+Arm64Dwc3EnableRk3328Clocks(_In_ PFDT_DRIVER_TREE Tree)
+{
+    const UCHAR *Clocks;
+    const VOID *Compatible;
+    ULONG Length, Index, Phandle, Provider, ClockId, CruNode, Size;
+    ULONG Enabled = 0;
+    PUCHAR Cru;
+    NTSTATUS Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+
+    Clocks = FdtGetProperty(&Tree->Fdt, Tree->Node, "clocks", &Length);
+    if (Clocks == NULL || Length != 3 * 2 * sizeof(ULONG))
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+
+    Phandle = FdtReadBigEndian32(Clocks);
+    CruNode = FdtDriverFindPhandle(Tree, Phandle);
+    if (CruNode == FDT_NO_NODE)
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+
+    Compatible = FdtGetProperty(&Tree->Fdt, CruNode, "compatible", &Length);
+    if (Compatible == NULL ||
+        !FdtStringListContains(Compatible, Length, "rockchip,rk3328-cru"))
+        return STATUS_NOT_SUPPORTED;
+
+    Cru = FdtDriverMapReg(Tree, CruNode, 0, NULL, &Size);
+    if (Cru == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    if (Size < RK3328_CRU_SIZE)
+    {
+        Tree->Io->Unmap(Cru, Size);
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+
+    for (Index = 0; Index < 3; ++Index)
+    {
+        Phandle = FdtReadBigEndian32(Clocks + Index * 2 * sizeof(ULONG));
+        ClockId = FdtReadBigEndian32(Clocks + (Index * 2 + 1) * sizeof(ULONG));
+        Provider = FdtDriverFindPhandle(Tree, Phandle);
+        if (Provider != CruNode)
+        {
+            Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+            goto Done;
+        }
+
+        switch (ClockId)
+        {
+            case RK3328_SCLK_USB3OTG_REF:
+                Arm64Dwc3WriteMasked(Cru,
+                                    RK3328_CRU_CLKGATE_BASE + RK3328_USB3OTG_GATE * sizeof(ULONG),
+                                    1U << 7,
+                                    0);
+                Enabled |= 1U;
+                break;
+
+            case RK3328_SCLK_USB3OTG_SUSPEND:
+                Arm64Dwc3WriteMasked(Cru,
+                                    RK3328_CRU_CLKGATE_BASE + RK3328_USB3OTG_GATE * sizeof(ULONG),
+                                    1U << 8,
+                                    0);
+                Enabled |= 2U;
+                break;
+
+            case RK3328_ACLK_USB3OTG:
+                Arm64Dwc3WriteMasked(Cru,
+                                    RK3328_CRU_CLKGATE_BASE + RK3328_PERI_GATE * sizeof(ULONG),
+                                    1U << 14,
+                                    0);
+                Enabled |= 4U;
+                break;
+
+            default:
+                Status = STATUS_NOT_SUPPORTED;
+                goto Done;
+        }
+    }
+
+    Status = Enabled == 7U ? STATUS_SUCCESS : STATUS_DEVICE_CONFIGURATION_ERROR;
+
+Done:
+    Tree->Io->Unmap(Cru, Size);
+    return Status;
+}
+
+static NTSTATUS
+Arm64Dwc3InitializeController(_Inout_ PARM64_DWC3_EXTENSION Extension)
 {
     FDT_DRIVER_TREE Tree;
     const VOID *Compatible;
     const VOID *DrMode;
     ULONG CompatibleLength, ModeLength, CoreNode;
+    BOOLEAN IsRockchip;
     NTSTATUS Status;
 
     Status = FdtDriverOpen(Extension->PhysicalDevice, &Tree);
@@ -527,34 +631,48 @@ MesonInitializeController(_Inout_ PMESON_DWC3_EXTENSION Extension)
 
     Compatible = FdtGetProperty(&Tree.Fdt, Tree.Node, "compatible", &CompatibleLength);
     DrMode = FdtGetProperty(&Tree.Fdt, Tree.Node, "dr_mode", &ModeLength);
+    IsRockchip = Compatible != NULL &&
+                 FdtStringListContains(Compatible, CompatibleLength, "rockchip,rk3328-dwc3");
     if (Compatible == NULL || DrMode == NULL ||
-        !FdtStringListContains(Compatible, CompatibleLength, "amlogic,meson-g12a-usb-ctrl") ||
-        !FdtStringListContains(DrMode, ModeLength, "host"))
+        (!FdtStringListContains(DrMode, ModeLength, "host") &&
+         !(IsRockchip && FdtStringListContains(DrMode, ModeLength, "otg"))))
     {
         Status = STATUS_NOT_SUPPORTED;
         goto Done;
     }
 
-    CoreNode = FdtDriverFindChild(&Tree, Tree.Node, "snps,dwc3");
-    if (CoreNode == FDT_NO_NODE)
+    if (FdtStringListContains(Compatible, CompatibleLength, "amlogic,meson-g12a-usb-ctrl"))
     {
-        Status = STATUS_DEVICE_CONFIGURATION_ERROR;
-        goto Done;
-    }
+        CoreNode = FdtDriverFindChild(&Tree, Tree.Node, "snps,dwc3");
+        if (CoreNode == FDT_NO_NODE)
+        {
+            Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+            goto Done;
+        }
 
-    Status = MesonEnableUsbPowerDomain(&Tree);
-    if (NT_SUCCESS(Status))
-        Status = MesonEnableUsbClock(&Tree);
-    if (NT_SUCCESS(Status))
-        Status = MesonResetPulse(&Tree, Tree.Node, MESON_USB_RESET_ID);
-    if (NT_SUCCESS(Status))
-        Status = MesonInitializeUsb2Phys(&Tree);
-    if (NT_SUCCESS(Status))
-    {
-        Status = MesonInitializeHostWrapper(&Tree);
+        Status = Arm64Dwc3MesonEnableUsbPowerDomain(&Tree);
         if (NT_SUCCESS(Status))
-            Status = MesonConfigureDwc3Core(&Tree, CoreNode, Extension);
+            Status = Arm64Dwc3MesonEnableUsbClock(&Tree);
+        if (NT_SUCCESS(Status))
+            Status = Arm64Dwc3MesonResetPulse(&Tree, Tree.Node, MESON_USB_RESET_ID);
+        if (NT_SUCCESS(Status))
+            Status = Arm64Dwc3MesonInitializeUsb2Phys(&Tree);
+        if (NT_SUCCESS(Status))
+        {
+            Status = Arm64Dwc3MesonInitializeHostWrapper(&Tree);
+            if (NT_SUCCESS(Status))
+                Status = Arm64Dwc3ConfigureDwc3Core(&Tree, CoreNode, Extension, TRUE);
+        }
     }
+    else if (FdtStringListContains(Compatible, CompatibleLength, "rockchip,rk3328-dwc3"))
+    {
+        CoreNode = Tree.Node;
+        Status = Arm64Dwc3EnableRk3328Clocks(&Tree);
+        if (NT_SUCCESS(Status))
+            Status = Arm64Dwc3ConfigureDwc3Core(&Tree, CoreNode, Extension, FALSE);
+    }
+    else
+        Status = STATUS_NOT_SUPPORTED;
 
 Done:
     FdtDriverClose(&Tree);
@@ -562,9 +680,9 @@ Done:
 }
 
 static NTSTATUS
-MesonCopyString(_In_reads_bytes_(Size) const WCHAR *Source, _In_ SIZE_T Size, _Out_ PULONG_PTR Information)
+Arm64Dwc3CopyString(_In_reads_bytes_(Size) const WCHAR *Source, _In_ SIZE_T Size, _Out_ PULONG_PTR Information)
 {
-    PWCHAR Copy = ExAllocatePoolWithTag(PagedPool, Size, MESON_DWC3_TAG);
+    PWCHAR Copy = ExAllocatePoolWithTag(PagedPool, Size, ARM64_DWC3_TAG);
 
     if (Copy == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -574,10 +692,10 @@ MesonCopyString(_In_reads_bytes_(Size) const WCHAR *Source, _In_ SIZE_T Size, _O
 }
 
 static NTSTATUS
-MesonChildResources(_In_ PMESON_DWC3_EXTENSION Extension, _Out_ PULONG_PTR Information)
+Arm64Dwc3ChildResources(_In_ PARM64_DWC3_EXTENSION Extension, _Out_ PULONG_PTR Information)
 {
     SIZE_T Size = FIELD_OFFSET(CM_RESOURCE_LIST, List[0].PartialResourceList.PartialDescriptors[2]);
-    PCM_RESOURCE_LIST List = ExAllocatePoolZero(PagedPool, Size, MESON_DWC3_TAG);
+    PCM_RESOURCE_LIST List = ExAllocatePoolZero(PagedPool, Size, ARM64_DWC3_TAG);
     PCM_PARTIAL_RESOURCE_DESCRIPTOR Resource;
 
     if (List == NULL)
@@ -605,10 +723,10 @@ MesonChildResources(_In_ PMESON_DWC3_EXTENSION Extension, _Out_ PULONG_PTR Infor
 }
 
 static NTSTATUS
-MesonChildRequirements(_In_ PMESON_DWC3_EXTENSION Extension, _Out_ PULONG_PTR Information)
+Arm64Dwc3ChildRequirements(_In_ PARM64_DWC3_EXTENSION Extension, _Out_ PULONG_PTR Information)
 {
     SIZE_T Size = FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List[0].Descriptors[2]);
-    PIO_RESOURCE_REQUIREMENTS_LIST List = ExAllocatePoolZero(PagedPool, Size, MESON_DWC3_TAG);
+    PIO_RESOURCE_REQUIREMENTS_LIST List = ExAllocatePoolZero(PagedPool, Size, ARM64_DWC3_TAG);
     PIO_RESOURCE_DESCRIPTOR Resource;
 
     if (List == NULL)
@@ -638,9 +756,9 @@ MesonChildRequirements(_In_ PMESON_DWC3_EXTENSION Extension, _Out_ PULONG_PTR In
 }
 
 static NTSTATUS
-MesonChildPnp(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Irp)
+Arm64Dwc3ChildPnp(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Irp)
 {
-    PMESON_DWC3_EXTENSION Extension = DeviceObject->DeviceExtension;
+    PARM64_DWC3_EXTENSION Extension = DeviceObject->DeviceExtension;
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
     NTSTATUS Status = Irp->IoStatus.Status;
 
@@ -652,19 +770,19 @@ MesonChildPnp(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Irp)
                 case BusQueryDeviceID:
                 {
                     static const WCHAR Id[] = L"FDT\\snps_dwc3";
-                    Status = MesonCopyString(Id, sizeof(Id), &Irp->IoStatus.Information);
+                    Status = Arm64Dwc3CopyString(Id, sizeof(Id), &Irp->IoStatus.Information);
                     break;
                 }
                 case BusQueryHardwareIDs:
                 {
                     static const WCHAR Ids[] = L"FDT\\snps_dwc3\0";
-                    Status = MesonCopyString(Ids, sizeof(Ids), &Irp->IoStatus.Information);
+                    Status = Arm64Dwc3CopyString(Ids, sizeof(Ids), &Irp->IoStatus.Information);
                     break;
                 }
                 case BusQueryInstanceID:
                 {
                     static const WCHAR Id[] = L"0";
-                    Status = MesonCopyString(Id, sizeof(Id), &Irp->IoStatus.Information);
+                    Status = Arm64Dwc3CopyString(Id, sizeof(Id), &Irp->IoStatus.Information);
                     break;
                 }
                 default:
@@ -675,24 +793,24 @@ MesonChildPnp(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Irp)
         case IRP_MN_QUERY_DEVICE_TEXT:
             if (Stack->Parameters.QueryDeviceText.DeviceTextType == DeviceTextDescription)
             {
-                static const WCHAR Text[] = L"Amlogic Meson USB xHCI host controller";
-                Status = MesonCopyString(Text, sizeof(Text), &Irp->IoStatus.Information);
+                static const WCHAR Text[] = L"ARM64 DWC3 USB xHCI host controller";
+                Status = Arm64Dwc3CopyString(Text, sizeof(Text), &Irp->IoStatus.Information);
             }
             break;
 
         case IRP_MN_QUERY_RESOURCES:
-            Status = Extension->Parent ? MesonChildResources(Extension->Parent, &Irp->IoStatus.Information)
+            Status = Extension->Parent ? Arm64Dwc3ChildResources(Extension->Parent, &Irp->IoStatus.Information)
                                        : STATUS_NO_SUCH_DEVICE;
             break;
 
         case IRP_MN_QUERY_RESOURCE_REQUIREMENTS:
-            Status = Extension->Parent ? MesonChildRequirements(Extension->Parent, &Irp->IoStatus.Information)
+            Status = Extension->Parent ? Arm64Dwc3ChildRequirements(Extension->Parent, &Irp->IoStatus.Information)
                                        : STATUS_NO_SUCH_DEVICE;
             break;
 
         case IRP_MN_QUERY_BUS_INFORMATION:
         {
-            PPNP_BUS_INFORMATION Information = ExAllocatePoolWithTag(PagedPool, sizeof(*Information), MESON_DWC3_TAG);
+            PPNP_BUS_INFORMATION Information = ExAllocatePoolWithTag(PagedPool, sizeof(*Information), ARM64_DWC3_TAG);
 
             if (Information == NULL)
                 Status = STATUS_INSUFFICIENT_RESOURCES;
@@ -726,7 +844,7 @@ MesonChildPnp(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Irp)
         case IRP_MN_QUERY_DEVICE_RELATIONS:
             if (Stack->Parameters.QueryDeviceRelations.Type == TargetDeviceRelation)
             {
-                PDEVICE_RELATIONS Relations = ExAllocatePoolWithTag(PagedPool, sizeof(*Relations), MESON_DWC3_TAG);
+                PDEVICE_RELATIONS Relations = ExAllocatePoolWithTag(PagedPool, sizeof(*Relations), ARM64_DWC3_TAG);
 
                 if (Relations == NULL)
                     Status = STATUS_INSUFFICIENT_RESOURCES;
@@ -773,9 +891,9 @@ MesonChildPnp(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Irp)
 }
 
 static NTSTATUS
-MesonCreateChild(_Inout_ PMESON_DWC3_EXTENSION Extension)
+Arm64Dwc3CreateChild(_Inout_ PARM64_DWC3_EXTENSION Extension)
 {
-    PMESON_DWC3_EXTENSION ChildExtension;
+    PARM64_DWC3_EXTENSION ChildExtension;
     PDEVICE_OBJECT Child;
     NTSTATUS Status;
 
@@ -787,7 +905,7 @@ MesonCreateChild(_Inout_ PMESON_DWC3_EXTENSION Extension)
         return Status;
     ChildExtension = Child->DeviceExtension;
     RtlZeroMemory(ChildExtension, sizeof(*ChildExtension));
-    ChildExtension->Type = MESON_DWC3_PDO;
+    ChildExtension->Type = ARM64_DWC3_PDO;
     ChildExtension->Self = Child;
     ChildExtension->Parent = Extension;
     Child->Flags &= ~DO_DEVICE_INITIALIZING;
@@ -797,9 +915,9 @@ MesonCreateChild(_Inout_ PMESON_DWC3_EXTENSION Extension)
 }
 
 static NTSTATUS
-MesonFdoPnp(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Irp)
+Arm64Dwc3FdoPnp(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Irp)
 {
-    PMESON_DWC3_EXTENSION Extension = DeviceObject->DeviceExtension;
+    PARM64_DWC3_EXTENSION Extension = DeviceObject->DeviceExtension;
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
     NTSTATUS Status;
 
@@ -808,13 +926,13 @@ MesonFdoPnp(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Irp)
         case IRP_MN_START_DEVICE:
             Status = IoForwardIrpSynchronously(Extension->LowerDevice, Irp) ? Irp->IoStatus.Status : STATUS_UNSUCCESSFUL;
             if (NT_SUCCESS(Status))
-                Status = MesonInitializeController(Extension);
+                Status = Arm64Dwc3InitializeController(Extension);
             if (NT_SUCCESS(Status))
-                Status = MesonCreateChild(Extension);
+                Status = Arm64Dwc3CreateChild(Extension);
             if (NT_SUCCESS(Status))
                 IoInvalidateDeviceRelations(Extension->PhysicalDevice, BusRelations);
             else
-                DbgPrint("mesong12adwc3: start failed %lx\n", Status);
+                DbgPrint("arm64dwc3: start failed %lx\n", Status);
             Irp->IoStatus.Status = Status;
             IoCompleteRequest(Irp, IO_NO_INCREMENT);
             return Status;
@@ -826,7 +944,7 @@ MesonFdoPnp(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Irp)
                 ULONG Count = Previous ? Previous->Count : 0;
                 ULONG Extra = Extension->Child != NULL && Extension->ChildReported ? 1 : 0;
                 SIZE_T Size = FIELD_OFFSET(DEVICE_RELATIONS, Objects[Count + Extra + 1]);
-                PDEVICE_RELATIONS Relations = ExAllocatePoolWithTag(PagedPool, Size, MESON_DWC3_TAG);
+                PDEVICE_RELATIONS Relations = ExAllocatePoolWithTag(PagedPool, Size, ARM64_DWC3_TAG);
 
                 if (Relations == NULL)
                 {
@@ -855,7 +973,7 @@ MesonFdoPnp(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Irp)
             Status = IoCallDriver(Extension->LowerDevice, Irp);
             if (Extension->Child != NULL)
             {
-                PMESON_DWC3_EXTENSION ChildExtension = Extension->Child->DeviceExtension;
+                PARM64_DWC3_EXTENSION ChildExtension = Extension->Child->DeviceExtension;
 
                 ChildExtension->Parent = NULL;
                 IoDeleteDevice(Extension->Child);
@@ -874,22 +992,22 @@ MesonFdoPnp(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Irp)
 }
 
 static NTSTATUS NTAPI
-MesonDispatchPnp(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Irp)
+Arm64Dwc3DispatchPnp(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Irp)
 {
-    PMESON_DWC3_EXTENSION Extension = DeviceObject->DeviceExtension;
+    PARM64_DWC3_EXTENSION Extension = DeviceObject->DeviceExtension;
 
-    if (Extension->Type == MESON_DWC3_PDO)
-        return MesonChildPnp(DeviceObject, Irp);
-    return MesonFdoPnp(DeviceObject, Irp);
+    if (Extension->Type == ARM64_DWC3_PDO)
+        return Arm64Dwc3ChildPnp(DeviceObject, Irp);
+    return Arm64Dwc3FdoPnp(DeviceObject, Irp);
 }
 
 static NTSTATUS NTAPI
-MesonDispatchPower(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Irp)
+Arm64Dwc3DispatchPower(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Irp)
 {
-    PMESON_DWC3_EXTENSION Extension = DeviceObject->DeviceExtension;
+    PARM64_DWC3_EXTENSION Extension = DeviceObject->DeviceExtension;
 
     PoStartNextPowerIrp(Irp);
-    if (Extension->Type == MESON_DWC3_PDO)
+    if (Extension->Type == ARM64_DWC3_PDO)
     {
         Irp->IoStatus.Status = STATUS_SUCCESS;
         IoCompleteRequest(Irp, IO_NO_INCREMENT);
@@ -900,11 +1018,11 @@ MesonDispatchPower(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Irp)
 }
 
 static NTSTATUS NTAPI
-MesonDispatchOther(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Irp)
+Arm64Dwc3DispatchOther(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Irp)
 {
-    PMESON_DWC3_EXTENSION Extension = DeviceObject->DeviceExtension;
+    PARM64_DWC3_EXTENSION Extension = DeviceObject->DeviceExtension;
 
-    if (Extension->Type == MESON_DWC3_PDO)
+    if (Extension->Type == ARM64_DWC3_PDO)
     {
         NTSTATUS Status = Irp->IoStatus.Status;
 
@@ -916,9 +1034,9 @@ MesonDispatchOther(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Irp)
 }
 
 static NTSTATUS NTAPI
-MesonAddDevice(_In_ PDRIVER_OBJECT DriverObject, _In_ PDEVICE_OBJECT PhysicalDeviceObject)
+Arm64Dwc3AddDevice(_In_ PDRIVER_OBJECT DriverObject, _In_ PDEVICE_OBJECT PhysicalDeviceObject)
 {
-    PMESON_DWC3_EXTENSION Extension;
+    PARM64_DWC3_EXTENSION Extension;
     PDEVICE_OBJECT Fdo;
     NTSTATUS Status;
 
@@ -928,7 +1046,7 @@ MesonAddDevice(_In_ PDRIVER_OBJECT DriverObject, _In_ PDEVICE_OBJECT PhysicalDev
         return Status;
     Extension = Fdo->DeviceExtension;
     RtlZeroMemory(Extension, sizeof(*Extension));
-    Extension->Type = MESON_DWC3_FDO;
+    Extension->Type = ARM64_DWC3_FDO;
     Extension->Self = Fdo;
     Extension->PhysicalDevice = PhysicalDeviceObject;
     Extension->LowerDevice = IoAttachDeviceToDeviceStack(Fdo, PhysicalDeviceObject);
@@ -949,9 +1067,9 @@ DriverEntry(_In_ PDRIVER_OBJECT DriverObject, _In_ PUNICODE_STRING RegistryPath)
 
     UNREFERENCED_PARAMETER(RegistryPath);
     for (Index = 0; Index <= IRP_MJ_MAXIMUM_FUNCTION; ++Index)
-        DriverObject->MajorFunction[Index] = MesonDispatchOther;
-    DriverObject->MajorFunction[IRP_MJ_PNP] = MesonDispatchPnp;
-    DriverObject->MajorFunction[IRP_MJ_POWER] = MesonDispatchPower;
-    DriverObject->DriverExtension->AddDevice = MesonAddDevice;
+        DriverObject->MajorFunction[Index] = Arm64Dwc3DispatchOther;
+    DriverObject->MajorFunction[IRP_MJ_PNP] = Arm64Dwc3DispatchPnp;
+    DriverObject->MajorFunction[IRP_MJ_POWER] = Arm64Dwc3DispatchPower;
+    DriverObject->DriverExtension->AddDevice = Arm64Dwc3AddDevice;
     return STATUS_SUCCESS;
 }
