@@ -770,6 +770,22 @@ EarlyUartLocateDeviceTreeAddress(_Out_ ARM64_UART_INTERFACE *UartInterface)
         }
         Interface = Arm64UartNs16550;
     }
+    else if (FdtStringListContains(Compatible, Length, "snps,dw-apb-uart") ||
+             FdtStringListContains(Compatible, Length, "rockchip,rk3328-uart"))
+    {
+        /*
+         * RK3328's DesignWare APB UART is 16550-compatible, but its
+         * registers are 32-bit accesses spaced four bytes apart. Only use
+         * that backend when the DT describes this register layout exactly.
+         */
+        if (!FdtReadU32(&Fdt, Node, "reg-shift", &Value) || Value != 2 ||
+            !FdtReadU32(&Fdt, Node, "reg-io-width", &Value) || Value != 4)
+        {
+            EarlyUartDiagPuts("[EUART] FDT: DesignWare UART register layout is unsupported\n");
+            return 0;
+        }
+        Interface = Arm64UartNs16550Mmio32;
+    }
     else if (FdtStringListContains(Compatible, Length, "amlogic,meson-g12a-uart") ||
              FdtStringListContains(Compatible, Length, "amlogic,meson-gx-uart") ||
              FdtStringListContains(Compatible, Length, "amlogic,meson-ao-uart"))

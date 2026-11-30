@@ -904,6 +904,10 @@ SdBusHardwareAttach(
     static const PCWSTR SpacemitK1Ids[] = { L"spacemit_k1-x-sdhci" };
     static const PCWSTR StarfiveJh7110Ids[] = { L"starfive_jh7110-mmc" };
     static const PCWSTR AmlogicMesonAxgIds[] = { L"amlogic_meson-axg-mmc" };
+    static const PCWSTR RockchipRk3328MshcIds[] =
+    {
+        L"rockchip_rk3328-dw-mshc"
+    };
     static const PCWSTR Bcm2835SdHostIds[] = { L"BCM2855", L"brcm_bcm2835-sdhost" };
     static const PCWSTR BrcmstbIds[] = { L"BRCM5D12", L"80860F16" };
     static const PCWSTR Bcm2847Ids[] = { L"BCM2847", L"brcm_bcm2835-sdhci" };
@@ -955,6 +959,11 @@ SdBusHardwareAttach(
     if (SdBusDeviceMatchesAnyId(Pdo, AmlogicMesonAxgIds, RTL_NUMBER_OF(AmlogicMesonAxgIds)))
     {
         return SdBusMesonAttach(FdoExtension);
+    }
+
+    if (SdBusDeviceMatchesAnyId(Pdo, RockchipRk3328MshcIds, RTL_NUMBER_OF(RockchipRk3328MshcIds)))
+    {
+        return SdBusRk3328Attach(FdoExtension);
     }
 
     if (SdBusDeviceMatchesAnyId(Pdo, Bcm2835SdHostIds, RTL_NUMBER_OF(Bcm2835SdHostIds)))

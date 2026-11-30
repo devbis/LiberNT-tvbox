@@ -98,4 +98,8 @@ NTSTATUS
 SdBusMesonAttach(
     _In_ PFDO_EXTENSION FdoExtension);
 
+NTSTATUS
+SdBusRk3328Attach(
+    _In_ PFDO_EXTENSION FdoExtension);
+
 #endif /* _SDBUS_HARDWARE_H_ */
