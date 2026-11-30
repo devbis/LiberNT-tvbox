@@ -26,15 +26,51 @@ Armbian installation on this particular box when available.
 ## Current LiberNT integration
 
 - `profile_h96_max_v11` enables H96 Max V11 boot-media support and packages the
-  board DTB at `dtb/rockchip/rk3318-box.dtb` in the preinstalled image.
-- Configure with `-DROSCONFIG_PROFILE=profile_h96_max_v11` and provide
-  `-DH96_MAX_V11_DTB=/path/to/rk3318-box.dtb`.
+  board DTB at `dtb/rockchip/rk3318-box.dtb` in the preinstalled image. It also
+  packages a Linux-protocol legacy uImage containing the transition U-Boot and
+  an `extlinux/extlinux.conf` entry. The stock Android U-Boot enters the
+  transition U-Boot through `sysboot` and `bootm`, avoiding the vendor
+  U-Boot 2017.09 `source` path that failed while parsing the generated script.
+  The transition
+  U-Boot's built-in `bootcmd` then loads LiberNT's EFI application and DTB.
+  Neither stage writes eMMC or saves environment. This unit's ROM UART log
+  reports 4 GiB of DDR3, so transition U-Boot skips probing the already
+  initialized RK3328 DRAM controller. It caps its usable RAM top at
+  `0xff000000`, matching the ceiling in the stock Linux boot log.
+- Configure with `-DROSCONFIG_PROFILE=profile_h96_max_v11` and provide the
+  matching `rk3318-box.dtb`, an EFI-enabled Rockchip miniloader-format
+  `uboot.img`, and the matching `trustos.img` through `H96_MAX_V11_DTB`,
+  `H96_MAX_V11_UBOOT_IMG`, and `H96_MAX_V11_TRUSTOS_IMG`. Build the transition
+  U-Boot with `CONFIG_EFI_LOADER=y`, `CONFIG_ENV_IS_NOWHERE=y`, and
+  `CONFIG_BOOTCOMMAND="run libernt_efi_boot"`, produce
+  `u-boot-dtb.bin`, wrap it with
+  `subprojects/h96-max-v11/chainload/build-chain-image.sh`, and provide the
+  resulting uImage through `H96_MAX_V11_CHAIN_UBOOT_IMAGE`. Package the
+  miniloader image with
+  Rockchip's `loaderimage --pack --uboot u-boot-dtb.bin uboot.img 0x800000`;
+  this address matches this U-Boot build's `CONFIG_TEXT_BASE`. Since upstream
+  U-Boot has no `rk3318-box` tree, its internal control DTB is
+  `rk3318-a95x-z2`; the boot script passes the exact Armbian `rk3318-box.dtb`
+  from the FAT partition to the transition handoff and EFI application. The
+  trust image comes from the RK3318 Multitool BSP. The image writer creates a GPT with
+  `uboot` at LBA 16384, `trust` at LBA 24576, the EFI partition at LBA 32768,
+  and the NTFS system partition at LBA 163840. The two Rockchip partitions are
+  each 4 MiB, matching the vendor miniloader's layout.
 - The profile does not enable Wi-Fi or Amlogic drivers. `RK3318_SUPPORT` only
   gates the experimental Mali-450 WDDM scanout fallback and remains OFF in
   this bring-up profile; it is not a 3D driver.
-- No Rockchip `idbloader.img`/`u-boot.itb` is bundled or installed yet. The
-  first-stage loader must be built and installed separately for this board,
-  then configured to launch `EFI/BOOT/BOOTAA64.EFI` and pass the H96 DTB.
+- The H96 SD image follows the RK3318 Android-miniloader path documented by
+  the Armbian community: the existing early loader finds GPT partitions named
+  `uboot` and `trust` on the SD card, then launches the board's EFI-enabled
+  U-Boot and its boot script. This keeps the Android eMMC bootloader intact.
+  The H96 guide uses Multitool from SD; a separate community report documents
+  booting Armbian from SD while Android remains on eMMC by placing `uboot.img`
+  at sector 16384 and `trustos.img` at sector 24576
+  ([RK3318/RK3328 forum thread, page 36](https://forum.armbian.com/topic/26978-csc-armbian-for-rk3318rk3328-tv-box-boards/page/36/)).
+  The image is intended to boot automatically on power-up with the SD card
+  inserted. The audio-jack button entered Android recovery in the captured
+  UART log; leave it released for this boot attempt. No eMMC write is part of
+  this SD image workflow.
 - ARM64 early UART discovery now accepts the RK3328 DesignWare APB UART
   described by `/chosen/stdout-path`, provided the DT reports its 32-bit,
   four-byte-stride register layout. ACPI SPCR generation already describes
@@ -53,34 +89,45 @@ Armbian installation on this particular box when available.
 
 ## Bring-up sequence
 
-1. Capture the exact board revision, running Armbian DTB, and read-only UART
-   boot log. Keep the Android firmware and internal storage untouched.
-2. Prepare a LiberNT boot medium on removable storage. Do not treat USB mass
-   storage as a BootROM device: the RK3328 reference boot flow checks eMMC,
-   SPI NOR, SPI NAND, and SD in that order, then offers USB OTG download mode.
-   Verify the corresponding RK3318 behavior before relying on it.
-3. Build a board-compatible Rockchip U-Boot with a RAM-boot path, then use it
-   only from RAM to start LiberNT from USB storage. A 2025 U-Boot patch series
-   introduced MaskROM RAM boot for RK3328, and the local U-Boot v2026.07 tree
-   now contains `rockchip-ramboot.config`. Armbian's RK3318 board recipe names
-   `rk3318_ddr_333Mhz_v1.16.bin`; the H96 board DT and RAM-boot flow still need
-   adaptation and device confirmation. If RAM boot is unavailable, use a
-   removable SD boot only if the existing Android bootloader can chain to it.
-   Never use `rkdeveloptool wl`, erase commands, or an Android recovery image
-   during this non-destructive bring-up.
+1. Connect a 3.3 V TTL UART adapter: share GND, connect adapter RX to board TX
+   and adapter TX to board RX, and leave the adapter's VCC pin disconnected.
+   For the reported blue RK3318_V1.4 PCB, the UART pads are three adjacent
+   test pads; identify GND/TX/RX from the board revision and a board-specific
+   photo before wiring. A community H96 V11 report uses 1,500,000 baud, 8 data
+   bits, no parity, 1 stop bit, and no flow control ([board report and UART
+   settings](https://forum.armbian.com/topic/29325-a-guide-to-installing-armbian-on-the-h96-max-v11/?comment=237290&do=findComment)).
+   Capture a read-only boot log while leaving Android eMMC untouched.
+2. Obtain `rk3318-box.dtb` from an Armbian image for this exact board revision,
+   and use the matching RK3318 `trustos.img` from Multitool's `bsp` directory.
+   Package the EFI-enabled U-Boot as Rockchip `uboot.img` and build the GPT SD
+   image with named `uboot` and `trust` partitions.
+3. Insert the SD card and power on with UART capture running; do not press the
+   recovery button. The early Android miniloader should select the SD boot
+   partitions before it falls back to Android on eMMC. If Android still starts,
+   record the miniloader's `find part:uboot` / `find part:trust` lines and stop
+   there; do not write bootloader data to eMMC.
 4. Bring up the ARM64 loader handoff, memory map, CPU/GIC/PSCI/timer ACPI
    generation, and UART diagnostics using the board DTB.
-4. Implement storage and USB host support so the common LiberNT image can
+5. Implement storage and USB host support so the common LiberNT image can
    access its boot and installation media.
-5. Add Rockchip HDMI/VPU scanout and then Ethernet. Investigate SP2734C Wi-Fi
+6. Add Rockchip HDMI/VPU scanout and then Ethernet. Investigate SP2734C Wi-Fi
    separately after identifying its firmware/NVRAM inputs and SDIO wiring.
 
 The shared ARM64 EFI path can reuse LiberNT's DTB-to-ACPI platform table
 generation. Device-specific peripherals still need either FDT-aware drivers or
 additional ACPI descriptions.
 
+### UART boot-path notes
+
+The captured Android U-Boot shell has no `bootefi` command. Its `distro_bootcmd`
+can read `extlinux/extlinux.conf` from the SD FAT partition and use `sysboot`
+to load the transition U-Boot and DTB. The transition U-Boot has its own
+built-in `bootcmd` for loading the EFI application. At the Android shell,
+`mmc list` and
+`part list mmc 1` are safe read-only inspection commands. Do not run `saveenv`,
+`mmc write`, or flash/erase commands.
+
 The RK3328 BootROM reference is the [RK3328 TRM, boot procedure](https://rockchip.fr/Rockchip%20RK3328%20TRM%20V1.1%20Part1.pdf).
-The board-specific DDR blob is listed in the [Armbian RK3318 board recipe](https://github.com/armbian/build/blob/main/config/boards/rk3318-box.tvb).
-The [U-Boot RAM-boot configuration](https://github.com/u-boot/u-boot/blob/master/board/rockchip/rockchip-ramboot.config)
-provides the MaskROM image option, but does not establish compatibility with
-this specific RK3318 board or its Android boot configuration.
+The RAM-boot candidate is described in the [U-Boot MaskROM RAM-boot patch
+series](https://lists.denx.de/pipermail/u-boot/2025-August/595680.html); it is
+not yet evidence that an RK3318 H96 board can use that flow.
