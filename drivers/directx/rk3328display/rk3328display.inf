@@ -1,0 +1,58 @@
+; PROJECT: LiberNT RK3328/RK3318 firmware-framebuffer display miniport
+; LICENSE: GPL-3.0-or-later
+
+[Version]
+Signature="$Windows NT$"
+LayoutFile=layout.inf
+Class=Display
+ClassGUID={4D36E968-E325-11CE-BFC1-08002BE10318}
+Provider=%LiberNT%
+DriverVer=11/30/2026,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir=12
+RK3328Display.CopyFiles=12
+
+[Manufacturer]
+%LiberNT%=RK3328DisplayModels,NTarm64
+
+[RK3328DisplayModels.NTarm64]
+%RK3328Display.DeviceDesc%=RK3328Display_Install,FDT\rockchip_rk3328-vop
+
+[RK3328Display_Install]
+CopyFiles=RK3328Display.CopyFiles
+AddReg=RK3328Display.Settings
+
+[RK3328Display.CopyFiles]
+rk3328display.sys
+
+[RK3328Display.Settings]
+HKR,,InstalledDisplayDrivers,%REG_MULTI_SZ%,framebuf
+HKR,,VgaCompatible,%REG_DWORD%,0
+HKR,,Device Description,%REG_SZ%,%RK3328Display.DeviceDesc%
+
+[RK3328Display_Install.Services]
+AddService=rk3328display,0x00000002,RK3328Display.Service
+
+[RK3328Display.Service]
+DisplayName=%RK3328Display.ServiceDesc%
+ServiceType=1
+StartType=3
+ErrorControl=0
+ServiceBinary=%12%\rk3328display.sys
+LoadOrderGroup=Video
+
+[SourceDisksNames]
+1=%DiskName%,,,
+
+[SourceDisksFiles]
+rk3328display.sys=1
+
+[Strings]
+LiberNT="LiberNT Project"
+DiskName="LiberNT RK3328/RK3318 Display Driver Disk"
+RK3328Display.DeviceDesc="Rockchip RK3328/RK3318 VOP firmware display"
+RK3328Display.ServiceDesc="LiberNT RK3328/RK3318 Display Driver"
+REG_MULTI_SZ=0x00010000
+REG_DWORD=0x00010001
+REG_SZ=0x00000000
