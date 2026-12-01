@@ -882,9 +882,10 @@ SdBusFdoStartDevice(
 
     /* Select the controller model before connecting an SDHCI interrupt. */
     Status = SdBusHardwareAttach(FdoExtension);
-    if (!NT_SUCCESS(Status) && FdoExtension->HostType == SdBusHostMeson)
+    if (Status == STATUS_ACCESS_DENIED ||
+        (!NT_SUCCESS(Status) && FdoExtension->HostType == SdBusHostMeson))
     {
-        DPRINT1("SdBusFdoStartDevice: Meson host setup failed (0x%08lx)\n", Status);
+        DPRINT1("SdBusFdoStartDevice: host setup failed (0x%08lx)\n", Status);
         SdBusReleaseControllerResources(FdoExtension);
         Irp->IoStatus.Status = Status;
         SdBusCompleteFdoIrp(FdoExtension, Irp, IO_NO_INCREMENT);
