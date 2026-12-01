@@ -643,7 +643,7 @@ NTAPI
 KiArm64RestartClockAccounting(
     _In_ KAFFINITY Processors)
 {
-    ULONGLONG Stopped, Counter;
+    ULONGLONG Stopped, Counter, StopCounter;
     ULONG Cpu, Owner;
 
     ASSERT(KeGetCurrentIrql() == HIGH_LEVEL);
@@ -653,7 +653,8 @@ KiArm64RestartClockAccounting(
 
     Counter = KiArm64ReadCounter();
     ASSERT(Counter >= KiArm64ClockStopCounter);
-    Stopped = Counter - KiArm64ClockStopCounter;
+    StopCounter = KiArm64ClockStopCounter;
+    Stopped = Counter - StopCounter;
     KiArm64ClockStopCounter = 0;
 
     for (Cpu = 0; Cpu < (ULONG)KeNumberProcessors; Cpu++)
@@ -662,8 +663,10 @@ KiArm64RestartClockAccounting(
 
         if ((KiProcessorBlock[Cpu] == NULL) || !(Processors & KiProcessorBlock[Cpu]->SetMember))
             continue;
-        ASSERT(TimerState->LastCounter + Stopped <= Counter);
-        TimerState->LastCounter += Stopped;
+        if (TimerState->LastCounter > StopCounter)
+            TimerState->LastCounter = Counter;
+        else
+            TimerState->LastCounter += Stopped;
         if (TimerState->PeriodicDeadline != 0)
             TimerState->PeriodicDeadline += Stopped;
     }
@@ -904,7 +907,11 @@ KiArm64AccumulateClockElapsed(
 {
     ULONGLONG Elapsed, Scaled;
 
-    ASSERT(Counter >= TimerState->LastCounter);
+    if (Counter < TimerState->LastCounter)
+    {
+        TimerState->ElapsedIncrement = 0;
+        return;
+    }
     Elapsed = Counter - TimerState->LastCounter;
     /* Bound the conversion; any remaining time is charged on following IRQs. */
     Elapsed = min(Elapsed, (ULONGLONG)MAXLONG * KiArm64TimerFrequency / 10000000);
@@ -972,7 +979,7 @@ KiArm64ConsumeIdleTicks(
 
     ASSERT(KiArm64ClockInterruptsMasked());
     ASSERT(KeMaximumIncrement != 0);
-    while (TimerState->LastCounter != Counter)
+    while (TimerState->LastCounter < Counter)
     {
         KiArm64AccumulateClockElapsed(TimerState, Counter);
         TimerState->TickOffset += TimerState->ElapsedIncrement;
