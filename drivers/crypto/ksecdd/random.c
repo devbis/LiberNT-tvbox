@@ -124,11 +124,15 @@ KsecInitializeRandomSupport(VOID)
     RtlZeroMemory(&Pool[4], sizeof(Pool) - sizeof(KsecRandomSigma));
 
     RtlZeroMemory(&EntropyData, sizeof(EntropyData));
+    DPRINT1("KSECDD RNG: gathering entropy sample 1\n");
     KsecGatherEntropyData(&EntropyData);
+    DPRINT1("KSECDD RNG: entropy sample 1 ready\n");
     KsecRandomAbsorb(Pool, &EntropyData, sizeof(EntropyData));
 
     RtlZeroMemory(&EntropyData, sizeof(EntropyData));
+    DPRINT1("KSECDD RNG: gathering entropy sample 2\n");
     KsecGatherEntropyData(&EntropyData);
+    DPRINT1("KSECDD RNG: entropy sample 2 ready\n");
     KsecRandomAbsorb(Pool, &EntropyData, sizeof(EntropyData));
 
     KeQuerySystemTime(&SystemTime);
@@ -279,8 +283,6 @@ KsecGatherEntropyData(
     PTEB Teb;
     PPEB Peb;
     PWSTR String;
-    ULONG ReturnLength;
-    NTSTATUS Status;
 
     RtlZeroMemory(EntropyData, sizeof(*EntropyData));
 
@@ -327,66 +329,6 @@ KsecGatherEntropyData(
 
     /* Read some machine specific hardware counters */
     KsecReadMachineSpecificCounters(&EntropyData->MachineSpecificCounters);
-
-    /* Query processor performance information */
-    Status = ZwQuerySystemInformation(SystemProcessorPerformanceInformation,
-                                      &EntropyData->SystemProcessorPerformanceInformation,
-                                      sizeof(SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION),
-                                      &ReturnLength);
-    if (!NT_SUCCESS(Status))
-    {
-        return Status;
-    }
-
-    /* Query system performance information */
-    Status = ZwQuerySystemInformation(SystemPerformanceInformation,
-                                      &EntropyData->SystemPerformanceInformation,
-                                      sizeof(SYSTEM_PERFORMANCE_INFORMATION),
-                                      &ReturnLength);
-    if (!NT_SUCCESS(Status))
-    {
-        return Status;
-    }
-
-    /* Query exception information */
-    Status = ZwQuerySystemInformation(SystemExceptionInformation,
-                                      &EntropyData->SystemExceptionInformation,
-                                      sizeof(SYSTEM_EXCEPTION_INFORMATION),
-                                      &ReturnLength);
-    if (!NT_SUCCESS(Status))
-    {
-        return Status;
-    }
-
-    /* Query lookaside information */
-    Status = ZwQuerySystemInformation(SystemLookasideInformation,
-                                      &EntropyData->SystemLookasideInformation,
-                                      sizeof(SYSTEM_LOOKASIDE_INFORMATION),
-                                      &ReturnLength);
-    if (!NT_SUCCESS(Status))
-    {
-        return Status;
-    }
-
-    /* Query interrupt information */
-    Status = ZwQuerySystemInformation(SystemInterruptInformation,
-                                      &EntropyData->SystemInterruptInformation,
-                                      sizeof(SYSTEM_INTERRUPT_INFORMATION),
-                                      &ReturnLength);
-    if (!NT_SUCCESS(Status))
-    {
-        return Status;
-    }
-
-    /* Query process information */
-    Status = ZwQuerySystemInformation(SystemProcessInformation,
-                                      &EntropyData->SystemProcessInformation,
-                                      sizeof(SYSTEM_PROCESS_INFORMATION),
-                                      &ReturnLength);
-    if (!NT_SUCCESS(Status))
-    {
-        return Status;
-    }
 
     return STATUS_SUCCESS;
 }

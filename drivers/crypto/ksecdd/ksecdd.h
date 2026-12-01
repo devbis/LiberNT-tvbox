@@ -58,12 +58,6 @@ typedef struct _KSEC_ENTROPY_DATA
     LARGE_INTEGER PerformanceFrequency;
     UCHAR EnvironmentHash[16];
     KSEC_MACHINE_SPECIFIC_COUNTERS MachineSpecificCounters;
-    SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION SystemProcessorPerformanceInformation;
-    SYSTEM_PERFORMANCE_INFORMATION SystemPerformanceInformation;
-    SYSTEM_EXCEPTION_INFORMATION SystemExceptionInformation;
-    SYSTEM_LOOKASIDE_INFORMATION SystemLookasideInformation;
-    SYSTEM_INTERRUPT_INFORMATION SystemInterruptInformation;
-    SYSTEM_PROCESS_INFORMATION SystemProcessInformation;
 } KSEC_ENTROPY_DATA, *PKSEC_ENTROPY_DATA;
 
 extern PEPROCESS KsecLsaProcess;
