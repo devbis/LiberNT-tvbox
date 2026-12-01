@@ -32,6 +32,7 @@ DriverEntry(
     UNICODE_STRING DeviceName = RTL_CONSTANT_STRING(L"\\Device\\KsecDD");
     NTSTATUS Status;
 
+    DPRINT1("KSECDD: creating device\n");
     /* Create the KsecDD device */
     /* TODO: own the device by administrators and label it low integrity, as the reference security does */
     Status = IoCreateDeviceSecure(DriverObject,
@@ -48,6 +49,7 @@ DriverEntry(
         DPRINT1("Failed to create KsecDD device: 0x%lx\n", Status);
         return Status;
     }
+    DPRINT1("KSECDD: device created\n");
 
     /* Set up dispatch table */
     DriverObject->MajorFunction[IRP_MJ_CREATE] = KsecDdDispatch;
@@ -59,9 +61,15 @@ DriverEntry(
     DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = KsecDdDispatch;
 
     /* Initialize */
+    DPRINT1("KSECDD: initializing random support\n");
     KsecInitializeRandomSupport();
+    DPRINT1("KSECDD: random support initialized\n");
+    DPRINT1("KSECDD: initializing encryption support\n");
     KsecInitializeEncryptionSupport();
+    DPRINT1("KSECDD: encryption support initialized\n");
+    DPRINT1("KSECDD: running BCrypt self-tests\n");
     Status = KsecInitializeBCrypt();
+    DPRINT1("KSECDD: BCrypt self-tests returned (%lx)\n", Status);
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("KSECDD: kernel BCrypt self-test failed: 0x%08lx\n", Status);
