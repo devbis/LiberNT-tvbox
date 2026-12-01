@@ -141,6 +141,8 @@ endif()
 
 add_library(bootlib ${BOOTLIB_SOURCE})
 target_link_libraries(bootlib fatfs)
+set(BOOTLOADER_SERIAL_BAUDRATE 115200 CACHE STRING "UART baud rate used by the boot loader")
+target_compile_definitions(bootlib PRIVATE UEFI_SERIAL_DEBUG_BAUD=${BOOTLOADER_SERIAL_BAUDRATE})
 if(ARCH STREQUAL "amd64" OR ARCH STREQUAL "i386")
     target_link_libraries(bootlib cportlib)
 endif()
