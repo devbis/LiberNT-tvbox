@@ -35,7 +35,7 @@ DBG_DEFAULT_CHANNEL(WINDOWS);
 #define FDTACPI_SERIAL_PL011                0x03
 #define FDTACPI_SERIAL_16550_WITH_GAS       0x12
 #define FDTACPI_SPCR_GIC_INTERRUPT          0x08
-#define FDTACPI_SPCR_BAUD_115200            7
+#define FDTACPI_SPCR_BAUD_AS_IS             0
 #define FDTACPI_GAS_ACCESS_BYTE             1
 #define FDTACPI_GAS_ACCESS_DWORD            3
 
@@ -1064,7 +1064,7 @@ FdtAcpiBuildSpcr(
         Spcr->InterruptType = FDTACPI_SPCR_GIC_INTERRUPT;
         Spcr->Interrupt = Platform->UartInterrupt;
     }
-    Spcr->BaudRate = FDTACPI_SPCR_BAUD_115200;
+    Spcr->BaudRate = FDTACPI_SPCR_BAUD_AS_IS;
     Spcr->StopBits = 1;
     Spcr->PciDeviceId = 0xFFFF;
     Spcr->PciVendorId = 0xFFFF;

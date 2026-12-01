@@ -39,6 +39,8 @@ static ULONG TrapDisplayY;
 #define TrapUartPuts(String)            EarlyUartPuts(String)
 #define TrapUartPutHex(Value, Nibbles)  EarlyUartPutHex((UINT64)(Value), (Nibbles))
 
+static volatile BOOLEAN TrapInProgress;
+
 static VOID TrapUartPutDec(ULONG Value)
 {
     EarlyUartPutDec(Value);
@@ -536,6 +538,32 @@ VOID Arm64HandleSynchronousException(PARM64_CONTEXT Context, ULONGLONG Esr, ULON
     {
         ExceptionName = "Invalid";
     }
+
+    if (TrapInProgress)
+    {
+        TrapUartPuts("\nTRAPN EC=0x");
+        TrapUartPutHex(ExceptionClass, 2);
+        TrapUartPuts(" ESR=0x");
+        TrapUartPutHex(Esr, 16);
+        TrapUartPuts(" FAR=0x");
+        TrapUartPutHex(FaultAddr, 16);
+        TrapUartPuts(" ELR=0x");
+        TrapUartPutHex(PC, 16);
+        TrapUartPuts("\n");
+        for (;;)
+            ARM64_WFI();
+    }
+
+    TrapInProgress = TRUE;
+    TrapUartPuts("\nTRAP0 EC=0x");
+    TrapUartPutHex(ExceptionClass, 2);
+    TrapUartPuts(" ESR=0x");
+    TrapUartPutHex(Esr, 16);
+    TrapUartPuts(" FAR=0x");
+    TrapUartPutHex(FaultAddr, 16);
+    TrapUartPuts(" ELR=0x");
+    TrapUartPutHex(PC, 16);
+    TrapUartPuts("\n");
 
     TrapScreenDump("synchronous exception", ExceptionName, Esr, FaultAddr, Context);
 

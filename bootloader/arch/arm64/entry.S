@@ -156,6 +156,11 @@ el2_common:
     /* Unsupported EL (e.g. EL3) – just align stack and return */
 
 2:
+    mrs x3, cpacr_el1
+    orr x3, x3, #0x300000
+    msr cpacr_el1, x3
+    isb
+
     /* Ensure 16-byte aligned stack for C ABI compliance */
     mov x1, sp
     mov x2, #0xF
