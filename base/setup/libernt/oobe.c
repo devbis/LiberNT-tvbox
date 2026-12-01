@@ -1709,6 +1709,13 @@ wWinMain(
     }
 
     FirstBootRun = EndFirstBootSetup();
+#ifdef H96_HEADLESS_SETUP
+    if (!ComponentsOnly)
+    {
+        DPRINT1("H96: skipping disk expansion and interactive setup\n");
+        return OOBE_SKIPPED;
+    }
+#endif
     if (!ComponentsOnly)
         DPRINT1("Disk signature check finished with exit code %lu\n", RunExpandStorage(L"/u"));
     /* An automated session's tests own BITS and the network, so no component is downloaded under them */
