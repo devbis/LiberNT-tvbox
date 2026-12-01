@@ -56,6 +56,9 @@ list(APPEND OOBE_SOURCE
 
 add_rc_deps(oobe.rc ${libernt_rc_deps})
 add_executable(oobe ${OOBE_SOURCE} oobe.rc)
+if(H96_MAX_V11_SUPPORT)
+    target_compile_definitions(oobe PRIVATE H96_HEADLESS_SETUP)
+endif()
 add_pch(oobe libernt.h OOBE_SOURCE)
 set_module_type(oobe win32gui UNICODE)
 target_link_libraries(oobe uuid tzlib pkgqueue)

@@ -288,6 +288,15 @@ SdBusRk3328Attach(_In_ PFDO_EXTENSION FdoExtension)
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     }
 
+#ifdef H96_PROTECT_EMMC
+    if (Instance->HclkId == RK3328_HCLK_EMMC)
+    {
+        ZwClose(Key);
+        DPRINT1("SdBusRk3328Attach: eMMC disabled to protect Android\n");
+        return STATUS_ACCESS_DENIED;
+    }
+#endif
+
     if (!SdBusRk3328Query(Key, L"resets", Value, sizeof(Value), &Length) ||
         Length < 8 ||
         SdBusRk3328Cell(Value + 4) != Instance->ResetId)

@@ -28,6 +28,9 @@ list(APPEND SOURCE
     sdbus.h)
 
 add_library(sdbus MODULE ${SOURCE} sdbus.rc)
+if(H96_MAX_V11_SUPPORT)
+    target_compile_definitions(sdbus PRIVATE H96_PROTECT_EMMC)
+endif()
 set_module_type(sdbus kernelmodedriver)
 target_link_libraries(sdbus fdtdrv wdmguid)
 add_importlibs(sdbus ntoskrnl hal)
