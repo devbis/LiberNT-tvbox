@@ -124,6 +124,7 @@ typedef struct _HAL_ARM64_AP_TRAMPOLINE_DATA
     UINT32 ProgressPad;        /* 0x6C: Alignment padding */
 
     UINT64 CpacrEl1;           /* 0x70 */
+    UINT64 VirtualCounterOffset;
 } HAL_ARM64_AP_TRAMPOLINE_DATA, *PHAL_ARM64_AP_TRAMPOLINE_DATA;
 
 /* External references to assembly trampoline */
@@ -422,6 +423,15 @@ HalpArm64PrepareApData(
         HalpApDataVa->CpacrEl1 = Cpacr;
     }
     HalpApDataVa->VbarEl1 = HalpArm64ReadVbarEl1();
+    {
+        UINT64 PhysicalBefore, Virtual, PhysicalAfter;
+        ARM64_ISB();
+        PhysicalBefore = ARM64_READ_SYSREG(CNTPCT_EL0);
+        Virtual = ARM64_READ_SYSREG(CNTVCT_EL0);
+        PhysicalAfter = ARM64_READ_SYSREG(CNTPCT_EL0);
+        HalpApDataVa->VirtualCounterOffset =
+            PhysicalBefore + (PhysicalAfter - PhysicalBefore) / 2 - Virtual;
+    }
 
     /* Set up entry point and stack */
     HalpApDataVa->EntryPoint = EntryPoint;

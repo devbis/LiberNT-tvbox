@@ -49,7 +49,8 @@
 #define AP_DATA_GICR_BASE_OFF   0x60
 #define AP_DATA_PROGRESS_OFF    0x68
 #define AP_DATA_CPACR_OFF       0x70
-#define AP_DATA_SIZE            0x78
+#define AP_DATA_CNTVOFF_OFF     0x78
+#define AP_DATA_SIZE            0x80
 
 /*
  * GICv3 Redistributor register offsets
@@ -117,7 +118,11 @@ HalpArm64ApTrampolineEntry:
 
     mov     x0, #3
     msr     cnthctl_el2, x0
-    msr     cntvoff_el2, xzr
+    adr     x0, HalpArm64ApDataPhys
+    ldr     x0, [x0]
+    cbz     x0, .Lap_halt
+    ldr     x0, [x0, #AP_DATA_CNTVOFF_OFF]
+    msr     cntvoff_el2, x0
     msr     cptr_el2, xzr
     b       .Lap_el2_common
 

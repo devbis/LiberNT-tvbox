@@ -356,6 +356,9 @@ if(WINLOAD_ASM_SOURCE)
         ${winload_asm}
         ${WINLOAD_SOURCE}
         ${WINLOAD_COMMON_SOURCE})
+    if(ARCH STREQUAL "arm64" AND H96_MAX_V11_SUPPORT)
+        target_compile_definitions(winload PRIVATE H96_NORMALIZE_CNTVOFF)
+    endif()
     if(ARCH STREQUAL "ppc")
         bootloader_ofw_application(winload 0x00400000)
     else()
