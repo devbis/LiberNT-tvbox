@@ -27,6 +27,7 @@ if(ARCH STREQUAL "arm64")
     set(BRCM4339_FIRMWARE "" CACHE FILEPATH "Optional BCM4339 firmware blob for CYW43xx Wi-Fi")
     set(BRCM4339_LICENSE "" CACHE FILEPATH "Broadcom firmware license accompanying BCM4339 firmware")
     set(BRCM4339_NVRAM "" CACHE FILEPATH "Optional board-specific BCM4339 NVRAM file")
+    set(BRCM4334_NVRAM "" CACHE FILEPATH "Board-specific BCM4334 NVRAM file")
 
     foreach(_brcm4339_asset BRCM4339_FIRMWARE BRCM4339_LICENSE BRCM4339_NVRAM)
         if(${_brcm4339_asset})
@@ -36,6 +37,13 @@ if(ARCH STREQUAL "arm64")
             set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${${_brcm4339_asset}}")
         endif()
     endforeach()
+
+    if(BRCM4334_NVRAM)
+        if(NOT EXISTS "${BRCM4334_NVRAM}")
+            message(FATAL_ERROR "ARM64: BRCM4334_NVRAM does not exist: ${BRCM4334_NVRAM}")
+        endif()
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${BRCM4334_NVRAM}")
+    endif()
 
     if(BRCM4339_FIRMWARE AND NOT BRCM4339_LICENSE)
         message(FATAL_ERROR "ARM64: BRCM4339_FIRMWARE requires BRCM4339_LICENSE")
@@ -47,6 +55,10 @@ if(ARCH STREQUAL "arm64")
     if(VONTAR_X3_SUPPORT AND CYW43XX_WIFI_SUPPORT AND
        (NOT BRCM4339_FIRMWARE OR NOT BRCM4339_NVRAM))
         message(STATUS "Vontar X3 BCM4339 Wi-Fi needs external firmware and board NVRAM inputs")
+    endif()
+
+    if(H96_MAX_V11_SUPPORT AND CYW43XX_WIFI_SUPPORT AND NOT BRCM4334_NVRAM)
+        message(STATUS "H96 Max V11 BCM4334 Wi-Fi is enabled; provide BRCM4334_NVRAM from this board's stock firmware to start the radio")
     endif()
 
     if((RPI3_SUPPORT OR RPI5_SUPPORT) AND NOT RPI_SUPPORT)

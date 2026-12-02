@@ -396,19 +396,27 @@ CywSdioOpen(
                                 &Adapter->SdBus,
                                 sizeof(SDBUS_INTERFACE_STANDARD),
                                 SDBUS_INTERFACE_VERSION);
-    if (NT_SUCCESS(Status))
+    if (!NT_SUCCESS(Status))
     {
-        Adapter->SdBusOpened = TRUE;
-        Status = CywSdioOpenControl(Adapter);
-        if (!NT_SUCCESS(Status))
-        {
-            Adapter->SdBus.InterfaceDereference(Adapter->SdBus.Context);
-            Adapter->SdBusOpened = FALSE;
-            RtlZeroMemory(&Adapter->SdBus, sizeof(Adapter->SdBus));
-        }
+        DPRINT1("CYW: opening miniport SDIO interface failed 0x%08lx\n",
+                Status);
+        return Status;
     }
 
-    return Status;
+    Adapter->SdBusOpened = TRUE;
+    Status = CywSdioOpenControl(Adapter);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("CYW: opening function-1 control interface failed 0x%08lx\n",
+                Status);
+        Adapter->SdBus.InterfaceDereference(Adapter->SdBus.Context);
+        Adapter->SdBusOpened = FALSE;
+        RtlZeroMemory(&Adapter->SdBus, sizeof(Adapter->SdBus));
+        return Status;
+    }
+
+    DPRINT1("CYW: SDIO control interface opened\n");
+    return STATUS_SUCCESS;
 }
 
 VOID

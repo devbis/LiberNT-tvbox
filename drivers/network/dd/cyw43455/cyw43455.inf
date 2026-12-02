@@ -19,12 +19,14 @@ DefaultDestDir = 12
 
 [Models]
 %cyw43430.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_A9A6&FN_2
+%cyw4334.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_4334&FN_2
 %cyw.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_A9BF&FN_2
 %cyw.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_4345&FN_2
 %cyw4339.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_4339&FN_2
 
 [Models.NTamd64]
 %cyw43430.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_A9A6&FN_2
+%cyw4334.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_4334&FN_2
 %cyw.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_A9BF&FN_2
 %cyw.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_4345&FN_2
 %cyw4339.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_4339&FN_2
@@ -36,6 +38,7 @@ DefaultDestDir = 12
 
 [Models.NTARM64]
 %cyw43430.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_A9A6&FN_2
+%cyw4334.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_4334&FN_2
 %cyw.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_A9BF&FN_2
 %cyw.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_4345&FN_2
 %cyw4339.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_4339&FN_2
@@ -105,6 +108,7 @@ cyw43455.sys = 1
 [Strings]
 LiberNT         = "LiberNT Team"
 cyw43430.DeviceDesc = "Broadcom BCM43430 802.11n SDIO WiFi Adapter"
+cyw4334.DeviceDesc = "Broadcom BCM4334 802.11n SDIO WiFi Adapter"
 cyw.DeviceDesc  = "Broadcom CYW43455 802.11ac SDIO WiFi Adapter"
 cyw4339.DeviceDesc = "Broadcom BCM4339 802.11ac SDIO WiFi Adapter"
 cyw4387.DeviceDesc = "Broadcom BCM4387 802.11ax PCIe WiFi Adapter"

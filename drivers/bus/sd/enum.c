@@ -1500,7 +1500,8 @@ SdBusEnumerateCard(
     }
     else
     {
-        DPRINT("SdBusEnumerateCard: CMD5 not supported\n");
+        DPRINT1("SdBusEnumerateCard: CMD5 probe failed (0x%08lx); continuing with SD/MMC probe\n",
+                Status);
     }
 
     if (CardType == SdCardTypeUnknown && IsEmbeddedSlot && !HasSdio)

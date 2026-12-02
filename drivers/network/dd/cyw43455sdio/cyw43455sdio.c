@@ -265,7 +265,10 @@ Cyw43455SdioStartHardware(
                                 sizeof(DeviceExtension->SdBus),
                                 SDBUS_INTERFACE_VERSION);
     if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("CYW43455SDIO: SdBusOpenInterface failed 0x%08lx\n", Status);
         return Status;
+    }
     DeviceExtension->SdBusOpened = TRUE;
 
     SD_INIT_GET_PROPERTY(&Packet,
@@ -274,11 +277,16 @@ Cyw43455SdioStartHardware(
                          sizeof(FunctionNumber));
     Status = SdBusSubmitRequest(DeviceExtension->SdBus.Context, &Packet);
     if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("CYW43455SDIO: query function number failed 0x%08lx\n", Status);
         goto Failure;
+    }
 
     if (FunctionNumber != CYW43455_SDIO_FUNCTION_CONTROL &&
         FunctionNumber != CYW43455_SDIO_FUNCTION_COMPANION)
     {
+        DPRINT1("CYW43455SDIO: unsupported function number %u\n",
+                FunctionNumber);
         Status = STATUS_DEVICE_CONFIGURATION_ERROR;
         goto Failure;
     }
@@ -290,7 +298,11 @@ Cyw43455SdioStartHardware(
         Status = IoSetDeviceInterfaceState(&DeviceExtension->InterfaceName,
                                            TRUE);
         if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("CYW43455SDIO: enabling control interface failed 0x%08lx\n",
+                    Status);
             goto Failure;
+        }
         DeviceExtension->InterfaceEnabled = TRUE;
     }
 
@@ -654,8 +666,20 @@ Cyw43455SdioPnp(
     {
         case IRP_MN_START_DEVICE:
             Status = Cyw43455SdioForwardSynchronously(DeviceExtension, Irp);
-            if (NT_SUCCESS(Status))
+            if (!NT_SUCCESS(Status))
+            {
+                DPRINT1("CYW43455SDIO: lower START_DEVICE failed 0x%08lx\n",
+                        Status);
+            }
+            else
+            {
                 Status = Cyw43455SdioStartHardware(DeviceExtension);
+                if (!NT_SUCCESS(Status))
+                {
+                    DPRINT1("CYW43455SDIO: START_DEVICE failed 0x%08lx\n",
+                            Status);
+                }
+            }
             IoReleaseRemoveLock(&DeviceExtension->RemoveLock, Irp);
             Irp->IoStatus.Status = Status;
             IoCompleteRequest(Irp, IO_NO_INCREMENT);

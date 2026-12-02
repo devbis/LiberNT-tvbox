@@ -7,6 +7,7 @@
 
 #include "sdbus.h"
 #include "hardware.h"
+#include <libernt/drivers/fdtdrv.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -16,6 +17,22 @@
 #define RK3328_CRU_CLKSEL_BASE      0x100
 #define RK3328_CRU_CLKGATE_BASE     0x200
 #define RK3328_CRU_SOFTRST_BASE     0x300
+#define RK3328_CRU_GPIO_GATE        0x240
+#define RK3328_GPIO1_GATE_BIT       8
+#define RK3328_GPIO1_CLOCK_ID       201
+#define RK3328_GPIO1_BASE           0xFF220000ULL
+#define RK3328_GPIO1_SIZE           0x100
+#define RK3328_GPIO_DATA            0x00
+#define RK3328_GPIO_DIRECTION       0x04
+#define RK3328_GRF_BASE             0xFF100000ULL
+#define RK3328_GPIO1C_IOMUX         0x018
+#define RK3328_GPIO1C_PULL          0x118
+#define RK3328_GPIO1C_DRIVE          0x218
+#define RK3328_GPIO1C2_SHIFT        4
+#define RK3328_GPIO1C2_FIELD_MASK   (3U << RK3328_GPIO1C2_SHIFT)
+#define RK3328_GPIO1C2_BIT          (1U << 18)
+#define RK3328_GPIO1C2_DRIVE_4MA    (1U << RK3328_GPIO1C2_SHIFT)
+#define RK3328_GRF_MIN_SIZE         (RK3328_GPIO1C_DRIVE + sizeof(ULONG))
 
 #define RK3328_CLKSEL_SDMMC         30
 #define RK3328_CLKSEL_SDIO          31
@@ -76,6 +93,43 @@ static const SDBUS_RK3328_MMC_INSTANCE SdBusRk3328Instances[] =
       RK3328_SRST_EMMC, "emmc" },
     { RK3328_HCLK_SDMMC_EXT, RK3328_SCLK_SDMMC_EXT, RK3328_CLKSEL_SDMMC_EXT, 15, 10,
       RK3328_SRST_SDMMC_EXT, "sdmmc-ext" }
+};
+
+typedef struct _SDBUS_RK3328_EXTENSION
+{
+    SDBUS_HARDWARE_EXTENSION Header;
+    PCFDT_DRIVER_IO Io;
+    PUCHAR GpioRegisters;
+    ULONG GpioRegisterLength;
+    PUCHAR GrfRegisters;
+    ULONG GrfRegisterLength;
+    ULONG PostPowerOnDelayMs;
+    BOOLEAN ResetActiveLow;
+    BOOLEAN ResetReady;
+} SDBUS_RK3328_EXTENSION, *PSDBUS_RK3328_EXTENSION;
+
+static VOID
+SdBusRk3328Release(_In_ PFDO_EXTENSION FdoExtension);
+
+static NTSTATUS
+SdBusRk3328PreInitializeController(_In_ PFDO_EXTENSION FdoExtension);
+
+static NTSTATUS
+SdBusRk3328PostInitializeController(_In_ PFDO_EXTENSION FdoExtension);
+
+static const SDBUS_HARDWARE_OPS SdBusRk3328HardwareOps =
+{
+    SdBusRk3328Release,
+    NULL,
+    NULL,
+    NULL,
+    NULL,
+    NULL,
+    NULL,
+    NULL,
+    NULL,
+    SdBusRk3328PreInitializeController,
+    SdBusRk3328PostInitializeController
 };
 
 static ULONG
@@ -251,6 +305,347 @@ SdBusRk3328PulseReset(_In_ PUCHAR Cru, _In_ ULONG ResetId)
     SdBusRk3328WriteMasked(Cru, RegisterOffset, Bit, 0);
 }
 
+static BOOLEAN
+SdBusRk3328NodeCompatible(_In_ PFDT_DRIVER_TREE Tree,
+                          _In_ ULONG Node,
+                          _In_z_ PCSTR CompatibleName)
+{
+    ULONG Length;
+    const VOID *Compatible;
+
+    Compatible = FdtGetProperty(&Tree->Fdt, Node, "compatible", &Length);
+    return Compatible != NULL && FdtStringListContains(Compatible, Length, CompatibleName);
+}
+
+static VOID
+SdBusRk3328WriteGpioReset(_In_ PSDBUS_RK3328_EXTENSION Extension,
+                          _In_ BOOLEAN Asserted)
+{
+    ULONG Value;
+    BOOLEAN OutputHigh;
+
+    OutputHigh = Asserted ? !Extension->ResetActiveLow : Extension->ResetActiveLow;
+    Value = READ_REGISTER_ULONG((PULONG)(Extension->GpioRegisters + RK3328_GPIO_DATA));
+    if (OutputHigh)
+        Value |= RK3328_GPIO1C2_BIT;
+    else
+        Value &= ~RK3328_GPIO1C2_BIT;
+    WRITE_REGISTER_ULONG((PULONG)(Extension->GpioRegisters + RK3328_GPIO_DATA), Value);
+    KeMemoryBarrier();
+}
+
+static NTSTATUS
+SdBusRk3328EnableGpioClock(_Inout_ PFDT_DRIVER_TREE Tree,
+                           _In_ ULONG GpioNode)
+{
+    const UCHAR *Clocks;
+    ULONG Length;
+    ULONG ClockProvider;
+    ULONG ClockCells;
+    ULONG ClockId;
+    ULONG CruSize;
+    ULONG64 CruAddress;
+    PUCHAR CruRegisters;
+
+    Clocks = FdtGetProperty(&Tree->Fdt, GpioNode, "clocks", &Length);
+    if (Clocks == NULL || Length != 2 * sizeof(ULONG))
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+
+    ClockProvider = FdtDriverFindPhandle(Tree, FdtReadBigEndian32(Clocks));
+    if (ClockProvider == FDT_NO_NODE ||
+        !FdtReadU32(&Tree->Fdt, ClockProvider, "#clock-cells", &ClockCells) ||
+        ClockCells != 1 ||
+        !SdBusRk3328NodeCompatible(Tree, ClockProvider, "rockchip,rk3328-cru"))
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+
+    ClockId = FdtReadBigEndian32(Clocks + sizeof(ULONG));
+    if (ClockId != RK3328_GPIO1_CLOCK_ID)
+        return STATUS_NOT_SUPPORTED;
+
+    CruRegisters = FdtDriverMapReg(Tree, ClockProvider, 0, &CruAddress, &CruSize);
+    if (CruRegisters == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    if (CruAddress != RK3328_CRU_BASE || CruSize < RK3328_CRU_GPIO_GATE + sizeof(ULONG))
+    {
+        Tree->Io->Unmap(CruRegisters, CruSize);
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+
+    SdBusRk3328EnableGate(CruRegisters, RK3328_CRU_GPIO_GATE, RK3328_GPIO1_GATE_BIT);
+    KeMemoryBarrier();
+    Tree->Io->Unmap(CruRegisters, CruSize);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+SdBusRk3328ValidateWifiReset(_In_ PFDT_DRIVER_TREE Tree,
+                             _In_ ULONG PwrseqNode,
+                             _Out_ PULONG GpioProvider,
+                             _Out_ PBOOLEAN ResetActiveLow,
+                             _Out_ PULONG PostPowerOnDelayMs)
+{
+    const UCHAR *ResetGpios;
+    const UCHAR *Pinctrl;
+    const UCHAR *RockchipPins;
+    ULONG Length;
+    ULONG GpioCells;
+    ULONG PinController;
+    ULONG GrfPhandle;
+    ULONG PinGroup;
+    ULONG PinConfig;
+    ULONG DriveStrength;
+    ULONG Flags;
+
+    ResetGpios = FdtGetProperty(&Tree->Fdt, PwrseqNode, "reset-gpios", &Length);
+    if (ResetGpios == NULL || Length != 3 * sizeof(ULONG))
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+
+    *GpioProvider = FdtDriverFindPhandle(Tree, FdtReadBigEndian32(ResetGpios));
+    Flags = FdtReadBigEndian32(ResetGpios + 2 * sizeof(ULONG));
+    if (*GpioProvider == FDT_NO_NODE ||
+        !SdBusRk3328NodeCompatible(Tree, *GpioProvider, "rockchip,gpio-bank") ||
+        !FdtReadU32(&Tree->Fdt, *GpioProvider, "#gpio-cells", &GpioCells) ||
+        GpioCells != 2 ||
+        FdtReadBigEndian32(ResetGpios + sizeof(ULONG)) != 18 ||
+        (Flags & ~1U) != 0)
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+    *ResetActiveLow = (Flags & 1) != 0;
+
+    PinController = FdtDriverFindParentNode(Tree, *GpioProvider);
+    if (PinController == FDT_NO_NODE ||
+        !SdBusRk3328NodeCompatible(Tree, PinController, "rockchip,rk3328-pinctrl") ||
+        !FdtReadU32(&Tree->Fdt, PinController, "rockchip,grf", &GrfPhandle) ||
+        FdtDriverFindPhandle(Tree, GrfPhandle) == FDT_NO_NODE)
+    {
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+
+    Pinctrl = FdtGetProperty(&Tree->Fdt, PwrseqNode, "pinctrl-0", &Length);
+    if (Pinctrl == NULL || Length != sizeof(ULONG))
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    PinGroup = FdtDriverFindPhandle(Tree, FdtReadBigEndian32(Pinctrl));
+    if (PinGroup == FDT_NO_NODE)
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+
+    RockchipPins = FdtGetProperty(&Tree->Fdt, PinGroup, "rockchip,pins", &Length);
+    if (RockchipPins == NULL || Length != 4 * sizeof(ULONG) ||
+        FdtReadBigEndian32(RockchipPins) != 1 ||
+        FdtReadBigEndian32(RockchipPins + sizeof(ULONG)) != 18 ||
+        FdtReadBigEndian32(RockchipPins + 2 * sizeof(ULONG)) != 0)
+    {
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+
+    PinConfig = FdtDriverFindPhandle(Tree, FdtReadBigEndian32(RockchipPins + 3 * sizeof(ULONG)));
+    if (PinConfig == FDT_NO_NODE ||
+        FdtGetProperty(&Tree->Fdt, PinConfig, "bias-disable", &Length) == NULL ||
+        Length != 0 || !FdtReadU32(&Tree->Fdt, PinConfig, "drive-strength", &DriveStrength) ||
+        DriveStrength != 4)
+    {
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+
+    *PostPowerOnDelayMs = 0;
+    if (FdtGetProperty(&Tree->Fdt, PwrseqNode, "post-power-on-delay-ms", &Length) != NULL &&
+        !FdtReadU32(&Tree->Fdt, PwrseqNode, "post-power-on-delay-ms", PostPowerOnDelayMs))
+    {
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+SdBusRk3328AttachWifiPowerSequence(_In_ PFDO_EXTENSION FdoExtension)
+{
+    FDT_DRIVER_TREE Tree;
+    PSDBUS_RK3328_EXTENSION Extension = NULL;
+    const UCHAR *PwrseqProperty;
+    ULONG PwrseqLength;
+    ULONG PwrseqNode;
+    ULONG GpioProvider;
+    ULONG GpioSize;
+    ULONG GrfNode;
+    ULONG GrfSize;
+    ULONG PinController;
+    ULONG GrfPhandle;
+    ULONG64 GpioAddress;
+    ULONG64 GrfAddress;
+    ULONG Value;
+    NTSTATUS Status;
+
+    Status = FdtDriverOpen(FdoExtension->PhysicalDevice, &Tree);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("SdBusRk3328Attach: device tree unavailable for SDIO power sequence (0x%08lx)\n",
+                Status);
+        return STATUS_SUCCESS;
+    }
+
+    PwrseqProperty = FdtGetProperty(&Tree.Fdt, Tree.Node, "mmc-pwrseq", &PwrseqLength);
+    if (PwrseqProperty == NULL)
+    {
+        FdtDriverClose(&Tree);
+        return STATUS_SUCCESS;
+    }
+    if (PwrseqLength != sizeof(ULONG))
+    {
+        Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+        goto Done;
+    }
+
+    PwrseqNode = FdtDriverFindPhandle(&Tree, FdtReadBigEndian32(PwrseqProperty));
+    if (PwrseqNode == FDT_NO_NODE ||
+        !SdBusRk3328NodeCompatible(&Tree, PwrseqNode, "mmc-pwrseq-simple"))
+    {
+        Status = STATUS_NOT_SUPPORTED;
+        goto Done;
+    }
+
+    Extension = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Extension), TAG_SDBUS);
+    if (Extension == NULL)
+    {
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+        goto Done;
+    }
+    RtlZeroMemory(Extension, sizeof(*Extension));
+    Extension->Header.Ops = &SdBusRk3328HardwareOps;
+    Extension->Io = Tree.Io;
+
+    Status = SdBusRk3328ValidateWifiReset(&Tree,
+                                          PwrseqNode,
+                                          &GpioProvider,
+                                          &Extension->ResetActiveLow,
+                                          &Extension->PostPowerOnDelayMs);
+    if (!NT_SUCCESS(Status))
+        goto Done;
+
+    PinController = FdtDriverFindParentNode(&Tree, GpioProvider);
+    if (!FdtReadU32(&Tree.Fdt, PinController, "rockchip,grf", &GrfPhandle))
+    {
+        Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+        goto Done;
+    }
+    GrfNode = FdtDriverFindPhandle(&Tree, GrfPhandle);
+    Extension->GpioRegisters = FdtDriverMapReg(&Tree,
+                                                GpioProvider,
+                                                0,
+                                                &GpioAddress,
+                                                &GpioSize);
+    Extension->GpioRegisterLength = GpioSize;
+    Extension->GrfRegisters = FdtDriverMapReg(&Tree,
+                                               GrfNode,
+                                               0,
+                                               &GrfAddress,
+                                               &GrfSize);
+    Extension->GrfRegisterLength = GrfSize;
+    if (Extension->GpioRegisters == NULL || Extension->GrfRegisters == NULL)
+    {
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+        goto Done;
+    }
+    if (GpioAddress != RK3328_GPIO1_BASE || GpioSize < RK3328_GPIO_DIRECTION + sizeof(ULONG) ||
+        GrfAddress != RK3328_GRF_BASE || GrfSize < RK3328_GRF_MIN_SIZE ||
+        !SdBusRk3328NodeCompatible(&Tree, GrfNode, "rockchip,rk3328-grf"))
+    {
+        Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+        goto Done;
+    }
+
+    Status = SdBusRk3328EnableGpioClock(&Tree, GpioProvider);
+    if (!NT_SUCCESS(Status))
+        goto Done;
+
+    SdBusRk3328WriteMasked(Extension->GrfRegisters,
+                           RK3328_GPIO1C_PULL,
+                           RK3328_GPIO1C2_FIELD_MASK,
+                           0);
+    SdBusRk3328WriteMasked(Extension->GrfRegisters,
+                           RK3328_GPIO1C_DRIVE,
+                           RK3328_GPIO1C2_FIELD_MASK,
+                           RK3328_GPIO1C2_DRIVE_4MA);
+    SdBusRk3328WriteGpioReset(Extension, TRUE);
+    Value = READ_REGISTER_ULONG((PULONG)(Extension->GpioRegisters + RK3328_GPIO_DIRECTION));
+    WRITE_REGISTER_ULONG((PULONG)(Extension->GpioRegisters + RK3328_GPIO_DIRECTION),
+                         Value | RK3328_GPIO1C2_BIT);
+    SdBusRk3328WriteMasked(Extension->GrfRegisters,
+                           RK3328_GPIO1C_IOMUX,
+                           RK3328_GPIO1C2_FIELD_MASK,
+                           0);
+    KeMemoryBarrier();
+    Extension->ResetReady = TRUE;
+    FdoExtension->HardwareExtension = Extension;
+    DPRINT1("SdBusRk3328Attach: Wi-Fi reset GPIO1C2 configured active-%s, held asserted\n",
+            Extension->ResetActiveLow ? "low" : "high");
+    Extension = NULL;
+    Status = STATUS_SUCCESS;
+
+Done:
+    if (Extension != NULL)
+    {
+        if (Extension->GrfRegisters != NULL)
+            Tree.Io->Unmap(Extension->GrfRegisters, Extension->GrfRegisterLength);
+        if (Extension->GpioRegisters != NULL)
+            Tree.Io->Unmap(Extension->GpioRegisters, Extension->GpioRegisterLength);
+        ExFreePoolWithTag(Extension, TAG_SDBUS);
+    }
+    FdtDriverClose(&Tree);
+    return Status;
+}
+
+static VOID
+SdBusRk3328Release(_In_ PFDO_EXTENSION FdoExtension)
+{
+    PSDBUS_RK3328_EXTENSION Extension = FdoExtension->HardwareExtension;
+
+    if (Extension == NULL)
+        return;
+    if (Extension->ResetReady)
+        SdBusRk3328WriteGpioReset(Extension, TRUE);
+    if (Extension->GrfRegisters != NULL)
+        Extension->Io->Unmap(Extension->GrfRegisters, Extension->GrfRegisterLength);
+    if (Extension->GpioRegisters != NULL)
+        Extension->Io->Unmap(Extension->GpioRegisters, Extension->GpioRegisterLength);
+    FdoExtension->HardwareExtension = NULL;
+    ExFreePoolWithTag(Extension, TAG_SDBUS);
+}
+
+static NTSTATUS
+SdBusRk3328PreInitializeController(_In_ PFDO_EXTENSION FdoExtension)
+{
+    PSDBUS_RK3328_EXTENSION Extension = FdoExtension->HardwareExtension;
+
+    if (Extension == NULL || !Extension->ResetReady)
+        return STATUS_INVALID_DEVICE_STATE;
+    SdBusRk3328WriteGpioReset(Extension, TRUE);
+    DPRINT1("SdBusRk3328: SDIO power sequence asserted Wi-Fi reset\n");
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+SdBusRk3328PostInitializeController(_In_ PFDO_EXTENSION FdoExtension)
+{
+    PSDBUS_RK3328_EXTENSION Extension = FdoExtension->HardwareExtension;
+
+    if (Extension == NULL || !Extension->ResetReady)
+        return STATUS_INVALID_DEVICE_STATE;
+    SdBusRk3328WriteGpioReset(Extension, FALSE);
+    if (Extension->PostPowerOnDelayMs != 0)
+    {
+        LARGE_INTEGER Delay;
+
+        Delay.QuadPart = -(LONGLONG)Extension->PostPowerOnDelayMs * 10000;
+        KeDelayExecutionThread(KernelMode, FALSE, &Delay);
+    }
+    DPRINT1("SdBusRk3328: SDIO power sequence released Wi-Fi reset, delay=%lu ms\n",
+            Extension->PostPowerOnDelayMs);
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 SdBusRk3328Attach(_In_ PFDO_EXTENSION FdoExtension)
 {
@@ -374,5 +769,8 @@ SdBusRk3328Attach(_In_ PFDO_EXTENSION FdoExtension)
             BusHz,
             FdoExtension->DwMmcBusWidth,
             FdoExtension->NonRemovable ? ", non-removable" : "");
-    return STATUS_SUCCESS;
+    Status = SdBusRk3328AttachWifiPowerSequence(FdoExtension);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("SdBusRk3328Attach: SDIO power sequence setup failed (0x%08lx)\n", Status);
+    return Status;
 }

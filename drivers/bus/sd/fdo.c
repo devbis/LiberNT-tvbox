@@ -407,7 +407,15 @@ SdBusInitializeController(
     }
     if (FdoExtension->HostType == SdBusHostDwmmc)
     {
-        return DwMmcInitializeController(FdoExtension);
+        Status = SdBusHardwarePreInitializeController(FdoExtension);
+        if (!NT_SUCCESS(Status))
+            return Status;
+
+        Status = DwMmcInitializeController(FdoExtension);
+        if (!NT_SUCCESS(Status))
+            return Status;
+
+        return SdBusHardwarePostInitializeController(FdoExtension);
     }
     if (FdoExtension->HostType == SdBusHostMeson)
     {
@@ -883,7 +891,9 @@ SdBusFdoStartDevice(
     /* Select the controller model before connecting an SDHCI interrupt. */
     Status = SdBusHardwareAttach(FdoExtension);
     if (Status == STATUS_ACCESS_DENIED ||
-        (!NT_SUCCESS(Status) && FdoExtension->HostType == SdBusHostMeson))
+        (!NT_SUCCESS(Status) &&
+         (FdoExtension->HostType == SdBusHostMeson ||
+          FdoExtension->HostType == SdBusHostDwmmc)))
     {
         DPRINT1("SdBusFdoStartDevice: host setup failed (0x%08lx)\n", Status);
         SdBusReleaseControllerResources(FdoExtension);

@@ -1400,6 +1400,8 @@ static const SDBUS_HARDWARE_OPS MesonHardwareOps =
     NULL,
     NULL,
     NULL,
+    NULL,
+    NULL,
     NULL
 };
 

@@ -1,7 +1,11 @@
-WiFi firmware for the Broadcom/Cypress BCM43430 and CYW43455 FullMAC SDIO
-chips, as fitted to the Raspberry Pi 3 Model B and Raspberry Pi 5. Installed
+WiFi firmware for Broadcom/Cypress FullMAC SDIO chips. Installed
 to \SystemRoot\system32\drivers\brcm\ and loaded by the cyw43455 driver
 during chip bring-up.
+
+File: brcmfmac4334-sdio.bin
+  Broadcom firmware image, from linux-firmware (brcm/). Copyright (c) Broadcom
+  Corporation. Redistributable in binary form, without modification, under the
+  terms in LICENCE.broadcom_bcm43xx (this directory).
 
 File: brcmfmac43430-sdio.bin
 File: brcmfmac43430-sdio.clm_blob

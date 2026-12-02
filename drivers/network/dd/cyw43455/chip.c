@@ -201,6 +201,16 @@ CywChipRecognize(
             Adapter->UseExtendedWatermark = FALSE;
             break;
 
+        case BRCM_CC_4334_CHIP_ID:
+            Adapter->CpuCoreType = CywCpuCoreArmCm3;
+            Adapter->RamBase = 0;
+            Adapter->FirmwarePath = CYW_FW_4334_BIN;
+            Adapter->ClmPath = NULL;
+            Adapter->NvramPath = CYW_FW_4334_NVRAM;
+            Adapter->F2Watermark = CY_DEFAULT_F2_WATERMARK;
+            Adapter->UseExtendedWatermark = FALSE;
+            break;
+
         case BRCM_CC_4345_CHIP_ID:
             Adapter->CpuCoreType = CywCpuCoreArmCr4;
             Adapter->RamBase = CYW43455_RAMBASE;
@@ -397,6 +407,8 @@ CywDownloadNvram(
     Status = CywReadFile(Adapter->NvramPath, &Raw, &RawSize);
     if (!NT_SUCCESS(Status))
     {
+        DPRINT1("CYW: board NVRAM read failed for chip 0x%04lx (0x%08lx)\n",
+                Adapter->ChipId, Status);
         return Status;
     }
 
@@ -406,6 +418,8 @@ CywDownloadNvram(
     CywFree(Raw);
     if (!NT_SUCCESS(Status))
     {
+        DPRINT1("CYW: board NVRAM parse failed for chip 0x%04lx (0x%08lx)\n",
+                Adapter->ChipId, Status);
         return Status;
     }
 
@@ -438,6 +452,11 @@ CywDownloadNvram(
         ((PULONG)Adapter->ControlBuffer)[0] = Token;
         Status = CywRamWrite(Adapter, NvramAddress + OutLen,
                              Adapter->ControlBuffer, sizeof(Token));
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("CYW: board NVRAM upload failed for chip 0x%04lx (0x%08lx)\n",
+                Adapter->ChipId, Status);
     }
 
 Cleanup:
@@ -550,6 +569,7 @@ CywChipDownloadFirmware(
     NTSTATUS Status;
     PUCHAR FwImage;
     ULONG FwSize;
+    ULONG FwTransferSize;
 
     if (Adapter == NULL || Adapter->FirmwarePath == NULL ||
         Adapter->RamSize == 0)
@@ -560,27 +580,45 @@ CywChipDownloadFirmware(
     Status = CywReadFile(Adapter->FirmwarePath, &FwImage, &FwSize);
     if (!NT_SUCCESS(Status))
     {
+        DPRINT1("CYW: firmware read failed for chip 0x%04lx (0x%08lx)\n",
+                Adapter->ChipId, Status);
         return Status;
     }
 
+    /* Backplane firmware writes use 32-bit accesses.  Keep the final
+     * transfer word-aligned; CywReadFile allocates a zero-filled aligned
+     * buffer, so any padding bytes are safe to send. */
+    FwTransferSize = ALIGN_UP(FwSize, ULONG);
+
     if (FwSize < sizeof(Adapter->RstVec) ||
-        FwSize > Adapter->RamSize ||
-        Adapter->RamBase > MAXULONG - FwSize)
+        FwTransferSize > Adapter->RamSize ||
+        Adapter->RamBase > MAXULONG - FwTransferSize)
     {
+        DPRINT1("CYW: invalid firmware image size=%lu transfer=%lu RAM=%lu\n",
+                FwSize, FwTransferSize, Adapter->RamSize);
         CywFree(FwImage);
         return STATUS_INVALID_IMAGE_FORMAT;
     }
 
     RtlCopyMemory(&Adapter->RstVec, FwImage, sizeof(Adapter->RstVec));
 
-    Status = CywRamWrite(Adapter, Adapter->RamBase, FwImage, FwSize);
+    Status = CywRamWrite(Adapter, Adapter->RamBase, FwImage,
+                         FwTransferSize);
     CywFree(FwImage);
     if (!NT_SUCCESS(Status))
     {
+        DPRINT1("CYW: firmware upload failed for chip 0x%04lx (0x%08lx)\n",
+                Adapter->ChipId, Status);
         return Status;
     }
 
-    return CywDownloadNvram(Adapter, FwSize);
+    Status = CywDownloadNvram(Adapter, FwTransferSize);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("CYW: firmware upload completed, NVRAM initialization failed (0x%08lx)\n",
+                Status);
+    }
+    return Status;
 }
 
 #define CYW_EROM_MAX_DESCRIPTORS 4096
