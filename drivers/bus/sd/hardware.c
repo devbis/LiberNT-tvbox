@@ -73,6 +73,40 @@ SdBusHardwareInitializeController(
     HardwareExtension->Ops->InitializeController(FdoExtension);
 }
 
+NTSTATUS
+SdBusHardwarePreInitializeController(
+    _In_ PFDO_EXTENSION FdoExtension)
+{
+    PSDBUS_HARDWARE_EXTENSION HardwareExtension;
+
+    HardwareExtension = FdoExtension->HardwareExtension;
+    if (HardwareExtension == NULL ||
+        HardwareExtension->Ops == NULL ||
+        HardwareExtension->Ops->PreInitializeController == NULL)
+    {
+        return STATUS_SUCCESS;
+    }
+
+    return HardwareExtension->Ops->PreInitializeController(FdoExtension);
+}
+
+NTSTATUS
+SdBusHardwarePostInitializeController(
+    _In_ PFDO_EXTENSION FdoExtension)
+{
+    PSDBUS_HARDWARE_EXTENSION HardwareExtension;
+
+    HardwareExtension = FdoExtension->HardwareExtension;
+    if (HardwareExtension == NULL ||
+        HardwareExtension->Ops == NULL ||
+        HardwareExtension->Ops->PostInitializeController == NULL)
+    {
+        return STATUS_SUCCESS;
+    }
+
+    return HardwareExtension->Ops->PostInitializeController(FdoExtension);
+}
+
 VOID
 SdBusHardwareSelectPins(
     _In_ PFDO_EXTENSION FdoExtension,
@@ -481,6 +515,10 @@ static const SDBUS_HARDWARE_OPS SdBusBrcmstbOps =
     SdBusBrcmstbCanVoltageSwitch,
     SdBusBrcmstbVoltageSwitch,
     SdBusBrcmstbQueryUhsModes,
+    NULL,
+    NULL,
+    NULL,
+    NULL,
     NULL
 };
 
@@ -536,7 +574,11 @@ static const SDBUS_HARDWARE_OPS SdBusBcm2847Ops =
     NULL,
     NULL,
     NULL,
-    SdBusBcm2847GetSlotCapabilities
+    SdBusBcm2847GetSlotCapabilities,
+    NULL,
+    NULL,
+    NULL,
+    NULL
 };
 
 static BOOLEAN

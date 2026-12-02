@@ -439,7 +439,9 @@ static const SDBUS_HARDWARE_OPS SdBusK1xOps =
     NULL,
     SdBusK1xGetSlotCapabilities,
     SdBusK1xGetBaseClock,
-    SdBusK1xSetHs400EnhancedStrobe
+    SdBusK1xSetHs400EnhancedStrobe,
+    NULL,
+    NULL
 };
 
 NTSTATUS
