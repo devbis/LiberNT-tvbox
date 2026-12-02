@@ -19,6 +19,7 @@
 #define CYW_SDIO_DEVICE_43430           0xA9A6
 #define CYW_SDIO_DEVICE_43455           0xA9BF
 #define CYW_SDIO_DEVICE_4345            0x4345
+#define CYW_SDIO_DEVICE_4334            0x4334
 
 #define CYW_SDIO_FUNC_BUS               0
 #define CYW_SDIO_FUNC_BACKPLANE         1
@@ -87,6 +88,7 @@
 
 #define BRCM_CC_4345_CHIP_ID            0x4345
 #define BRCM_CC_43430_CHIP_ID           43430
+#define BRCM_CC_4334_CHIP_ID            0x4334
 #define BRCM_CC_4335_CHIP_ID            0x4335
 #define BRCM_CC_4339_CHIP_ID            0x4339
 
@@ -196,6 +198,8 @@
 #define CYW_FW_43455_NVRAM              CYW_FW_DIR L"brcmfmac43455-sdio.txt"
 #define CYW_FW_4339_BIN                 CYW_FW_DIR L"brcmfmac4339-sdio.bin"
 #define CYW_FW_4339_NVRAM               CYW_FW_DIR L"brcmfmac4339-sdio.txt"
+#define CYW_FW_4334_BIN                 CYW_FW_DIR L"brcmfmac4334-sdio.bin"
+#define CYW_FW_4334_NVRAM               CYW_FW_DIR L"brcmfmac4334-sdio.txt"
 
 #define CYW_NVRAM_TOKEN(words)          ((((~(words)) << 16) & 0xFFFF0000) | ((words) & 0x0000FFFF))
 
@@ -237,6 +241,7 @@ typedef struct _CYW_DLOAD_DATA
 #define BRCMF_C_DISASSOC                52
 #define BRCMF_C_GET_PM                  85
 #define BRCMF_C_SET_PM                  86
+#define CYW_PM_OFF                      0
 #define CYW_PM_FAST                     2
 #define CYW_PM2_SLEEP_RET_MS            2000
 #define BRCMF_C_GET_RSSI                127
@@ -375,6 +380,16 @@ C_ASSERT(FIELD_OFFSET(CYW_EVENTMSGS_EXT, Mask) == 4);
 #define CYW_CHSPEC_BW_20                0x1000
 #define CYW_CHSPEC_BND_2G               0x0000
 #define CYW_CHSPEC_BND_5G               0xC000
+/* Older (D11N, e.g. BCM4334) firmware uses a different chanspec layout than D11AC chips. */
+#define CYW_CHSPEC_N_BW_20              0x0800
+#define CYW_CHSPEC_N_SB_N               0x0300
+#define CYW_CHSPEC_N_BW_MASK            0x0C00
+#define CYW_CHSPEC_N_BW_40              0x0C00
+#define CYW_CHSPEC_N_BND_MASK           0x3000
+/* 1: join 40 MHz-capable APs at their 40 MHz chanspec; 0: always 20 MHz. */
+#define CYW_USE_AP_40MHZ                1
+#define CYW_CHSPEC_N_BND_5G             0x1000
+#define CYW_CHSPEC_N_BND_2G             0x2000
 #define CYW_CHAN_MAX_2G                 14
 #define CYW_CHAN_MAX_5G                 177
 #define CYW_ADDRESS_LENGTH              6
@@ -869,6 +884,13 @@ typedef struct _CYW_ADAPTER
     BOOLEAN FirmwareHalted;
     ULONG RxBadHdrCount;
     ULONG RxBadSeqCount;
+    ULONG RxSeqLostFrames;
+    ULONG RxNoBufCount;
+    ULONG RxNblFailCount;
+    ULONG RxDataFrames;
+    volatile LONG RxIndicatedNbls;
+    volatile LONG RxReturnedNbls;
+    volatile LONG RxReturnCalls;
     ULONG RxFailCount;
     ULONG RxFlushStuckCount;
     BOOLEAN TimerResSet;

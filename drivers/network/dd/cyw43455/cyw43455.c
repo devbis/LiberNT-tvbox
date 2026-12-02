@@ -336,9 +336,11 @@ CywMiniportInitializeEx(
 
     UNREFERENCED_PARAMETER(MiniportDriverContext);
 
+    DPRINT1("CYW: NDIS miniport initialize entered\n");
     Adapter = CywAllocate(sizeof(CYW_ADAPTER));
     if (Adapter == NULL)
     {
+        DPRINT1("CYW: adapter allocation failed\n");
         return NDIS_STATUS_RESOURCES;
     }
 
@@ -457,6 +459,7 @@ CywMiniportInitializeEx(
                            NULL);
     if (Adapter->Pdo == NULL)
     {
+        DPRINT1("CYW: NDIS did not provide the SDIO function PDO\n");
         Status = NDIS_STATUS_FAILURE;
         goto Fail;
     }
@@ -514,6 +517,7 @@ CywMiniportInitializeEx(
     NtStatus = CywSdioOpen(Adapter);
     if (!NT_SUCCESS(NtStatus))
     {
+        DPRINT1("CYW: SDIO transport open failed 0x%08lx\n", NtStatus);
         Status = CywInitializeFailure(NdisMiniportHandle, NtStatus);
         goto Fail;
     }
@@ -521,9 +525,11 @@ CywMiniportInitializeEx(
     NtStatus = CywChipBringUp(Adapter);
     if (!NT_SUCCESS(NtStatus))
     {
+        DPRINT1("CYW: chip bring-up failed 0x%08lx\n", NtStatus);
         Status = CywInitializeFailure(NdisMiniportHandle, NtStatus);
         goto Fail;
     }
+    DPRINT1("CYW: chip bring-up completed\n");
 
     Status = CywSetRegistrationAttributes(Adapter);
     if (Status != NDIS_STATUS_SUCCESS)
@@ -551,6 +557,7 @@ CywMiniportInitializeEx(
         goto Fail;
     }
 
+    DPRINT1("CYW: NDIS miniport initialization succeeded\n");
     return NDIS_STATUS_SUCCESS;
 
 Fail:
@@ -1150,11 +1157,13 @@ CywMiniportReturnNetBufferLists(
     KIRQL OldIrql;
     UNREFERENCED_PARAMETER(ReturnFlags);
 
+    InterlockedIncrement(&Adapter->RxReturnCalls);
     while (Nbl != NULL)
     {
         PNET_BUFFER_LIST Next = NET_BUFFER_LIST_NEXT_NBL(Nbl);
         PCYW_RX_BUF Rb = (PCYW_RX_BUF)Nbl->MiniportReserved[0];
 
+        InterlockedIncrement(&Adapter->RxReturnedNbls);
         NdisFreeNetBufferList(Nbl);
         if (Rb != NULL)
         {
@@ -1277,6 +1286,15 @@ DriverEntry(
                                          NULL,
                                          &Chars,
                                          &gMiniportDriverHandle);
+
+    if (Status != NDIS_STATUS_SUCCESS)
+    {
+        DPRINT1("CYW: NdisMRegisterMiniportDriver failed 0x%08lx\n", Status);
+    }
+    else
+    {
+        DPRINT1("CYW: NDIS miniport driver registered\n");
+    }
 
     return (NTSTATUS)Status;
 }

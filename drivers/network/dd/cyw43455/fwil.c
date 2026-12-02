@@ -575,6 +575,11 @@ CywFilIovar(
     Status = CywBcdcXfer(Adapter, Set ? BRCMF_C_SET_VAR : BRCMF_C_GET_VAR,
                          Set, Buffer, Total);
 
+    if (Set && !NT_SUCCESS(Status))
+    {
+        DPRINT1("CYW: iovar '%s' set failed 0x%08lx\n", Name, Status);
+    }
+
     if (!Set && NT_SUCCESS(Status) && Length > 0 && Data != NULL)
     {
         RtlCopyMemory(Data, Buffer, Length);
@@ -1008,7 +1013,29 @@ CywSelectJoinChanspecLocked(
             continue;
         }
 
-        Chspec = (USHORT)(Chan | CYW_CHSPEC_BW_20 | (Chan > CYW_CHAN_MAX_2G ? CYW_CHSPEC_BND_5G : CYW_CHSPEC_BND_2G));
+        if (Adapter->ChipId == BRCM_CC_4334_CHIP_ID)
+        {
+            /* D11N 20 MHz: no sideband (SB_N), same encoding as brcmfmac's d11n_encchspec. */
+            Chspec = (USHORT)(Chan | CYW_CHSPEC_N_BW_20 | CYW_CHSPEC_N_SB_N |
+                              (Chan > CYW_CHAN_MAX_2G ? CYW_CHSPEC_N_BND_5G : CYW_CHSPEC_N_BND_2G));
+            /*
+             * Join at the AP's own 40 MHz channel when it runs one: the
+             * firmware reported a legal D11N chanspec for the same band.
+             */
+            if (CYW_USE_AP_40MHZ &&
+                (Bss->Chanspec & CYW_CHSPEC_N_BW_MASK) == CYW_CHSPEC_N_BW_40 &&
+                (Bss->Chanspec & CYW_CHSPEC_N_BND_MASK) == (Chspec & CYW_CHSPEC_N_BND_MASK))
+            {
+                Chspec = Bss->Chanspec;
+            }
+            DPRINT1("CYW: join candidate ch %lu firmware chanspec %04x, using %04x\n", Chan,
+                    (ULONG)Bss->Chanspec, (ULONG)Chspec);
+        }
+        else
+        {
+            Chspec = (USHORT)(Chan | CYW_CHSPEC_BW_20 |
+                              (Chan > CYW_CHAN_MAX_2G ? CYW_CHSPEC_BND_5G : CYW_CHSPEC_BND_2G));
+        }
 
         if (HasBssid &&
             !RtlEqualMemory(Bss->Bssid, Bssid, CYW_ADDRESS_LENGTH))
@@ -1282,13 +1309,28 @@ CywConnect(
                                Sae ? CYW_MFP_REQUIRED : CYW_MFP_NONE);
     if (!NT_SUCCESS(Status))
     {
-        goto Exit;
+        /* Older 4334 firmware may not implement the MFP iovar.  WPA2 with
+         * MFP disabled can use the firmware default; SAE cannot. */
+        if (Sae)
+            goto Exit;
+
+        DPRINT1("CYW: MFP iovar unavailable; using firmware default for WPA/WPA2\n");
     }
 
-    Status = CywFilIovarSetInt(Adapter, "sup_wpa",
-                               FirmwareSupplicant ? 1 : 0);
-    if (!NT_SUCCESS(Status))
+    if (Adapter->FirmwareSupplicantSupported)
     {
+        Status = CywFilIovarSetInt(Adapter, "sup_wpa",
+                                   FirmwareSupplicant ? 1 : 0);
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("CYW: firmware supplicant selection failed 0x%08lx\n", Status);
+            goto Exit;
+        }
+    }
+    else if (FirmwareSupplicant)
+    {
+        Status = STATUS_NOT_SUPPORTED;
+        DPRINT1("CYW: requested firmware supplicant is unavailable\n");
         goto Exit;
     }
 
@@ -1297,7 +1339,14 @@ CywConnect(
         Status = CywFilIovarSet(Adapter, "wpaie", NULL, 0);
         if (!NT_SUCCESS(Status))
         {
-            goto Exit;
+            if (Sae)
+                goto Exit;
+
+            /* Like brcmfmac, keep going if this legacy firmware cannot
+             * accept the optional explicit WPA/RSN IE.  wpa_auth and wsec
+             * still describe the selected security mode. */
+            DPRINT1("CYW: firmware rejected explicit WPA IE; continuing with configured security\n");
+            Status = STATUS_SUCCESS;
         }
     }
     else if (Settings.AuthAlgorithm == DOT11_AUTH_ALGO_WPA_PSK)
@@ -1314,7 +1363,8 @@ CywConnect(
         Status = CywFilIovarSet(Adapter, "wpaie", Ie, sizeof(Ie));
         if (!NT_SUCCESS(Status))
         {
-            goto Exit;
+            DPRINT1("CYW: firmware rejected explicit WPA IE; continuing with configured security\n");
+            Status = STATUS_SUCCESS;
         }
     }
     else if (Settings.AuthAlgorithm == DOT11_AUTH_ALGO_RSNA_PSK)
@@ -1331,7 +1381,8 @@ CywConnect(
         Status = CywFilIovarSet(Adapter, "wpaie", Ie, sizeof(Ie));
         if (!NT_SUCCESS(Status))
         {
-            goto Exit;
+            DPRINT1("CYW: firmware rejected explicit RSN IE; continuing with configured security\n");
+            Status = STATUS_SUCCESS;
         }
     }
     else
@@ -1341,7 +1392,8 @@ CywConnect(
         Status = CywFilIovarSet(Adapter, "wpaie", NULL, 0);
         if (!NT_SUCCESS(Status))
         {
-            goto Exit;
+            DPRINT1("CYW: firmware rejected WPA IE clear; continuing with configured security\n");
+            Status = STATUS_SUCCESS;
         }
     }
 
@@ -1365,12 +1417,10 @@ CywConnect(
     CywFilIovarSetInt(Adapter, "roam_off", 1);
 
     {
-        ULONG Pm = CYW_PM_FAST;
+        ULONG Pm = CYW_PM_OFF;
         NTSTATUS PmStatus = CywFilCmdSet(Adapter, BRCMF_C_SET_PM, &Pm, sizeof(Pm));
-        NTSTATUS SleepStatus = CywFilIovarSetInt(Adapter, "pm2_sleep_ret", CYW_PM2_SLEEP_RET_MS);
 
-        DPRINT("CYW: power save mode %lu (fast PS-Poll), back to sleep %lu ms after traffic, for this association: 0x%08lx/0x%08lx\n",
-                Pm, (ULONG)CYW_PM2_SLEEP_RET_MS, PmStatus, SleepStatus);
+        DPRINT("CYW: power save mode %lu (radio always on), for this association: 0x%08lx\n", Pm, PmStatus);
     }
 
     JoinChanspec = Settings.JoinChanspec;
@@ -1959,6 +2009,7 @@ CywRxEthernet(
     Rb = CywAcquireRxBuffer(Adapter);
     if (Rb == NULL)
     {
+        Adapter->RxNoBufCount++;
         return NULL;
     }
     Frame = Rb->Buffer;
@@ -2004,6 +2055,7 @@ CywRxEthernet(
     Nbl = NdisAllocateNetBufferAndNetBufferList(Adapter->RxNblPool, 0, 0, Mdl, 0, FrameLen);
     if (Nbl == NULL)
     {
+        Adapter->RxNblFailCount++;
         CywReleaseRxBuffer(Adapter, Rb);
         return NULL;
     }
@@ -2143,8 +2195,16 @@ CywRxChainFlush(
     }
     else
     {
+        InterlockedAdd(&Adapter->RxIndicatedNbls, (LONG)*Count);
+        /*
+         * Indicate with RESOURCES: NDIS and the protocols copy what they keep, and the
+         * buffers come straight back. Passing ownership up leaked buffers in the
+         * NDIS/tcpip chain until the pool ran dry and most frames were dropped.
+         */
         NdisMIndicateReceiveNetBufferLists(Adapter->MiniportAdapterHandle, *Head,
-                                           NDIS_DEFAULT_PORT_NUMBER, *Count, 0);
+                                           NDIS_DEFAULT_PORT_NUMBER, *Count,
+                                           NDIS_RECEIVE_FLAGS_RESOURCES);
+        CywMiniportReturnNetBufferLists(Adapter, *Head, 0);
     }
     *Head = NULL;
     *Tail = NULL;
@@ -2341,6 +2401,7 @@ CywBusThread(
             if (Adapter->RxSeqValid && RxSeqNum != Adapter->RxSeq)
             {
                 Adapter->RxBadSeqCount++;
+                Adapter->RxSeqLostFrames += (UCHAR)(RxSeqNum - Adapter->RxSeq);
             }
             Adapter->RxSeq = (UCHAR)(RxSeqNum + 1);
             Adapter->RxSeqValid = TRUE;
@@ -2505,7 +2566,10 @@ CywBusThread(
             }
             else if (Channel == SDPCM_CHANNEL_DATA)
             {
-                PNET_BUFFER_LIST Nbl = CywRxData(Adapter, Frame + DataOffset,
+                PNET_BUFFER_LIST Nbl;
+
+                Adapter->RxDataFrames++;
+                Nbl = CywRxData(Adapter, Frame + DataOffset,
                                                  FrameLen - DataOffset);
                 CywRxChainAppend(&ChainHead, &ChainTail, &ChainCount, Nbl);
                 if (ChainCount >= CYW_RX_INDICATE_BATCH)

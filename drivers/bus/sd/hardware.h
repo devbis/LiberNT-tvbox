@@ -27,6 +27,8 @@ typedef struct _SDBUS_HARDWARE_OPS
     ULONG (*GetBaseClock)(_In_ PFDO_EXTENSION FdoExtension);
     NTSTATUS (*SetHs400EnhancedStrobe)(_In_ PFDO_EXTENSION FdoExtension,
                                        _In_ BOOLEAN Enable);
+    NTSTATUS (*PreInitializeController)(_In_ PFDO_EXTENSION FdoExtension);
+    NTSTATUS (*PostInitializeController)(_In_ PFDO_EXTENSION FdoExtension);
 } SDBUS_HARDWARE_OPS, *PSDBUS_HARDWARE_OPS;
 
 typedef struct _SDBUS_HARDWARE_EXTENSION
@@ -52,6 +54,14 @@ SdBusHardwareRelease(
 
 VOID
 SdBusHardwareInitializeController(
+    _In_ PFDO_EXTENSION FdoExtension);
+
+NTSTATUS
+SdBusHardwarePreInitializeController(
+    _In_ PFDO_EXTENSION FdoExtension);
+
+NTSTATUS
+SdBusHardwarePostInitializeController(
     _In_ PFDO_EXTENSION FdoExtension);
 
 VOID
