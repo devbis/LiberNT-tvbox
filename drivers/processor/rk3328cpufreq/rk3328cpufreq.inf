@@ -1,0 +1,49 @@
+; PROJECT:     LiberNT RK3328/RK3318 CPU frequency driver
+; LICENSE:     GPL-3.0-or-later
+;
+; Binds to the RK3328 clock controller node. Only built with
+; -DRK3328_CPUFREQ_SUPPORT=ON; the default H96 Max V11 image does not include it.
+
+[Version]
+Signature="$Windows NT$"
+Class=System
+ClassGUID={4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider=%ProviderName%
+CatalogFile=rk3328cpufreq.cat
+DriverVer=12/03/2026,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir=12
+
+[Manufacturer]
+%ManufacturerName%=RockchipMfg,NTARM64
+
+[RockchipMfg.NTARM64]
+%RK3328CPUFREQ.DeviceDesc%=RK3328CPUFREQ_Inst,FDT\rockchip_rk3328-cru
+
+[RK3328CPUFREQ_Inst.NT]
+CopyFiles=RK3328CPUFREQ_CopyFiles
+
+[RK3328CPUFREQ_CopyFiles]
+rk3328cpufreq.sys
+
+[RK3328CPUFREQ_Inst.NT.Services]
+AddService=rk3328cpufreq,0x00000002,RK3328CPUFREQ_Service
+
+[RK3328CPUFREQ_Service]
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\rk3328cpufreq.sys
+
+[SourceDisksNames]
+1=%DiskName%,,,
+
+[SourceDisksFiles]
+rk3328cpufreq.sys=1
+
+[Strings]
+ProviderName="LiberNT Project"
+ManufacturerName="Rockchip"
+DiskName="LiberNT RK3328/RK3318 CPU Frequency Driver Disk"
+RK3328CPUFREQ.DeviceDesc="RK3328/RK3318 CPU frequency scaling"
