@@ -1,0 +1,87 @@
+; PROJECT:     LiberNT Rockchip RK3328 HDMI Audio Driver
+; SPDX-License-Identifier: GPL-3.0-or-later
+; SPDX-FileCopyrightText: 2026 LiberNT contributors
+
+[Version]
+Signature="$Windows NT$"
+Class=MEDIA
+ClassGuid={4d36e96c-e325-11ce-bfc1-08002be10318}
+Provider=%LiberNT%
+DriverVer=11/30/2026,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir=12
+Rk3328Hdmi.CopyFiles=12
+
+[Manufacturer]
+%LiberNT%=Rk3328HdmiModels,NTARM64
+
+[Rk3328HdmiModels.NTARM64]
+%Rk3328Hdmi.DeviceDesc%=Rk3328Hdmi_Install,FDT\simple-audio-card
+
+[Rk3328Hdmi_Install]
+Include=ks.inf,wdmaudio.inf
+Needs=KS.Registration,WDMAUDIO.Registration
+CopyFiles=Rk3328Hdmi.CopyFiles
+AddReg=Rk3328Hdmi.AddReg
+
+[Rk3328Hdmi_Install.Services]
+AddService=rk3328hdmi,0x00000002,Rk3328Hdmi_Service
+
+[Rk3328Hdmi_Service]
+DisplayName=%Rk3328Hdmi.ServiceDesc%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\rk3328hdmi.sys
+
+[Rk3328Hdmi.CopyFiles]
+rk3328hdmi.sys
+
+[Rk3328Hdmi.AddReg]
+HKR,,AssociatedFilters,,"wdmaud"
+HKR,,Driver,,rk3328hdmi.sys
+HKR,Drivers,SubClasses,,"wave,mixer"
+HKR,Drivers\wave\wdmaud.drv,Driver,,wdmaud.drv
+HKR,Drivers\wave\wdmaud.drv,Description,,%Rk3328Hdmi.DeviceDesc%
+HKR,Drivers\mixer\wdmaud.drv,Driver,,wdmaud.drv
+HKR,Drivers\mixer\wdmaud.drv,Description,,%Rk3328Hdmi.DeviceDesc%
+
+[Rk3328Hdmi_Install.Interfaces]
+AddInterface=%KSCATEGORY_AUDIO%,Wave,Rk3328Hdmi.WaveInterface
+AddInterface=%KSCATEGORY_RENDER%,Wave,Rk3328Hdmi.WaveInterface
+AddInterface=%KSCATEGORY_AUDIO%,Topology,Rk3328Hdmi.TopologyInterface
+AddInterface=%KSCATEGORY_TOPOLOGY%,Topology,Rk3328Hdmi.TopologyInterface
+
+[Rk3328Hdmi.WaveInterface]
+AddReg=Rk3328Hdmi.WaveInterface.AddReg
+
+[Rk3328Hdmi.WaveInterface.AddReg]
+HKR,,CLSID,,%Proxy.CLSID%
+HKR,,FriendlyName,,%Rk3328Hdmi.WaveName%
+
+[Rk3328Hdmi.TopologyInterface]
+AddReg=Rk3328Hdmi.TopologyInterface.AddReg
+
+[Rk3328Hdmi.TopologyInterface.AddReg]
+HKR,,CLSID,,%Proxy.CLSID%
+HKR,,FriendlyName,,%Rk3328Hdmi.TopologyName%
+
+[SourceDisksNames]
+1=%DiskName%
+
+[SourceDisksFiles]
+rk3328hdmi.sys=1
+
+[Strings]
+LiberNT="LiberNT"
+Rk3328Hdmi.DeviceDesc="Rockchip RK3328 HDMI Audio"
+Rk3328Hdmi.ServiceDesc="LiberNT Rockchip RK3328 HDMI Audio Driver"
+Rk3328Hdmi.WaveName="Rockchip RK3328 HDMI Audio Wave"
+Rk3328Hdmi.TopologyName="Rockchip RK3328 HDMI Audio Topology"
+DiskName="LiberNT Installation Media"
+Proxy.CLSID="{17CCA71B-ECD7-11D0-B908-00A0C9223196}"
+KSCATEGORY_AUDIO="{6994AD04-93EF-11D0-A3CC-00A0C9223196}"
+KSCATEGORY_RENDER="{65E8773E-8F56-11D0-A3B9-00A0C9223196}"
+KSCATEGORY_REALTIME="{EB115FFC-10C8-4964-831D-6DCB02E6F23F}"
+KSCATEGORY_TOPOLOGY="{DDA54A40-1E4C-11D1-A050-405705C10000}"
