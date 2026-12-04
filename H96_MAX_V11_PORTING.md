@@ -47,7 +47,7 @@ Armbian installation on this particular box when available.
   `CONFIG_EFI_LOADER=y`, `CONFIG_ENV_IS_NOWHERE=y`, and
   `CONFIG_BOOTCOMMAND="run libernt_efi_boot"`, produce
   `u-boot-dtb.bin`, wrap it with
-  `subprojects/h96-max-v11/chainload/build-chain-image.sh`, and provide the
+  `chainload/build-chain-image.sh`, and provide the
   resulting uImage through `H96_MAX_V11_CHAIN_UBOOT_IMAGE`. Since upstream
   U-Boot has no `rk3318-box` tree, its internal control DTB is
   `rk3318-a95x-z2`; the extlinux entry passes the exact Armbian
@@ -56,8 +56,9 @@ Armbian installation on this particular box when available.
   writer creates a GPT with `uboot` at LBA 16384, `trust` at LBA 24576, the
   EFI partition at LBA 32768, and the NTFS system partition at LBA 163840.
 - The profile does not enable Wi-Fi or Amlogic drivers. `RK3318_SUPPORT` only
-  gates the experimental Mali-450 WDDM scanout fallback and remains OFF in
-  this bring-up profile; it is not a 3D driver.
+  builds the Mali-450 WDDM miniport (`MALI450_RENDER_ONLY`, default ON) and,
+  with `ENABLE_MESA_LIMA`, the Mesa lima OpenGL ICD. It is OFF in this profile
+  until the image is rebuilt and checked with a monitor (see Status below).
 - The board's early Rockchip loader scans GPT boot partitions on the SD card.
   UART output from this unit showed it reading LBA 16384 and rejecting an
   Armbian U-Boot FIT (`d0 0d fe ed`) with `tag:LOADER error`; this path expects
@@ -112,6 +113,34 @@ Armbian installation on this particular box when available.
   address. Whether the Armbian DTB for this board supplies that property still
   needs confirming. Hardware behavior remains unverified.
 
+## Status (measured on the box, December 2026)
+
+| Area | State |
+|---|---|
+| Boot from SD, desktop | works |
+| Video (VOP/HDMI via `rk3328display`) | works; without a monitor dxgkrnl falls back to BasicDisplay |
+| CPU scaling (408-1104 MHz, thermal caps) | works (`RK3328_CPUFREQ_SUPPORT`) |
+| Wi-Fi BCM4334 (Android firmware and NVRAM) | works; SDIO at 49.5 MHz from CPLL, FTP 1.85 MB/s |
+| HDMI audio | works; 100 % slider is -30 dB, no clicks |
+| Remote access | telnetd (not started at boot: `sc start telnetd`; no password), FTP deploy, reboot through CRU (`tools/remote`) |
+| Mali-450 MP2, kernel | works: GP+PP jobs through interrupts on all 7 lines, render-only WDDM adapter |
+| Mali-450 OpenGL (Mesa lima) | works: `GL_RENDERER Mali450`, clear and a triangle read back correctly (`m450gltest.exe`) |
+| Direct3D 9 | untested: wined3d (over the lima ICD) needs an attached display output |
+| Analog 3.5 mm and S/PDIF audio | not working (nodes fail with 0xc0000182) |
+
+Lessons that are not obvious from the code:
+
+- Do not read the Mali PMU block (0x2000...) or the address 0xff140000: the CPU hangs. The RK3328 power
+  controller lives in the GRF (0xff100000). `drivers/directx/mali-450/README.md` has the measured values.
+- `ReturnNetBufferLists` through NDIS/tcpip leaked the 384 RX buffers of the Wi-Fi driver; indicating with
+  `NDIS_RECEIVE_FLAGS_RESOURCES` fixed it (FTP 49 KB/s to 1.85 MB/s).
+- A loaded driver can be renamed and replaced over FTP; a boot-start driver such as `sdbus.sys` and `ntoskrnl.exe`
+  need `PendingFileRenameOperations`. A new `mali_450.sys` needs a reboot (and, on this UART, often a key at freeloader).
+- `mali_450` has a crash-loop breaker: an unfinished start sets `Disabled`; clear it with
+  `reg delete HKLM\SYSTEM\CurrentControlSet\Services\mali_450 /v Disabled`.
+- Mesa lima on Windows needed three fixes: `VOID2U64` through `uintptr_t` (`unsigned long` is 32 bit),
+  the renderonly stubs in the WGL ICD, and mapping every live BO into each job (lima assumes a persistent GPU VM).
+
 ## Bring-up sequence
 
 1. Connect a 3.3 V TTL UART adapter: share GND, connect adapter RX to board TX
@@ -154,6 +183,7 @@ built-in `bootcmd` for loading the EFI application. At the Android shell,
 `mmc write`, or flash/erase commands.
 
 The RK3328 BootROM reference is the [RK3328 TRM, boot procedure](https://rockchip.fr/Rockchip%20RK3328%20TRM%20V1.1%20Part1.pdf).
-The RAM-boot candidate is described in the [U-Boot MaskROM RAM-boot patch
-series](https://lists.denx.de/pipermail/u-boot/2025-August/595680.html); it is
-not yet evidence that an RK3318 H96 board can use that flow.
+The board-specific DDR blob is listed in the [Armbian RK3318 board recipe](https://github.com/armbian/build/blob/main/config/boards/rk3318-box.tvb).
+The [U-Boot RAM-boot configuration](https://github.com/u-boot/u-boot/blob/master/board/rockchip/rockchip-ramboot.config)
+provides the MaskROM image option, but does not establish compatibility with
+this specific RK3318 board or its Android boot configuration.
