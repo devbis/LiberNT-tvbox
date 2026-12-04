@@ -249,6 +249,76 @@ HalpArm64ExtensionModules(
     return &Extension->HalExtensionModuleList;
 }
 
+/*
+ * Rockchip RK3328/RK3318 boxes boot without a usable PSCI SYSTEM_RESET, and an SoC
+ * extension is a loader-time choice the boot hive might not carry, so the restart
+ * through the CRU global soft reset lives in the HAL itself.
+ */
+#define RK3328_CRU_GLB_SRST_FST      0x9c
+#define RK3328_CRU_GLB_SRST_FST_VAL  0xfdb9
+
+static ULONG64 HalpRk3328CruPhysical;
+static volatile ULONG *HalpRk3328CruBase;
+
+VOID
+HalpArm64ProbeRockchipReset(
+    _In_opt_ PLOADER_PARAMETER_BLOCK LoaderBlock)
+{
+    static const PCSTR Compatibles[] = { "rockchip,rk3328-cru" };
+    FDT Fdt;
+    ULONG Node, Parent, Match;
+    ULONG64 Length;
+
+    if (HalpRk3328CruPhysical || HalpArm64SystemReset)
+        return;
+    if (!HalpArm64OpenDeviceTree(LoaderBlock, &Fdt) ||
+        !HalpArm64FindDeviceTreeNode(&Fdt, Compatibles, RTL_NUMBER_OF(Compatibles), &Node, &Parent, &Match) ||
+        !FdtReadReg(&Fdt, Node, Parent, 0, &HalpRk3328CruPhysical, &Length) ||
+        Length < RK3328_CRU_GLB_SRST_FST + sizeof(ULONG))
+    {
+        HalpRk3328CruPhysical = 0;
+        return;
+    }
+    DPRINT1("[arm64][HAL] Rockchip CRU at %I64x: restart through glb_srst_fst\n", HalpRk3328CruPhysical);
+}
+
+static VOID
+HalpRk3328Restart(VOID)
+{
+    ULONG Spin;
+
+    if (!HalpRk3328CruBase)
+        return;
+    HalpRk3328CruBase[RK3328_CRU_GLB_SRST_FST / sizeof(ULONG)] = RK3328_CRU_GLB_SRST_FST_VAL;
+    for (Spin = 0; Spin < 100; Spin++)
+        KeStallExecutionProcessor(1000);
+}
+
+const HAL_ARM64_SYSTEM_RESET HalpRk3328SystemReset =
+{
+    "Rockchip RK3328 CRU global reset",
+    HalpRk3328Restart,
+};
+
+VOID
+HalpArm64Phase1MapRockchipReset(VOID)
+{
+    PHYSICAL_ADDRESS Physical;
+    PVOID Mapped;
+
+    if (!HalpRk3328CruPhysical || HalpArm64SystemReset)
+        return;
+    Physical.QuadPart = (LONGLONG)HalpRk3328CruPhysical;
+    Mapped = MmMapIoSpace(Physical, PAGE_SIZE, MmNonCached);
+    if (!Mapped)
+    {
+        DPRINT1("[arm64][HAL] cannot map the Rockchip CRU, restart will halt\n");
+        return;
+    }
+    HalpRk3328CruBase = Mapped;
+    HalpArm64RegisterSystemReset(&HalpRk3328SystemReset);
+}
+
 VOID
 HalpArm64ProbePlatforms(
     _In_opt_ PLOADER_PARAMETER_BLOCK LoaderBlock)
@@ -260,6 +330,8 @@ HalpArm64ProbePlatforms(
 
     if (HalpArm64ExtensionMatched)
         return;
+
+    HalpArm64ProbeRockchipReset(LoaderBlock);
 
     Head = HalpArm64ExtensionModules(LoaderBlock);
     if (!Head)
@@ -294,4 +366,5 @@ HalpArm64Phase1PlatformInit(VOID)
 
     if (HalpArm64ExtensionPhase1Initialize)
         HalpArm64ExtensionPhase1Initialize();
+    HalpArm64Phase1MapRockchipReset();
 }
