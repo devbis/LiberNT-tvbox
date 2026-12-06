@@ -125,6 +125,22 @@ M450PgtMap(
     return STATUS_SUCCESS;
 }
 
+VOID
+M450PgtUnmap(_Inout_ PM450_PGT Pgt, _In_ ULONGLONG GpuVa, _In_ ULONGLONG Size)
+{
+    ULONGLONG Offset;
+
+    for (Offset = 0; Offset < Size; Offset += M450_PGT_PAGE_SIZE)
+    {
+        ULONGLONG Va = GpuVa + Offset;
+        ULONG Pde = Pgt->Base[M450_PGT_PD_INDEX(Va)];
+
+        if (Pde != 0)
+            M450PgtTableVa(Pgt, Pde)[M450_PGT_PT_INDEX(Va)] = 0;
+    }
+    KeMemoryBarrier();
+}
+
 /* Exact table count for non-overlapping mappings: page tables shared by several mappings are counted once. */
 ULONG
 M450PgtPagesForMappings(

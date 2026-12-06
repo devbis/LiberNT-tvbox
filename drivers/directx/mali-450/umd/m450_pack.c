@@ -124,3 +124,29 @@ m450pack_pp(void *Buffer, size_t Capacity, uint32_t MaxPp, const M450PACK_PP_JOB
     memcpy(Submit->Job.PpStack, Job->Stack, sizeof(Submit->Job.PpStack));
     return M450PackMaps(Submit, Maps, MapCount);
 }
+
+int
+m450pack_flip(void *Buffer, size_t Capacity, const M450PACK_FLIP_JOB *Job, const M450PACK_MAP *Maps, uint32_t MapCount)
+{
+    M450_SUBMIT *Submit;
+    int Status;
+
+    if (Job == NULL || MapCount != 1)
+        return M450PACK_ERR_PARAM;
+    if (!Job->Restore && (Job->Pitch == 0 || Job->Width == 0 || Job->Height == 0 || Job->Pitch < Job->Width * 4u ||
+                          Maps[0].Size < (uint64_t)Job->Pitch * Job->Height))
+    {
+        return M450PACK_ERR_PARAM;
+    }
+    Status = M450PackBegin(Buffer, Capacity, Maps, MapCount, &Submit);
+    if (Status != M450PACK_OK)
+        return Status;
+    Submit->Job.Kind = M450_KIND_FLIP;
+    Submit->Job.Flags = (Job->Restore ? M450_FLIP_FLAG_RESTORE : 0) | (Job->Overlay ? M450_FLIP_FLAG_OVERLAY : 0);
+    Submit->Job.GpFrame[3] = Job->X;
+    Submit->Job.GpFrame[4] = Job->Y;
+    Submit->Job.GpFrame[0] = Job->Pitch;
+    Submit->Job.GpFrame[1] = Job->Width;
+    Submit->Job.GpFrame[2] = Job->Height;
+    return M450PackMaps(Submit, Maps, MapCount);
+}

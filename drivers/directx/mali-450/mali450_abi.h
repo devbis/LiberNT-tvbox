@@ -14,9 +14,19 @@
 #define M450_DMA_PACKET_MAGIC       0x5035344DUL    /* 'M45P' */
 #define M450_ESCAPE_MAGIC           0x4535344DUL    /* 'M45E' */
 #define M450_ESCAPE_ABI_VERSION     1UL
+#define M450_CLOCK_MAGIC            0x4B4C4335UL    /* 'M45K' (GPU clock request) */
 
 #define M450_KIND_GP                1UL
 #define M450_KIND_PP                2UL
+/*
+ * Scanout flip: the RK3328 VOP scans out the mapped buffer from the next frame on. GpFrame[0..2] carry the pitch in
+ * bytes, the width and the height of the buffer, which must match the desktop mode. M450_FLIP_FLAG_RESTORE hands the
+ * display back to the desktop framebuffer. The flip completes about one frame after the address was written.
+ */
+#define M450_KIND_FLIP              3UL
+#define M450_FLIP_FLAG_RESTORE      0x1UL
+/* Overlay: the buffer is shown on VOP WIN1 at GpFrame[3] (x), GpFrame[4] (y) on top of the desktop; with RESTORE it is switched off. */
+#define M450_FLIP_FLAG_OVERLAY      0x2UL
 
 #define M450_MAX_MAPPINGS           64UL
 #define M450_GPU_VA_LIMIT           0xFFF00000ULL
@@ -81,6 +91,7 @@ typedef struct _M450_DMA_PACKET
     ULONG Size;
     ULONG MappingCount;
     ULONG Reserved;
+    ULONGLONG Owner;        /* the submitting KMD device, set by the miniport */
     M450_JOB Job;
     M450_DMA_MAPPING Mappings[M450_MAX_MAPPINGS];
 } M450_DMA_PACKET, *PM450_DMA_PACKET;
@@ -100,3 +111,17 @@ typedef struct _M450_ESCAPE_INFO
     ULONG ScreenHeight;
     ULONG ScreenPitch;
 } M450_ESCAPE_INFO, *PM450_ESCAPE_INFO;
+
+/* Run-time GPU clock request (aclk_gpu_pre). Mux 0..3 = cpll, gpll, hdmiphy, usb480m; 0xFFFFFFFF keeps the current one. */
+typedef struct _M450_CLOCK_ESCAPE
+{
+    ULONG Magic;
+    ULONG Size;
+    ULONG Mux;
+    ULONG Div;
+    ULONG Before;     /* CLKSEL_CON44 before and after the change */
+    ULONG After;
+    LONG Status;
+    ULONG Reserved[5];     /* [0] CRU peek: offset + 1, value in [1]; [2] = 1: read and reset the job statistics into Stats */
+    ULONGLONG Stats[8];    /* freq, gp ticks, gp jobs, pp ticks, pp jobs, flips, sum of gaps between jobs (ticks), samples */
+} M450_CLOCK_ESCAPE, *PM450_CLOCK_ESCAPE;

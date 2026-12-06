@@ -70,10 +70,21 @@ typedef struct _M450PACK_PP_JOB
     uint32_t Stack[M450PACK_MAX_PP];
 } M450PACK_PP_JOB;
 
+typedef struct _M450PACK_FLIP_JOB
+{
+    uint32_t Restore;   /* nonzero: give the display back to the desktop */
+    uint32_t Pitch;     /* bytes */
+    uint32_t Width;
+    uint32_t Height;
+    uint32_t Overlay;   /* nonzero: show the buffer on the second display layer at X, Y; Restore then switches it off */
+    uint32_t X, Y;
+} M450PACK_FLIP_JOB;
+
 size_t m450pack_size(uint32_t MapCount);
 
 /* Buffer must hold m450pack_size(MapCount) bytes; MaxPp is the PP count the miniport reported. */
 int m450pack_gp(void *Buffer, size_t Capacity, const M450PACK_GP_JOB *Job, const M450PACK_MAP *Maps, uint32_t MapCount);
+int m450pack_flip(void *Buffer, size_t Capacity, const M450PACK_FLIP_JOB *Job, const M450PACK_MAP *Maps, uint32_t MapCount);
 int m450pack_pp(void *Buffer, size_t Capacity, uint32_t MaxPp, const M450PACK_PP_JOB *Job, const M450PACK_MAP *Maps, uint32_t MapCount);
 
 #ifdef __cplusplus

@@ -115,11 +115,33 @@ M450KMT_STATUS m450kmt_bo_destroy(M450KMT_DEVICE *Device, M450KMT_BO *Bo);
 M450KMT_STATUS m450kmt_submit_gp(M450KMT_DEVICE *Device, const M450PACK_GP_JOB *Job, const M450KMT_MAP *Maps, uint32_t MapCount, const M450KMT_BO *Fence);
 M450KMT_STATUS m450kmt_submit_pp(M450KMT_DEVICE *Device, const M450PACK_PP_JOB *Job, const M450KMT_MAP *Maps, uint32_t MapCount, const M450KMT_BO *Fence);
 
+/*
+ * Scanout flip (RK3328): the display shows Bo from the next frame on. Pitch, Width and Height must match the desktop
+ * mode. The job runs after every earlier GP and PP job and completes about one frame later; m450kmt_wait_idle()
+ * waits for it. m450kmt_flip_restore() shows the desktop again.
+ */
+M450KMT_STATUS m450kmt_flip(M450KMT_DEVICE *Device, const M450KMT_BO *Bo, uint32_t Pitch, uint32_t Width, uint32_t Height);
+M450KMT_STATUS m450kmt_flip_restore(M450KMT_DEVICE *Device, const M450KMT_BO *AnyBo);
+
 /* Returns M450KMT_STATUS_BUSY instead of blocking when Block is zero and a submission still uses the BO. */
 M450KMT_STATUS m450kmt_bo_wait(M450KMT_DEVICE *Device, M450KMT_BO *Bo, int Block);
 
 /* Returns once every earlier submission has retired. Do not call while the device sync buffer is mapped. */
 M450KMT_STATUS m450kmt_wait_idle(M450KMT_DEVICE *Device);
+
+/* Second display layer (VOP WIN1): shows Bo at X, Y over the desktop, no copy. Bo must lie below 4 GiB. */
+M450KMT_STATUS m450kmt_overlay(M450KMT_DEVICE *Device, const M450KMT_BO *Bo, uint32_t Pitch, uint32_t Width, uint32_t Height, uint32_t X, uint32_t Y);
+M450KMT_STATUS m450kmt_overlay_off(M450KMT_DEVICE *Device, const M450KMT_BO *AnyBo);
+
+/* GPU clock (aclk_gpu_pre CLKSEL_CON44): Mux 0..3 cpll/gpll/hdmiphy/usb480m (0xFFFFFFFF keeps it), Div 0..31 (rate = source / (Div + 1)). */
+/* Reads one CRU register (offset below 0x400), for clock diagnostics. */
+/* Region 0 = CRU (offset below 0x400), 1 = VOP (offset below 0x800). */
+M450KMT_STATUS m450kmt_peek(M450KMT_DEVICE *Device, uint32_t Region, uint32_t Offset, uint32_t *Value);
+M450KMT_STATUS m450kmt_cru_read(M450KMT_DEVICE *Device, uint32_t Offset, uint32_t *Value);
+/* Reads and resets the kernel job statistics: freq, gp ticks, gp jobs, pp ticks, pp jobs, flips, gap ticks, gap samples. */
+M450KMT_STATUS m450kmt_job_stats(M450KMT_DEVICE *Device, uint64_t Stats[8]);
+M450KMT_STATUS m450kmt_cpll_scale(M450KMT_DEVICE *Device, uint32_t *Con0After);
+M450KMT_STATUS m450kmt_set_clock(M450KMT_DEVICE *Device, uint32_t Mux, uint32_t Div, uint32_t *Before, uint32_t *After);
 
 #ifdef __cplusplus
 }
