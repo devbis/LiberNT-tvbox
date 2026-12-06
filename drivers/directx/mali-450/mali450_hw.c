@@ -48,6 +48,123 @@ M450CruWrite(_In_ PUCHAR Cru, _In_ ULONG Offset, _In_ ULONG Bits, _In_ ULONG Val
     WRITE_REGISTER_ULONG((PULONG)(Cru + Offset), (Bits << 16) | (Value & Bits));
 }
 
+/*
+ * Changes aclk_gpu_pre at run time (GPU idle, caller holds the fence lock). The divider goes to /4 first, then the
+ * source changes, then the final divider is set, so the clock never jumps from one source straight to a fast rate.
+ */
+NTSTATUS
+M450SetGpuClock(_Inout_ PM450_HW Hw, _In_ ULONG Mux, _In_ ULONG Div, _Out_ PULONG Before, _Out_ PULONG After)
+{
+    if (Hw->Cru == NULL)
+        return STATUS_DEVICE_NOT_READY;
+    *Before = READ_REGISTER_ULONG((PULONG)(Hw->Cru + 0x1B0));
+    *After = *Before;
+    if (Div > 31 || (Mux > 3 && Mux != 0xFFFFFFFFUL))
+        return STATUS_INVALID_PARAMETER;   /* also the way to just read the register */
+    M450CruWrite(Hw->Cru, 0x1B0, 0x1F, 3);
+    KeStallExecutionProcessor(20);
+    if (Mux != 0xFFFFFFFFUL)
+    {
+        M450CruWrite(Hw->Cru, 0x1B0, 0xC0, Mux << 6);
+        KeStallExecutionProcessor(20);
+    }
+    M450CruWrite(Hw->Cru, 0x1B0, 0x1F, Div);
+    KeStallExecutionProcessor(20);
+    *After = READ_REGISTER_ULONG((PULONG)(Hw->Cru + 0x1B0));
+    return STATUS_SUCCESS;
+}
+
+/*
+ * Moves CPLL from 594 to 1188 MHz without changing the rate of anything that runs from it: 1188 is exactly twice 594,
+ * so every CPLL user keeps its rate when its divider is doubled, and CPLL/3 (396 MHz) or CPLL/4 (297 MHz) is then
+ * available to the GPU (the Android kernel of this board gets 400 MHz from a 1200 MHz CPLL the same way). The table
+ * lists the clocks whose mux can select CPLL (CLKSEL_CON index, mux shift/width, the mux value meaning CPLL, divider
+ * shift/width), taken from the Linux clk-rk3328 driver. The SD card runs from xin24m and the eMMC from GPLL, so
+ * storage is not touched; the display blinks while the PLL relocks. Nothing is written unless every divider fits.
+ */
+static const struct
+{
+    UCHAR Con, MuxShift, MuxWidth, CpllVal, DivShift, DivWidth;
+} M450CpllUsers[] = {
+    { 21, 15, 1, 0, 8, 5 },   /* clk_tsp */
+    {  6, 15, 1, 0, 0, 7 },   /* clk_i2s0_div */
+    {  8, 15, 1, 0, 0, 7 },   /* clk_i2s1_div */
+    { 10, 15, 1, 0, 0, 7 },   /* clk_i2s2_div */
+    { 12, 15, 1, 0, 0, 7 },   /* clk_spdif_div */
+    { 14, 12, 2, 0, 0, 7 },   /* clk_uart0_div */
+    { 16, 12, 2, 0, 0, 7 },   /* clk_uart1_div */
+    { 18, 12, 2, 0, 0, 7 },   /* clk_uart2_div */
+    { 34,  7, 1, 0, 0, 7 },   /* clk_i2c0 */
+    { 34, 15, 1, 0, 8, 7 },   /* clk_i2c1 */
+    { 35,  7, 1, 0, 0, 7 },   /* clk_i2c2 */
+    { 35, 15, 1, 0, 8, 7 },   /* clk_i2c3 */
+    { 24,  7, 1, 0, 0, 7 },   /* clk_spi */
+    { 24, 15, 1, 0, 8, 7 },   /* clk_pwm */
+    { 52,  6, 2, 0, 0, 6 },   /* clk_wifi */
+    { 48,  6, 2, 0, 0, 5 },   /* aclk_rkvdec_pre */
+    { 51,  6, 2, 0, 0, 5 },   /* aclk_rkvenc */
+    { 51, 14, 2, 0, 8, 5 },   /* sclk_venc_core */
+    { 52, 14, 2, 0, 8, 5 },   /* sclk_venc_dsp */
+    { 37,  6, 2, 0, 0, 5 },   /* aclk_vio_pre */
+    { 39,  6, 2, 0, 0, 5 },   /* aclk_vop_pre */
+    { 40,  0, 1, 1, 8, 8 },   /* dclk_lcdc_src */
+    { 31,  8, 2, 0, 0, 8 },   /* clk_sdio */
+    { 45,  7, 1, 0, 0, 7 },   /* clk_ref_usb3otg_src */
+    { 27,  7, 1, 0, 0, 5 },   /* clk_mac2io_src */
+    { 27, 15, 1, 0, 8, 5 },   /* clk_mac2io_out */
+    { 26,  7, 1, 0, 0, 5 },   /* clk_mac2phy_src */
+};
+
+NTSTATUS
+M450CpllScale(_Inout_ PM450_HW Hw, _Out_ PULONG After)
+{
+    PUCHAR Cru = Hw->Cru;
+    ULONG Con0, Con1, Fb, Pd1, Ref, Pd2, Pass, Index, Tries;
+
+    if (Cru == NULL)
+        return STATUS_DEVICE_NOT_READY;
+    Con0 = READ_REGISTER_ULONG((PULONG)(Cru + 0x40));
+    Con1 = READ_REGISTER_ULONG((PULONG)(Cru + 0x44));
+    Fb = Con0 & 0xFFF;
+    Pd1 = (Con0 >> 12) & 7;
+    Ref = Con1 & 0x3F;
+    Pd2 = (Con1 >> 6) & 7;
+    *After = Con0;
+    if (Pd1 == 1 && Fb == 99 && Ref == 2 && Pd2 == 1)
+        return STATUS_SUCCESS;                                  /* already 1188 MHz */
+    if (Fb != 99 || Pd1 != 2 || Ref != 2 || Pd2 != 1)
+        return STATUS_NOT_SUPPORTED;                            /* not the 594 MHz this table was made for */
+
+    for (Pass = 0; Pass < 2; ++Pass)                            /* pass 0 only checks, pass 1 writes */
+    {
+        for (Index = 0; Index < ARRAYSIZE(M450CpllUsers); ++Index)
+        {
+            ULONG MuxMask = (1UL << M450CpllUsers[Index].MuxWidth) - 1;
+            ULONG DivMask = (1UL << M450CpllUsers[Index].DivWidth) - 1;
+            ULONG Reg = READ_REGISTER_ULONG((PULONG)(Cru + 0x100 + 4UL * M450CpllUsers[Index].Con));
+            ULONG Div;
+
+            if (((Reg >> M450CpllUsers[Index].MuxShift) & MuxMask) != M450CpllUsers[Index].CpllVal)
+                continue;
+            Div = (Reg >> M450CpllUsers[Index].DivShift) & DivMask;
+            if ((Div + 1) * 2 - 1 > DivMask)
+                return STATUS_INVALID_PARAMETER;                /* would not fit, nothing was changed */
+            if (Pass != 0)
+                M450CruWrite(Cru, 0x100 + 4UL * M450CpllUsers[Index].Con, DivMask << M450CpllUsers[Index].DivShift,
+                             (((Div + 1) * 2 - 1) & DivMask) << M450CpllUsers[Index].DivShift);
+        }
+    }
+
+    /* The users run at half speed now. Slow mode (24 MHz) while the post divider of CPLL changes, then normal mode. */
+    M450CruWrite(Cru, 0x80, 1UL << 8, 0);                       /* MODE_CON: CPLL slow */
+    M450CruWrite(Cru, 0x40, 7UL << 12, 1UL << 12);              /* POSTDIV1 = 1 */
+    for (Tries = 0; Tries < 2000 && !(READ_REGISTER_ULONG((PULONG)(Cru + 0x44)) & (1UL << 10)); ++Tries)
+        KeStallExecutionProcessor(1);
+    M450CruWrite(Cru, 0x80, 1UL << 8, 1UL << 8);                /* MODE_CON: CPLL normal */
+    *After = READ_REGISTER_ULONG((PULONG)(Cru + 0x40));
+    return Tries < 2000 ? STATUS_SUCCESS : STATUS_IO_TIMEOUT;
+}
+
 static NTSTATUS
 M450SocPowerUp(_Inout_ PM450_HW Hw)
 {
@@ -60,6 +177,22 @@ M450SocPowerUp(_Inout_ PM450_HW Hw)
     if (Hw->Cru == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
 
+    /* Clock facts for the log: aclk_gpu_pre = CLKSEL_CON44 (mux [9:8] cpll/gpll/hdmiphy/usb480m, div [4:0]); PLL CON0..2 at 0x40 (CPLL) and 0x60 (GPLL). */
+    DPRINT1("MALI-450: CRU clksel44 %08lx gate18 %08lx cpll %08lx %08lx %08lx gpll %08lx %08lx %08lx\n",
+            READ_REGISTER_ULONG((PULONG)(Hw->Cru + 0x1B0)), READ_REGISTER_ULONG((PULONG)(Hw->Cru + 0x248)),
+            READ_REGISTER_ULONG((PULONG)(Hw->Cru + 0x40)), READ_REGISTER_ULONG((PULONG)(Hw->Cru + 0x44)),
+            READ_REGISTER_ULONG((PULONG)(Hw->Cru + 0x48)), READ_REGISTER_ULONG((PULONG)(Hw->Cru + 0x60)),
+            READ_REGISTER_ULONG((PULONG)(Hw->Cru + 0x64)), READ_REGISTER_ULONG((PULONG)(Hw->Cru + 0x68)));
+    /*
+     * U-Boot leaves aclk_gpu_pre at PLL/3 (about 198 MHz). The PLLs (CPLL 594, GPLL 576) feed other blocks, so only the
+     * divider is lowered here: PLL/2 is about 297 MHz, inside the 300 MHz operating point mainline lists for this GPU.
+     * Only the firmware default is replaced; any other divider was chosen by somebody else and is left alone.
+     */
+    if ((READ_REGISTER_ULONG((PULONG)(Hw->Cru + 0x1B0)) & 0x1F) == 2)
+    {
+        M450CruWrite(Hw->Cru, 0x1B0, 0x1F, 1);
+        DPRINT1("MALI-450: aclk_gpu_pre divider 2 -> 1, clksel44 now %08lx\n", READ_REGISTER_ULONG((PULONG)(Hw->Cru + 0x1B0)));
+    }
     /* TODO: INFO_NEEDED: PD_GPU idle request through the PMU/GRF, aclk_gpu_pre mux/divider and GPLL rate are left as firmware set them. */
     M450CruWrite(Hw->Cru, M450_SOC_CLKGATE_PRE, M450_SOC_CLKGATE_PRE_BIT, 0);
     M450CruWrite(Hw->Cru, M450_SOC_CLKGATE_GPU, M450_SOC_CLKGATE_GPU_BITS, 0);

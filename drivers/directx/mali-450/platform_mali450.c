@@ -21,6 +21,9 @@
 #define MALI450_MIN_SLAB_SIZE       (128UL * 1024UL * 1024UL)
 #define MALI450_SURFACE_COUNT       4UL
 
+/* A flip completes after one full frame (60 Hz is 16.7 ms), so the buffer scanned out before is free again. */
+#define MALI450_FLIP_WAIT_100NS     (2LL * 10000LL)
+
 /* Used when the node has no usable interrupt-names; mainline rk3328 describes two. */
 #define MALI450_DEFAULT_PP_COUNT    2UL
 
@@ -50,7 +53,10 @@ typedef struct _MALI450_CONTEXT
     ULONG RegistersSize;
     M450_HW Hw;
     M450_PGT Pgt;
+    struct { ULONGLONG GpuVa, Physical, Size; ULONG Flags; BOOLEAN Valid; } MapCache[M450_MAX_MAPPINGS + 8];
     M450_EVENTS Accumulated;
+    LARGE_INTEGER RunStartQpc, LastEndQpc, QpcFreq;
+    ULONGLONG StatGpTicks, StatGpJobs, StatPpTicks, StatPpJobs, StatFlips, StatGapTicks, StatGapSamples;
     PSOFTGPU_DEVICE Device;
     NTSTATUS InitStatus;
     BOOLEAN HwReady;
@@ -67,6 +73,16 @@ typedef struct _MALI450_CONTEXT
     volatile LONG DpcCalls;
     PKINTERRUPT ExtraInterrupts[M450_MAX_IRQS];
     ULONG ExtraInterruptCount;
+    /* Scanout flip through the VOP (see M450_KIND_FLIP). All fields are guarded by the device FenceLock. */
+    PUCHAR Vop;
+    BOOLEAN FlipActive;
+    ULONG FlipSavedMst;
+    ULONG FlipSavedVir;
+    ULONGLONG FlipOwner;
+    BOOLEAN OverlayActive;
+    ULONGLONG OverlayOwner;
+    KTIMER FlipTimer;
+    KDPC FlipDpc;
     KTIMER Watchdog;
     KDPC WatchdogDpc;
     WORK_QUEUE_ITEM ResetItem;
@@ -200,16 +216,77 @@ static NTSTATUS
 Mali450StartEntry(_Inout_ PMALI450_CONTEXT Context, _In_ const M450_DMA_PACKET *Packet)
 {
     NTSTATUS Status;
-    ULONG Index;
+    ULONG Index, Pass;
 
-    M450PgtReset(&Context->Pgt);
-    for (Index = 0; Index < Packet->MappingCount; ++Index)
+    /*
+     * The page table is persistent: building it costs milliseconds (uncached memory, thousands of entries) and the
+     * same buffers appear in nearly every job. A region that is already mapped as requested is left alone; one that
+     * changed is unmapped and mapped again. Any failure falls back to a full rebuild.
+     */
+    for (Pass = 0; Pass < 2; ++Pass)
     {
-        const M450_DMA_MAPPING *Mapping = &Packet->Mappings[Index];
+        BOOLEAN Failed = FALSE;
 
-        Status = M450PgtMap(&Context->Pgt, Mapping->GpuVa, Mapping->Physical, Mapping->Size, Mapping->Flags);
-        if (!NT_SUCCESS(Status))
-            return Status;
+        if (Pass == 1)
+        {
+            M450PgtReset(&Context->Pgt);
+            RtlZeroMemory(Context->MapCache, sizeof(Context->MapCache));
+        }
+        for (Index = 0; Index < Packet->MappingCount && !Failed; ++Index)
+        {
+            const M450_DMA_MAPPING *Mapping = &Packet->Mappings[Index];
+            ULONG Slot, Free = ARRAYSIZE(Context->MapCache);
+            BOOLEAN Hit = FALSE;
+
+            for (Slot = 0; Slot < ARRAYSIZE(Context->MapCache); ++Slot)
+            {
+                if (!Context->MapCache[Slot].Valid)
+                {
+                    if (Free == ARRAYSIZE(Context->MapCache))
+                        Free = Slot;
+                    continue;
+                }
+                if (Context->MapCache[Slot].GpuVa == Mapping->GpuVa && Context->MapCache[Slot].Physical == Mapping->Physical &&
+                    Context->MapCache[Slot].Size == Mapping->Size &&
+                    (Context->MapCache[Slot].Flags & Mapping->Flags) == Mapping->Flags)
+                {
+                    Hit = TRUE;
+                    break;
+                }
+                if (Mapping->GpuVa < Context->MapCache[Slot].GpuVa + Context->MapCache[Slot].Size &&
+                    Context->MapCache[Slot].GpuVa < Mapping->GpuVa + Mapping->Size)
+                {
+                    M450PgtUnmap(&Context->Pgt, Context->MapCache[Slot].GpuVa, Context->MapCache[Slot].Size);
+                    Context->MapCache[Slot].Valid = FALSE;
+                    if (Free == ARRAYSIZE(Context->MapCache))
+                        Free = Slot;
+                }
+            }
+            if (Hit)
+                continue;
+            if (Free == ARRAYSIZE(Context->MapCache))
+            {
+                Failed = TRUE;
+                break;
+            }
+            Status = M450PgtMap(&Context->Pgt, Mapping->GpuVa, Mapping->Physical, Mapping->Size, Mapping->Flags);
+            if (!NT_SUCCESS(Status))
+            {
+                if (Pass == 1)
+                    return Status;
+                Failed = TRUE;
+                break;
+            }
+            Context->MapCache[Free].GpuVa = Mapping->GpuVa;
+            Context->MapCache[Free].Physical = Mapping->Physical;
+            Context->MapCache[Free].Size = Mapping->Size;
+            Context->MapCache[Free].Flags = Mapping->Flags;
+            Context->MapCache[Free].Valid = TRUE;
+        }
+        if (!Failed)
+            break;
+        if (Pass == 1)
+            return STATUS_INSUFFICIENT_RESOURCES;
     }
     KeMemoryBarrier();
     RtlZeroMemory(&Context->Accumulated, sizeof(Context->Accumulated));
@@ -222,6 +299,23 @@ Mali450FinishRunning(_Inout_ PMALI450_CONTEXT Context, _In_ NTSTATUS Result)
     PMALI450_RING_ENTRY Entry = &Context->Ring[Context->Running % MALI450_RING_SIZE];
 
     ASSERT(Context->HasRunning && Entry->State == Mali450EntryRunning);
+    {
+        LARGE_INTEGER Now = KeQueryPerformanceCounter(NULL);
+
+        if (Entry->Packet.Job.Kind == M450_KIND_GP)
+        {
+            Context->StatGpTicks += (ULONGLONG)(Now.QuadPart - Context->RunStartQpc.QuadPart);
+            Context->StatGpJobs++;
+        }
+        else if (Entry->Packet.Job.Kind == M450_KIND_PP)
+        {
+            Context->StatPpTicks += (ULONGLONG)(Now.QuadPart - Context->RunStartQpc.QuadPart);
+            Context->StatPpJobs++;
+        }
+        else
+            Context->StatFlips++;
+        Context->LastEndQpc = Now;
+    }
     Entry->State = Mali450EntryDone;
     Entry->Result = Result;
     Context->HasRunning = FALSE;
@@ -244,6 +338,130 @@ Mali450AccumulateEvents(_Inout_ PMALI450_CONTEXT Context)
     }
 }
 
+#define VOP_READ(Context, Off)  READ_REGISTER_ULONG((PULONG)((Context)->Vop + (Off)))
+#define VOP_WRITE(Context, Off, Value) WRITE_REGISTER_ULONG((PULONG)((Context)->Vop + (Off)), (Value))
+
+/* Show the desktop framebuffer again. Called with FenceLock held. */
+static VOID
+Mali450RestoreScanoutLocked(_Inout_ PMALI450_CONTEXT Context)
+{
+    if (!Context->FlipActive || Context->Vop == NULL)
+        return;
+    VOP_WRITE(Context, M450_VOP_WIN0_VIR, Context->FlipSavedVir);
+    VOP_WRITE(Context, M450_VOP_WIN0_MST, Context->FlipSavedMst);
+    VOP_WRITE(Context, M450_VOP_CFG_DONE, 1);
+    Context->FlipActive = FALSE;
+    Context->FlipOwner = 0;
+    DPRINT1("MALI-450: scanout back to the desktop (mst %08lx)\n", Context->FlipSavedMst);
+}
+
+static VOID
+Mali450OverlayOffLocked(_Inout_ PMALI450_CONTEXT Context)
+{
+    if (!Context->OverlayActive || Context->Vop == NULL)
+        return;
+    VOP_WRITE(Context, M450_VOP_WIN1_CTRL0, VOP_READ(Context, M450_VOP_WIN1_CTRL0) & ~M450_VOP_WIN0_EN);
+    VOP_WRITE(Context, M450_VOP_CFG_DONE, 1);
+    Context->OverlayActive = FALSE;
+    Context->OverlayOwner = 0;
+    DPRINT1("MALI-450: overlay off\n");
+}
+
+/* Called with FenceLock held. Returns TRUE when a frame has to pass before the job may complete. */
+static NTSTATUS
+Mali450StartFlip(_Inout_ PMALI450_CONTEXT Context, _In_ const M450_DMA_PACKET *Packet, _Out_ PBOOLEAN WaitForFrame)
+{
+    ULONG Pitch = Packet->Job.GpFrame[0];
+    ULONG Width = Packet->Job.GpFrame[1];
+    ULONG Height = Packet->Job.GpFrame[2];
+    ULONG Act, Vir;
+    ULONGLONG Physical;
+
+    *WaitForFrame = FALSE;
+    if (Context->Vop == NULL)
+        return STATUS_NOT_SUPPORTED;
+    if ((Packet->Job.Flags & (M450_FLIP_FLAG_RESTORE | M450_FLIP_FLAG_OVERLAY)) == (M450_FLIP_FLAG_RESTORE | M450_FLIP_FLAG_OVERLAY))
+    {
+        Mali450OverlayOffLocked(Context);
+        return STATUS_SUCCESS;
+    }
+    if (Packet->Job.Flags & M450_FLIP_FLAG_RESTORE)
+    {
+        Mali450RestoreScanoutLocked(Context);
+        return STATUS_SUCCESS;
+    }
+    if (Packet->Job.Flags & M450_FLIP_FLAG_OVERLAY)
+    {
+        ULONG DeskAct, DeskSt, Ctrl;
+        ULONG X = Packet->Job.GpFrame[3], Y = Packet->Job.GpFrame[4];
+
+        if (Packet->MappingCount != 1 || Pitch == 0 || Width == 0 || Height == 0 || Width > 4096 || Height > 4096 ||
+            Pitch < Width * 4UL || Packet->Mappings[0].Size < (ULONGLONG)Pitch * Height || X > 4096 || Y > 4096)
+        {
+            return STATUS_INVALID_PARAMETER;
+        }
+        Physical = Packet->Mappings[0].Physical;
+        if ((Physical & 3) != 0 || Physical + (ULONGLONG)Pitch * Height > 0x100000000ULL)
+            return STATUS_INVALID_ADDRESS;
+        if (!(VOP_READ(Context, M450_VOP_WIN0_CTRL0) & M450_VOP_WIN0_EN))
+            return STATUS_NOT_SUPPORTED;
+        DeskAct = VOP_READ(Context, M450_VOP_WIN0_ACT);
+        if (X + Width > (DeskAct & 0x1FFF) + 1 || Y + Height > ((DeskAct >> 16) & 0x1FFF) + 1)
+            return STATUS_INVALID_PARAMETER;   /* the window has to lie inside the desktop */
+        DeskSt = VOP_READ(Context, M450_VOP_WIN0_DSP_ST);
+        VOP_WRITE(Context, M450_VOP_WIN1_CTRL2, 0x43);        /* its own channel, firmware left the one of win0 (0x21) */
+        VOP_WRITE(Context, M450_VOP_WIN1_SRC_ALPHA, 0);        /* opaque, no blending */
+        VOP_WRITE(Context, M450_VOP_WIN1_VIR, Pitch / 4);
+        VOP_WRITE(Context, M450_VOP_WIN1_MST, (ULONG)Physical);
+        VOP_WRITE(Context, M450_VOP_WIN1_ACT, ((Height - 1) << 16) | (Width - 1));
+        VOP_WRITE(Context, M450_VOP_WIN1_DSP_INFO, ((Height - 1) << 16) | (Width - 1));
+        VOP_WRITE(Context, M450_VOP_WIN1_DSP_ST, (((DeskSt >> 16) + Y) << 16) | ((DeskSt & 0xFFFF) + X));
+        /* Line buffer mode, bits 7:5 (as rk3328display sets it for WIN0): RGB 3840x2, 2560x4, 1920x5 or 1280x8 by width. */
+        {
+            ULONG Lb = Width > 2560 ? 2 : (Width > 1920 ? 3 : (Width > 1280 ? 4 : 5));
+
+            Ctrl = VOP_READ(Context, M450_VOP_WIN1_CTRL0);
+            VOP_WRITE(Context, M450_VOP_WIN1_CTRL0, (Ctrl & ~((7UL << 5) | 0xEUL)) | (Lb << 5) | M450_VOP_WIN0_EN);   /* format 0: XRGB8888 */
+        }
+        VOP_WRITE(Context, M450_VOP_CFG_DONE, 1);
+        if (!Context->OverlayActive)
+            DPRINT1("MALI-450: overlay on WIN1 %lux%lu at %lu,%lu pitch %lu (win0 st %08lx)\n", Width, Height, X, Y, Pitch, DeskSt);
+        Context->OverlayActive = TRUE;
+        Context->OverlayOwner = Packet->Owner;
+        return STATUS_SUCCESS;   /* no frame wait: the buffer is stable for the next frame */
+    }
+    if (Packet->MappingCount != 1 || Pitch == 0 || Width == 0 || Height == 0 || Pitch < Width * 4UL ||
+        Packet->Mappings[0].Size < (ULONGLONG)Pitch * Height)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+    Physical = Packet->Mappings[0].Physical;
+    if ((Physical & 3) != 0 || Physical + (ULONGLONG)Pitch * Height > 0x100000000ULL)
+        return STATUS_INVALID_ADDRESS;
+
+    /* Only flip to a buffer of exactly the size and pitch the desktop scans out now. */
+    if (!(VOP_READ(Context, M450_VOP_WIN0_CTRL0) & M450_VOP_WIN0_EN))
+        return STATUS_NOT_SUPPORTED;
+    Act = VOP_READ(Context, M450_VOP_WIN0_ACT);
+    Vir = VOP_READ(Context, M450_VOP_WIN0_VIR);
+    if (((Act & 0x1FFF) + 1) != Width || (((Act >> 16) & 0x1FFF) + 1) != Height || (Vir & 0x3FFF) != Pitch / 4)
+        return STATUS_NOT_SUPPORTED;
+    if (!Context->FlipActive)
+    {
+        Context->FlipSavedMst = VOP_READ(Context, M450_VOP_WIN0_MST);
+        Context->FlipSavedVir = Vir;
+        DPRINT1("MALI-450: scanout flip starts (desktop mst %08lx), %lux%lu pitch %lu\n", Context->FlipSavedMst, Width,
+                Height, Pitch);
+    }
+    VOP_WRITE(Context, M450_VOP_WIN0_MST, (ULONG)Physical);
+    VOP_WRITE(Context, M450_VOP_CFG_DONE, 1);
+    Context->FlipActive = TRUE;
+    Context->FlipOwner = Packet->Owner;
+    /* No hold: the system timer is too coarse for a short wait and the rotating buffers do not need one. */
+    *WaitForFrame = FALSE;
+    return STATUS_SUCCESS;
+}
+
 /* Called with FenceLock held. */
 static VOID
 Mali450ProcessLocked(_Inout_ PSOFTGPU_DEVICE Device)
@@ -262,7 +480,12 @@ Mali450ProcessLocked(_Inout_ PSOFTGPU_DEVICE Device)
     if (Context->HasRunning)
     {
         Entry = &Context->Ring[Context->Running % MALI450_RING_SIZE];
-        if (M450HwJobFinished(&Context->Hw, &Context->Accumulated, &Failed))
+        if (Entry->Packet.Job.Kind == M450_KIND_FLIP)
+        {
+            if (KeQueryInterruptTime() - Entry->StartTime >= MALI450_FLIP_WAIT_100NS)
+                Mali450FinishRunning(Context, STATUS_SUCCESS);
+        }
+        else if (M450HwJobFinished(&Context->Hw, &Context->Accumulated, &Failed))
         {
             if (Failed)
             {
@@ -318,9 +541,41 @@ Mali450ProcessLocked(_Inout_ PSOFTGPU_DEVICE Device)
             Entry->Result = STATUS_DEVICE_NOT_READY;
             continue;
         }
+        if (Entry->Packet.Job.Kind == M450_KIND_FLIP)
+        {
+            BOOLEAN Wait;
+
+            Result = Mali450StartFlip(Context, &Entry->Packet, &Wait);
+            if (!NT_SUCCESS(Result) || !Wait)
+            {
+                /* A refused or immediate flip needs no hardware: complete it and go on with the next entry. */
+                Entry->State = Mali450EntryDone;
+                Entry->Result = Result;
+                Mali450ProcessLocked(Device);   /* retire it and start whatever follows */
+                return;
+            }
+            Entry->State = Mali450EntryRunning;
+            Entry->StartTime = KeQueryInterruptTime();
+            Context->Running = Index;
+            Context->HasRunning = TRUE;
+            {
+                LARGE_INTEGER Due;
+
+                Due.QuadPart = -MALI450_FLIP_WAIT_100NS;
+                KeSetTimer(&Context->FlipTimer, Due, &Context->FlipDpc);
+            }
+            break;
+        }
         Result = Mali450StartEntry(Context, &Entry->Packet);
         if (NT_SUCCESS(Result))
         {
+            Context->RunStartQpc = KeQueryPerformanceCounter(&Context->QpcFreq);
+            if (Context->LastEndQpc.QuadPart != 0 &&
+                (ULONGLONG)(Context->RunStartQpc.QuadPart - Context->LastEndQpc.QuadPart) < Context->QpcFreq.QuadPart / 20)
+            {
+                Context->StatGapTicks += (ULONGLONG)(Context->RunStartQpc.QuadPart - Context->LastEndQpc.QuadPart);
+                Context->StatGapSamples++;
+            }
             Entry->State = Mali450EntryRunning;
             Entry->StartTime = KeQueryInterruptTime();
             Context->Running = Index;
@@ -370,11 +625,22 @@ Mali450Release(_In_ PMALI450_CONTEXT Context)
     if (Context->Device != NULL)
     {
         KeCancelTimer(&Context->Watchdog);
+        KeCancelTimer(&Context->FlipTimer);
         KeFlushQueuedDpcs();
+        if (Context->FlipActive)
+        {
+            KIRQL OldIrql;
+
+            KeAcquireSpinLock(&Context->Device->FenceLock, &OldIrql);
+            Mali450RestoreScanoutLocked(Context);
+            KeReleaseSpinLock(&Context->Device->FenceLock, OldIrql);
+        }
         KeWaitForSingleObject(&Context->ResetIdle, Executive, KernelMode, FALSE, NULL);
     }
     while (Context->ExtraInterruptCount != 0)
         IoDisconnectInterrupt(Context->ExtraInterrupts[--Context->ExtraInterruptCount]);
+    if (Context->Vop != NULL)
+        MmUnmapIoSpace(Context->Vop, M450_VOP_LENGTH);
     M450HwStop(&Context->Hw);
     M450PgtDestroy(&Context->Pgt);
     FdtDriverClose(&Context->Tree);
@@ -499,6 +765,8 @@ Mali450ConnectExtraInterrupts(
     DPRINT1("MALI-450: %lu extra interrupt lines connected\n", Context->ExtraInterruptCount);
 }
 
+static VOID NTAPI Mali450HighClockThread(_In_ PVOID Parameter);
+
 static PMALI450_CONTEXT
 Mali450CreateContext(_In_ PSOFTGPU_DEVICE Device, _In_ PDEVICE_OBJECT Pdo)
 {
@@ -529,6 +797,14 @@ Mali450CreateContext(_In_ PSOFTGPU_DEVICE Device, _In_ PDEVICE_OBJECT Pdo)
     KeInitializeEvent(&Context->ResetIdle, NotificationEvent, TRUE);
     KeInitializeTimerEx(&Context->Watchdog, SynchronizationTimer);
     KeInitializeDpc(&Context->WatchdogDpc, Mali450WatchdogDpc, Device);
+    KeInitializeTimer(&Context->FlipTimer);
+    KeInitializeDpc(&Context->FlipDpc, Mali450WatchdogDpc, Device);
+    {
+        PHYSICAL_ADDRESS VopBase;
+
+        VopBase.QuadPart = M450_VOP_BASE;
+        Context->Vop = MmMapIoSpace(VopBase, M450_VOP_LENGTH, MmNonCached);
+    }
 
     Context->InitStatus = M450PgtInitialize(&Context->Pgt, M450_PGT_POOL_PAGES);
     if (NT_SUCCESS(Context->InitStatus))
@@ -539,6 +815,13 @@ Mali450CreateContext(_In_ PSOFTGPU_DEVICE Device, _In_ PDEVICE_OBJECT Pdo)
     Context->HwReady = NT_SUCCESS(Context->InitStatus);
     if (!Context->HwReady)
         DPRINT1("MALI-450: hardware unavailable 0x%08lx, display only\n", Context->InitStatus);
+    else
+    {
+        HANDLE ClockThread;
+
+        if (NT_SUCCESS(PsCreateSystemThread(&ClockThread, THREAD_ALL_ACCESS, NULL, NULL, NULL, Mali450HighClockThread, Device)))
+            ZwClose(ClockThread);
+    }
 
     DueTime.QuadPart = -(LONGLONG)MALI450_WATCHDOG_PERIOD_MS * 10000;
     KeSetTimerEx(&Context->Watchdog, DueTime, MALI450_WATCHDOG_PERIOD_MS, &Context->WatchdogDpc);
@@ -576,7 +859,9 @@ Mali450BuildPacket(
     Required = FIELD_OFFSET(M450_SUBMIT, Mappings) + Submit->MappingCount * sizeof(M450_SUBMIT_MAPPING);
     if (Submit->Size < Required || Submit->Size > Render->CommandLength)
         return STATUS_INVALID_PARAMETER;
-    if ((Submit->Job.Kind != M450_KIND_GP && Submit->Job.Kind != M450_KIND_PP) ||
+    if ((Submit->Job.Kind != M450_KIND_GP && Submit->Job.Kind != M450_KIND_PP && Submit->Job.Kind != M450_KIND_FLIP) ||
+        (Submit->Job.Kind == M450_KIND_FLIP &&
+         (Submit->MappingCount != 1 || (Submit->Job.Flags & ~(M450_FLIP_FLAG_RESTORE | M450_FLIP_FLAG_OVERLAY)) != 0)) ||
         (Submit->Job.Kind == M450_KIND_PP &&
          (Submit->Job.PpCount == 0 || Submit->Job.PpCount > Context->Hw.PpCount)) ||
         (Submit->Job.Kind == M450_KIND_GP &&
@@ -592,6 +877,7 @@ Mali450BuildPacket(
 
     Packet->Magic = M450_DMA_PACKET_MAGIC;
     Packet->Size = sizeof(*Packet);
+    Packet->Owner = (ULONGLONG)(ULONG_PTR)KmdDevice;
     Packet->MappingCount = Submit->MappingCount;
     Packet->Job = Submit->Job;
 
@@ -709,6 +995,83 @@ Mali450AttemptClearThread(_In_ PVOID Context)
         ZwClose(Key);
         DPRINT1("MALI-450: survived %d s, attempt flag cleared\n", MALI450_ATTEMPT_CLEAR_SECONDS);
     }
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+/*
+ * GPU clock boost. U-Boot leaves the GPU at 288 MHz (GPLL/2); the Android kernel of this board runs it up to 400 MHz from a
+ * 1200 MHz CPLL. Thirty seconds after the adapter started (Wi-Fi and the display are up by then) CPLL is moved from 594
+ * to 1188 MHz with every user's rate kept (M450CpllScale) and the GPU is set to CPLL/3 = 396 MHz. For shader-bound
+ * scenes this is about +30% (the fixed memory part of a frame does not change).
+ *
+ * The voltage of this clock is not known on this board, so a hang is possible: ClockAttempt is set before the change
+ * and cleared 60 s later; if it is still set on the next boot, that boot died and HighClockOff is set, which keeps the
+ * GPU at 288 MHz until the value is deleted (reg delete ...\Services\mali_450 /v HighClockOff). HighClockOff=1 set by
+ * hand disables the boost.
+ */
+static VOID
+NTAPI
+Mali450HighClockThread(_In_ PVOID Parameter)
+{
+    PSOFTGPU_DEVICE Device = Parameter;
+    LARGE_INTEGER Delay;
+    HANDLE Key;
+    ULONG Try;
+    BOOLEAN Done = FALSE;
+
+    Delay.QuadPart = -10000000LL * 30;
+    KeDelayExecutionThread(KernelMode, FALSE, &Delay);
+    if (!NT_SUCCESS(Mali450ServiceKeyOpen(&Key)))
+        PsTerminateSystemThread(STATUS_SUCCESS);
+    if (Mali450ReadFlag(Key, L"HighClockOff") != 0)
+    {
+        ZwClose(Key);
+        PsTerminateSystemThread(STATUS_SUCCESS);
+    }
+    if (Mali450ReadFlag(Key, L"ClockAttempt") != 0)
+    {
+        DPRINT1("MALI-450: the previous GPU clock boost did not survive; keeping 288 MHz (HighClockOff set)\n");
+        Mali450WriteFlag(Key, L"HighClockOff", 1);
+        Mali450WriteFlag(Key, L"ClockAttempt", 0);
+        ZwClose(Key);
+        PsTerminateSystemThread(STATUS_SUCCESS);
+    }
+    Mali450WriteFlag(Key, L"ClockAttempt", 1);
+
+    Delay.QuadPart = -10000000LL;
+    for (Try = 0; Try < 60 && !Done; ++Try)
+    {
+        PMALI450_CONTEXT Context;
+        KIRQL OldIrql;
+
+        KeAcquireSpinLock(&Device->FenceLock, &OldIrql);
+        Context = Device->PlatformContext;
+        if (Context != NULL && Context->HwReady && !Device->Stopped && !Context->HasRunning && Context->Head == Context->Tail)
+        {
+            ULONG Before, After;
+            NTSTATUS Status;
+
+            KeReleaseSpinLock(&Device->FenceLock, OldIrql);
+            Status = M450CpllScale(&Context->Hw, &After);
+            DPRINT1("MALI-450: CPLL boost status %08lx, CON0 %08lx\n", (ULONG)Status, After);
+            KeAcquireSpinLock(&Device->FenceLock, &OldIrql);
+            if (NT_SUCCESS(Status) && !Context->HasRunning && Context->Head == Context->Tail)
+            {
+                Status = M450SetGpuClock(&Context->Hw, 0, 2, &Before, &After);   /* CPLL / 3 */
+                DPRINT1("MALI-450: GPU clock %08lx -> %08lx (status %08lx)\n", Before, After, (ULONG)Status);
+            }
+            KeReleaseSpinLock(&Device->FenceLock, OldIrql);
+            Done = TRUE;
+            break;
+        }
+        KeReleaseSpinLock(&Device->FenceLock, OldIrql);
+        KeDelayExecutionThread(KernelMode, FALSE, &Delay);
+    }
+
+    Delay.QuadPart = -10000000LL * MALI450_ATTEMPT_CLEAR_SECONDS;
+    KeDelayExecutionThread(KernelMode, FALSE, &Delay);
+    Mali450WriteFlag(Key, L"ClockAttempt", 0);
+    ZwClose(Key);
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
@@ -1117,6 +1480,92 @@ SoftGpuPlatformEscape(
     PMALI450_CONTEXT Context;
     PM450_ESCAPE_INFO Info;
 
+    if (Device != NULL && Escape != NULL && Escape->pPrivateDriverData != NULL &&
+        Escape->PrivateDriverDataSize >= sizeof(M450_CLOCK_ESCAPE) && !Escape->Flags.DriverKnownEscape &&
+        ((PM450_CLOCK_ESCAPE)Escape->pPrivateDriverData)->Magic == M450_CLOCK_MAGIC)
+    {
+        PM450_CLOCK_ESCAPE Clock = Escape->pPrivateDriverData;
+        KIRQL ClockIrql;
+        NTSTATUS ClockStatus;
+
+        Context = Device->PlatformContext;
+        if (Context == NULL || !Context->HwReady)
+            return STATUS_DEVICE_NOT_READY;
+        if (Clock->Reserved[2] == 2)
+        {
+            /* CPLL 594 -> 1188 MHz (see M450CpllScale); the GPU must be idle, it is not on this PLL anyway. */
+            Clock->Status = M450CpllScale(&Context->Hw, &Clock->Before);
+            Clock->After = READ_REGISTER_ULONG((PULONG)(Context->Hw.Cru + 0x40));
+            DPRINT1("MALI-450: CPLL scale: status %08lx, CPLL CON0 %08lx\n", (ULONG)Clock->Status, Clock->After);
+            return STATUS_SUCCESS;
+        }
+        if (Clock->Reserved[2] == 1)
+        {
+            KIRQL StatIrql;
+
+            KeAcquireSpinLock(&Device->FenceLock, &StatIrql);
+            KeQueryPerformanceCounter(&Context->QpcFreq);
+            Clock->Stats[0] = (ULONGLONG)Context->QpcFreq.QuadPart;
+            Clock->Stats[1] = Context->StatGpTicks;
+            Clock->Stats[2] = Context->StatGpJobs;
+            Clock->Stats[3] = Context->StatPpTicks;
+            Clock->Stats[4] = Context->StatPpJobs;
+            Clock->Stats[5] = Context->StatFlips;
+            Clock->Stats[6] = Context->StatGapTicks;
+            Clock->Stats[7] = Context->StatGapSamples;
+            Context->StatGpTicks = Context->StatGpJobs = Context->StatPpTicks = Context->StatPpJobs = 0;
+            Context->StatFlips = Context->StatGapTicks = Context->StatGapSamples = 0;
+            KeReleaseSpinLock(&Device->FenceLock, StatIrql);
+            Clock->Status = STATUS_SUCCESS;
+            return STATUS_SUCCESS;
+        }
+        if (Clock->Reserved[0] != 0)
+        {
+            /* Read-only CRU peek: Reserved[0] = offset + 1, the value comes back in Reserved[1]. */
+            ULONG Offset = Clock->Reserved[0] - 1;
+
+            if (Clock->Reserved[3] == 2 && (Offset & 3) == 0 && Offset < 0x40)
+            {
+                /* PWM block peek (PWM0 at +0x00 drives vdd_arm, PWM1 at +0x10 vdd_log); read only. */
+                PHYSICAL_ADDRESS PwmBase;
+                PUCHAR Pwm;
+
+                PwmBase.QuadPart = 0xFF1B0000ULL;
+                Pwm = MmMapIoSpace(PwmBase, 0x40, MmNonCached);
+                if (Pwm != NULL)
+                {
+                    Clock->Reserved[1] = READ_REGISTER_ULONG((PULONG)(Pwm + Offset));
+                    MmUnmapIoSpace(Pwm, 0x40);
+                    Clock->Status = STATUS_SUCCESS;
+                }
+                else
+                    Clock->Status = STATUS_INSUFFICIENT_RESOURCES;
+            }
+            else if (Clock->Reserved[3] == 1 && Context->Vop != NULL && (Offset & 3) == 0 && Offset < 0x800)
+            {
+                Clock->Reserved[1] = READ_REGISTER_ULONG((PULONG)(Context->Vop + Offset));   /* VOP peek */
+                Clock->Status = STATUS_SUCCESS;
+            }
+            else if (Clock->Reserved[3] == 0 && Context->Hw.Cru != NULL && (Offset & 3) == 0 && Offset < 0x400)
+            {
+                Clock->Reserved[1] = READ_REGISTER_ULONG((PULONG)(Context->Hw.Cru + Offset));
+                Clock->Status = STATUS_SUCCESS;
+            }
+            else
+                Clock->Status = STATUS_INVALID_PARAMETER;
+            return STATUS_SUCCESS;
+        }
+        KeAcquireSpinLock(&Device->FenceLock, &ClockIrql);
+        if (Context->HasRunning || Context->Head != Context->Tail)
+            ClockStatus = STATUS_DEVICE_BUSY;
+        else
+            ClockStatus = M450SetGpuClock(&Context->Hw, Clock->Mux, Clock->Div, &Clock->Before, &Clock->After);
+        KeReleaseSpinLock(&Device->FenceLock, ClockIrql);
+        Clock->Status = ClockStatus;
+        DPRINT1("MALI-450: GPU clock request mux %lx div %lu: status %08lx, clksel44 %08lx -> %08lx\n", Clock->Mux,
+                Clock->Div, (ULONG)ClockStatus, Clock->Before, Clock->After);
+        return STATUS_SUCCESS;
+    }
     if (Device == NULL || Escape == NULL || Escape->hDevice == NULL || Escape->hContext != NULL ||
         Escape->pPrivateDriverData == NULL || Escape->PrivateDriverDataSize < sizeof(M450_ESCAPE_INFO) ||
         Escape->Flags.DriverKnownEscape)
@@ -1155,7 +1604,21 @@ SoftGpuPlatformEscape(
 VOID
 SoftGpuPlatformDestroyDevice(_Inout_ PSOFTGPU_KMD_DEVICE KmdDevice)
 {
-    UNREFERENCED_PARAMETER(KmdDevice);
+    PSOFTGPU_DEVICE Device;
+    PMALI450_CONTEXT Context;
+    KIRQL OldIrql;
+
+    /* A process that exits while its buffer is on screen must not leave the desktop hidden. */
+    if (KmdDevice == NULL || KmdDevice->Adapter == NULL)
+        return;
+    Device = KmdDevice->Adapter;
+    KeAcquireSpinLock(&Device->FenceLock, &OldIrql);
+    Context = Device->PlatformContext;
+    if (Context != NULL && Context->FlipActive && Context->FlipOwner == (ULONGLONG)(ULONG_PTR)KmdDevice)
+        Mali450RestoreScanoutLocked(Context);
+    if (Context != NULL && Context->OverlayActive && Context->OverlayOwner == (ULONGLONG)(ULONG_PTR)KmdDevice)
+        Mali450OverlayOffLocked(Context);
+    KeReleaseSpinLock(&Device->FenceLock, OldIrql);
 }
 
 NTSTATUS

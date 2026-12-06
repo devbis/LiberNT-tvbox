@@ -91,7 +91,7 @@ If the version probe fails, the driver falls back to display only.
   (mirrors `malikmt`).
 
 ## Enable
-Build option `RK3318_SUPPORT` (arm64, WDDM >= 2000). It is OFF in every profile; there is no rk3318 profile yet.
+Build option `RK3318_SUPPORT` (arm64, WDDM >= 2000); on in the H96 Max V11 profile together with `ENABLE_MESA_LIMA`.
 
 ## Open items (INFO_NEEDED)
 - The user-reported "MP5" is unconfirmed: mainline rk3328 describes Mali-450 MP2. The PP count is the number of contiguous

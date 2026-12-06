@@ -85,3 +85,6 @@ M450HwJobFinished(
     _In_ const M450_HW *Hw,
     _In_ const M450_EVENTS *Events,
     _Out_ PBOOLEAN Failed);
+NTSTATUS M450CpllScale(_Inout_ PM450_HW Hw, _Out_ PULONG After);
+NTSTATUS M450SetGpuClock(_Inout_ PM450_HW Hw, _In_ ULONG Mux, _In_ ULONG Div, _Out_ PULONG Before, _Out_ PULONG After);
+
