@@ -146,3 +146,23 @@
 #define M450_SOC_CLKGATE_GPU_BITS   0x3UL
 #define M450_SOC_SOFTRST            0x318UL
 #define M450_SOC_SOFTRST_GPU_A      (1UL << 6)
+
+/* RK3328 VOP registers used to flip the scanout buffer (see rk3328display for the full mode setup). */
+#define M450_VOP_BASE               0xFF370000ULL
+#define M450_VOP_LENGTH             0x1000UL
+#define M450_VOP_CFG_DONE           0x000UL
+#define M450_VOP_WIN0_CTRL0         0x100UL
+#define M450_VOP_WIN0_VIR           0x10CUL
+#define M450_VOP_WIN0_MST           0x110UL
+#define M450_VOP_WIN0_ACT           0x118UL
+#define M450_VOP_WIN0_EN            0x1UL
+#define M450_VOP_WIN0_DSP_ST        0x120UL
+/* WIN1 repeats the WIN0 register block 0x100 higher. */
+#define M450_VOP_WIN1_CTRL0         0x200UL
+#define M450_VOP_WIN1_VIR           0x20CUL
+#define M450_VOP_WIN1_MST           0x210UL
+#define M450_VOP_WIN1_ACT           0x218UL
+#define M450_VOP_WIN1_DSP_INFO      0x21CUL
+#define M450_VOP_WIN1_DSP_ST        0x220UL
+#define M450_VOP_WIN1_SRC_ALPHA     0x230UL
+#define M450_VOP_WIN1_CTRL2         0x23CUL   /* channel: (n + 1) << 4 | n, win0 uses 1 (0x21), win1 needs 3 (0x43) */

@@ -38,3 +38,29 @@ add_importlibs(m450glcaps opengl32 gdi32 user32 msvcrt kernel32)
 add_executable(m450gdibench m450gdibench.c)
 set_module_type(m450gdibench win32cui)
 add_importlibs(m450gdibench gdi32 user32 msvcrt kernel32)
+
+# Scanout flip test with CPU-filled buffers (red and blue), and restore of the desktop.
+add_executable(m450flipraw m450flipraw.c)
+set_module_type(m450flipraw win32cui)
+target_link_libraries(m450flipraw m450kmt)
+add_importlibs(m450flipraw gdi32 user32 msvcrt kernel32 ntdll)
+add_dependencies(m450flipraw psdk)
+
+# Run-time GPU clock control.
+add_executable(m450clk m450clk.c)
+set_module_type(m450clk win32cui)
+target_link_libraries(m450clk m450kmt)
+add_importlibs(m450clk gdi32 msvcrt kernel32 ntdll)
+add_dependencies(m450clk psdk)
+
+# CPU memory bandwidth benchmark.
+add_executable(m450membench m450membench.c)
+set_module_type(m450membench win32cui)
+add_importlibs(m450membench msvcrt kernel32)
+
+# Display overlay (VOP WIN1) test.
+add_executable(m450ovl m450ovl.c)
+set_module_type(m450ovl win32cui)
+target_link_libraries(m450ovl m450kmt)
+add_importlibs(m450ovl gdi32 user32 msvcrt kernel32 ntdll)
+add_dependencies(m450ovl psdk)

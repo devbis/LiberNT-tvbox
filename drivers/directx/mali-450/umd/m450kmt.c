@@ -778,6 +778,7 @@ M450KmtSubmit(
     _Inout_ M450KMT_DEVICE *Device,
     _In_opt_ const M450PACK_GP_JOB *Gp,
     _In_opt_ const M450PACK_PP_JOB *Pp,
+    _In_opt_ const M450PACK_FLIP_JOB *Flip,
     _In_reads_(MapCount) const M450KMT_MAP *Maps,
     _In_ uint32_t MapCount,
     _In_opt_ const M450KMT_BO *Fence)
@@ -817,6 +818,8 @@ M450KmtSubmit(
     Submit = Device->CommandBuffer;
     if (Gp != NULL)
         PackStatus = m450pack_gp(Submit, Device->CommandBufferSize, Gp, Pack, MapCount);
+    else if (Flip != NULL)
+        PackStatus = m450pack_flip(Submit, Device->CommandBufferSize, Flip, Pack, MapCount);
     else
         PackStatus = m450pack_pp(Submit, Device->CommandBufferSize, Device->Info.PpCount, Pp, Pack, MapCount);
     if (PackStatus != M450PACK_OK)
@@ -836,7 +839,7 @@ m450kmt_submit_gp(M450KMT_DEVICE *Device, const M450PACK_GP_JOB *Job, const M450
 {
     if (Job == NULL)
         return STATUS_INVALID_PARAMETER;
-    return M450KmtSubmit(Device, Job, NULL, Maps, MapCount, Fence);
+    return M450KmtSubmit(Device, Job, NULL, NULL, Maps, MapCount, Fence);
 }
 
 M450KMT_STATUS
@@ -844,7 +847,48 @@ m450kmt_submit_pp(M450KMT_DEVICE *Device, const M450PACK_PP_JOB *Job, const M450
 {
     if (Job == NULL)
         return STATUS_INVALID_PARAMETER;
-    return M450KmtSubmit(Device, NULL, Job, Maps, MapCount, Fence);
+    return M450KmtSubmit(Device, NULL, Job, NULL, Maps, MapCount, Fence);
+}
+
+/* Page-aligned span of the buffer that is mapped for a flip job. */
+static uint64_t
+M450KmtFlipSpan(const M450KMT_BO *Bo, uint32_t Pitch, uint32_t Height)
+{
+    uint64_t Span = ((uint64_t)Pitch * Height + 0xFFF) & ~0xFFFULL;
+
+    return Span <= Bo->Size ? Span : 0;
+}
+
+M450KMT_STATUS
+m450kmt_flip(M450KMT_DEVICE *Device, const M450KMT_BO *Bo, uint32_t Pitch, uint32_t Width, uint32_t Height)
+{
+    M450PACK_FLIP_JOB Job = {0, Pitch, Width, Height};
+    M450KMT_MAP Map;
+
+    if (Device == NULL || Bo == NULL || (Map.Size = M450KmtFlipSpan(Bo, Pitch, Height)) == 0)
+        return STATUS_INVALID_PARAMETER;
+    Map.Bo = Bo;
+    Map.Flags = M450PACK_MAP_READ;
+    Map.GpuVa = 0x1000;
+    Map.Offset = 0;
+    return M450KmtSubmit(Device, NULL, NULL, &Job, &Map, 1, NULL);
+}
+
+/* Any live buffer works as the single mapping a restore job must carry. */
+M450KMT_STATUS
+m450kmt_flip_restore(M450KMT_DEVICE *Device, const M450KMT_BO *AnyBo)
+{
+    M450PACK_FLIP_JOB Job = {1, 0, 0, 0};
+    M450KMT_MAP Map;
+
+    if (Device == NULL || AnyBo == NULL || AnyBo->Size < 0x1000)
+        return STATUS_INVALID_PARAMETER;
+    Map.Bo = AnyBo;
+    Map.Flags = M450PACK_MAP_READ;
+    Map.GpuVa = 0x1000;
+    Map.Offset = 0;
+    Map.Size = 0x1000;
+    return M450KmtSubmit(Device, NULL, NULL, &Job, &Map, 1, NULL);
 }
 
 M450KMT_STATUS
@@ -883,4 +927,126 @@ m450kmt_wait_idle(M450KMT_DEVICE *Device)
     if (!NT_SUCCESS(Status))
         return Status;
     return m450kmt_bo_unmap(Device, &Device->Sync);
+}
+
+M450KMT_STATUS
+m450kmt_set_clock(M450KMT_DEVICE *Device, uint32_t Mux, uint32_t Div, uint32_t *Before, uint32_t *After)
+{
+    M450_CLOCK_ESCAPE Clock;
+    NTSTATUS Status;
+
+    if (Device == NULL)
+        return STATUS_INVALID_PARAMETER;
+    RtlZeroMemory(&Clock, sizeof(Clock));
+    Clock.Magic = M450_CLOCK_MAGIC;
+    Clock.Size = sizeof(Clock);
+    Clock.Mux = Mux;
+    Clock.Div = Div;
+    Status = M450KmtEscape(Device, &Clock, sizeof(Clock));
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Before != NULL)
+        *Before = Clock.Before;
+    if (After != NULL)
+        *After = Clock.After;
+    return Clock.Status;
+}
+
+M450KMT_STATUS
+m450kmt_cru_read(M450KMT_DEVICE *Device, uint32_t Offset, uint32_t *Value)
+{
+    return m450kmt_peek(Device, 0, Offset, Value);
+}
+
+M450KMT_STATUS
+m450kmt_peek(M450KMT_DEVICE *Device, uint32_t Region, uint32_t Offset, uint32_t *Value)
+{
+    M450_CLOCK_ESCAPE Clock;
+    NTSTATUS Status;
+
+    if (Device == NULL || Value == NULL)
+        return STATUS_INVALID_PARAMETER;
+    RtlZeroMemory(&Clock, sizeof(Clock));
+    Clock.Magic = M450_CLOCK_MAGIC;
+    Clock.Size = sizeof(Clock);
+    Clock.Reserved[0] = Offset + 1;
+    Clock.Reserved[3] = Region;
+    Status = M450KmtEscape(Device, &Clock, sizeof(Clock));
+    if (!NT_SUCCESS(Status))
+        return Status;
+    *Value = Clock.Reserved[1];
+    return Clock.Status;
+}
+
+M450KMT_STATUS
+m450kmt_job_stats(M450KMT_DEVICE *Device, uint64_t Stats[8])
+{
+    M450_CLOCK_ESCAPE Clock;
+    NTSTATUS Status;
+
+    if (Device == NULL || Stats == NULL)
+        return STATUS_INVALID_PARAMETER;
+    RtlZeroMemory(&Clock, sizeof(Clock));
+    Clock.Magic = M450_CLOCK_MAGIC;
+    Clock.Size = sizeof(Clock);
+    Clock.Reserved[2] = 1;
+    Status = M450KmtEscape(Device, &Clock, sizeof(Clock));
+    if (!NT_SUCCESS(Status))
+        return Status;
+    memcpy(Stats, Clock.Stats, sizeof(Clock.Stats));
+    return Clock.Status;
+}
+
+/* Shows Bo on the second display layer (VOP WIN1) at X, Y on top of the desktop; Bo must be below 4 GiB. */
+M450KMT_STATUS
+m450kmt_overlay(M450KMT_DEVICE *Device, const M450KMT_BO *Bo, uint32_t Pitch, uint32_t Width, uint32_t Height, uint32_t X,
+                uint32_t Y)
+{
+    M450PACK_FLIP_JOB Job = {0, Pitch, Width, Height, 1, X, Y};
+    M450KMT_MAP Map;
+
+    if (Device == NULL || Bo == NULL || (Map.Size = M450KmtFlipSpan(Bo, Pitch, Height)) == 0)
+        return STATUS_INVALID_PARAMETER;
+    Map.Bo = Bo;
+    Map.Flags = M450PACK_MAP_READ;
+    Map.GpuVa = 0x1000;
+    Map.Offset = 0;
+    return M450KmtSubmit(Device, NULL, NULL, &Job, &Map, 1, NULL);
+}
+
+M450KMT_STATUS
+m450kmt_overlay_off(M450KMT_DEVICE *Device, const M450KMT_BO *AnyBo)
+{
+    M450PACK_FLIP_JOB Job = {1, 0, 0, 0, 1, 0, 0};
+    M450KMT_MAP Map;
+
+    if (Device == NULL || AnyBo == NULL || AnyBo->Size < 0x1000)
+        return STATUS_INVALID_PARAMETER;
+    Map.Bo = AnyBo;
+    Map.Flags = M450PACK_MAP_READ;
+    Map.GpuVa = 0x1000;
+    Map.Offset = 0;
+    Map.Size = 0x1000;
+    return M450KmtSubmit(Device, NULL, NULL, &Job, &Map, 1, NULL);
+}
+
+/* Moves CPLL to 1188 MHz keeping all CPLL users' rates (see M450CpllScale in the miniport). */
+M450KMT_STATUS
+m450kmt_cpll_scale(M450KMT_DEVICE *Device, uint32_t *Con0After)
+{
+    M450_CLOCK_ESCAPE Clock;
+    NTSTATUS Status;
+
+    if (Device == NULL)
+        return STATUS_INVALID_PARAMETER;
+    RtlZeroMemory(&Clock, sizeof(Clock));
+    Clock.Magic = M450_CLOCK_MAGIC;
+    Clock.Size = sizeof(Clock);
+    Clock.Reserved[2] = 2;
+    Status = M450KmtEscape(Device, &Clock, sizeof(Clock));
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Con0After != NULL)
+        *Con0After = Clock.After;
+    return Clock.Status;
 }

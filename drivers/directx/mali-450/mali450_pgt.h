@@ -43,6 +43,13 @@ M450PgtMap(
     _In_ ULONGLONG Size,
     _In_ ULONG Flags);
 
+/* Clears the page entries of a range (the tables stay allocated). */
+VOID
+M450PgtUnmap(
+    _Inout_ PM450_PGT Pgt,
+    _In_ ULONGLONG GpuVa,
+    _In_ ULONGLONG Size);
+
 ULONG
 M450PgtRootPhysical(
     _In_ const M450_PGT *Pgt);

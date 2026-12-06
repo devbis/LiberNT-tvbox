@@ -8,10 +8,11 @@
 #include <windows.h>
 #include <GL/gl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
-#define WIDTH 640
-#define HEIGHT 480
+static int WIDTH = 640;
+static int HEIGHT = 480;
 
 static void
 Cube(void)
@@ -32,6 +33,69 @@ Cube(void)
     glEnd();
 }
 
+/* GLSL entry points (loaded through wglGetProcAddress), for the ALU-heavy test modes. */
+typedef unsigned int GLuintX;
+typedef char GLcharX;
+typedef GLuintX (APIENTRY *PFN_CreateShader)(unsigned int);
+typedef void (APIENTRY *PFN_ShaderSource)(GLuintX, int, const GLcharX *const *, const int *);
+typedef void (APIENTRY *PFN_CompileShader)(GLuintX);
+typedef GLuintX (APIENTRY *PFN_CreateProgram)(void);
+typedef void (APIENTRY *PFN_AttachShader)(GLuintX, GLuintX);
+typedef void (APIENTRY *PFN_LinkProgram)(GLuintX);
+typedef void (APIENTRY *PFN_UseProgram)(GLuintX);
+typedef void (APIENTRY *PFN_GetShaderiv)(GLuintX, unsigned int, int *);
+typedef void (APIENTRY *PFN_GetShaderInfoLog)(GLuintX, int, int *, GLcharX *);
+typedef int (APIENTRY *PFN_GetUniformLocation)(GLuintX, const GLcharX *);
+typedef void (APIENTRY *PFN_Uniform1f)(int, float);
+
+static int
+BuildHeavyProgram(int Iterations)
+{
+    PFN_CreateShader CreateShader = (PFN_CreateShader)wglGetProcAddress("glCreateShader");
+    PFN_ShaderSource ShaderSource = (PFN_ShaderSource)wglGetProcAddress("glShaderSource");
+    PFN_CompileShader CompileShader = (PFN_CompileShader)wglGetProcAddress("glCompileShader");
+    PFN_CreateProgram CreateProgram = (PFN_CreateProgram)wglGetProcAddress("glCreateProgram");
+    PFN_AttachShader AttachShader = (PFN_AttachShader)wglGetProcAddress("glAttachShader");
+    PFN_LinkProgram LinkProgram = (PFN_LinkProgram)wglGetProcAddress("glLinkProgram");
+    PFN_UseProgram UseProgram = (PFN_UseProgram)wglGetProcAddress("glUseProgram");
+    PFN_GetShaderiv GetShaderiv = (PFN_GetShaderiv)wglGetProcAddress("glGetShaderiv");
+    PFN_GetShaderInfoLog GetShaderInfoLog = (PFN_GetShaderInfoLog)wglGetProcAddress("glGetShaderInfoLog");
+    static char Fs[1024];
+    const char *Vs = "void main(){ gl_Position = gl_Vertex; gl_TexCoord[0] = gl_Vertex * 0.5 + 0.5; }";
+    const char *FsPtr = Fs, *VsPtr = Vs;
+    GLuintX V, F, P;
+    int Ok = 0;
+    char Log[512];
+
+    if (!CreateShader || !ShaderSource || !CompileShader || !CreateProgram || !AttachShader || !LinkProgram || !UseProgram)
+        return 0;
+    /* Dependent sin/cos chain: Iterations x (2 transcendental + a few mul/add) per pixel, no texture reads. */
+    _snprintf(Fs, sizeof(Fs),
+              "void main(){ vec2 p = gl_TexCoord[0].xy; float a = p.x; float b = p.y;"
+              " for (int i = 0; i < %d; i++) { a = sin(a * 1.7 + b) * 0.5 + 0.5; b = cos(b * 1.3 + a) * 0.5 + 0.5; }"
+              " gl_FragColor = vec4(a, b, a * b, 1.0); }", Iterations);
+    V = CreateShader(0x8B31);   /* GL_VERTEX_SHADER */
+    F = CreateShader(0x8B30);   /* GL_FRAGMENT_SHADER */
+    ShaderSource(V, 1, &VsPtr, NULL);
+    CompileShader(V);
+    ShaderSource(F, 1, &FsPtr, NULL);
+    CompileShader(F);
+    GetShaderiv(F, 0x8B81, &Ok);   /* GL_COMPILE_STATUS */
+    if (!Ok)
+    {
+        Log[0] = 0;
+        GetShaderInfoLog(F, sizeof(Log), NULL, Log);
+        printf("fragment shader failed: %s\n", Log);
+        return 0;
+    }
+    P = CreateProgram();
+    AttachShader(P, V);
+    AttachShader(P, F);
+    LinkProgram(P);
+    UseProgram(P);
+    return 1;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -43,6 +107,8 @@ main(int argc, char **argv)
     DWORD Start, Now, Frames = 0, Seconds = 10;
     int Format, Mode = 0;
     float Angle = 0.0f;
+
+    SetProcessDPIAware(); /* a fullscreen frame must be as large as the real desktop, not the DPI-scaled one */
     LARGE_INTEGER Freq, T0, T1, T2;
     double RenderMs = 0.0, SwapMs = 0.0;
 
@@ -51,7 +117,17 @@ main(int argc, char **argv)
     if (argc > 2)
         Seconds = (DWORD)atoi(argv[2]);
     if (argc > 3)
-        Mode = atoi(argv[3]); /* 0 normal, 1 no SwapBuffers (render only), 2 clear + SwapBuffers only */
+        Mode = atoi(argv[3]); /* 0 normal, 1 no SwapBuffers (render only), 2 clear + SwapBuffers only, 3 clear only */
+    if (argc > 4 && atoi(argv[4]) == 1)
+    {
+        WIDTH = GetSystemMetrics(SM_CXSCREEN); /* fullscreen: the frame is as large as the desktop, so it can be flipped */
+        HEIGHT = GetSystemMetrics(SM_CYSCREEN);
+    }
+    else if (argc > 4 && atoi(argv[4]) > 1)
+    {
+        WIDTH = atoi(argv[4]); /* a 16:9 window of this width (scaling test) */
+        HEIGHT = WIDTH * 9 / 16;
+    }
     QueryPerformanceFrequency(&Freq);
     setvbuf(stdout, NULL, _IONBF, 0);
 
@@ -61,7 +137,7 @@ main(int argc, char **argv)
     Class.lpszClassName = "m450gldemo";
     Class.hCursor = LoadCursorA(NULL, IDC_ARROW);
     RegisterClassA(&Class);
-    Window = CreateWindowExA(0, "m450gldemo", "Mali-450 OpenGL", WS_POPUP | WS_VISIBLE, 100, 100, WIDTH, HEIGHT, NULL, NULL,
+    Window = CreateWindowExA(0, "m450gldemo", "Mali-450 OpenGL", WS_POPUP | WS_VISIBLE, WIDTH == 640 ? 100 : 0, WIDTH == 640 ? 100 : 0, WIDTH, HEIGHT, NULL, NULL,
                              Class.hInstance, NULL);
     printf("window %p\n", (void *)Window);
     Dc = GetDC(Window);
@@ -71,7 +147,7 @@ main(int argc, char **argv)
     Pfd.dwFlags = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER;
     Pfd.iPixelType = PFD_TYPE_RGBA;
     Pfd.cColorBits = 32;
-    Pfd.cDepthBits = 24;
+    Pfd.cDepthBits = getenv("M450_NODEPTH") ? 0 : 24;
     Format = ChoosePixelFormat(Dc, &Pfd);
     SetPixelFormat(Dc, Format, &Pfd);
     Rc = wglCreateContext(Dc);
@@ -80,11 +156,19 @@ main(int argc, char **argv)
         return 1;
     printf("GL_RENDERER: %s\nGL_VERSION: %s\n", (const char *)glGetString(GL_RENDERER), (const char *)glGetString(GL_VERSION));
 
+    if (getenv("M450_NOVSYNC"))
+    {
+        typedef BOOL(WINAPI * SwapIntervalFn)(int);
+        SwapIntervalFn SwapInterval = (SwapIntervalFn)wglGetProcAddress("wglSwapIntervalEXT");
+
+        printf("wglSwapIntervalEXT %p -> %d\n", (void *)SwapInterval, SwapInterval ? SwapInterval(0) : -1);
+    }
     glViewport(0, 0, WIDTH, HEIGHT);
-    glEnable(GL_DEPTH_TEST);
+    if (!getenv("M450_NODEPTH"))
+        glEnable(GL_DEPTH_TEST);
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
-    glFrustum(-0.8, 0.8, -0.6, 0.6, 1.5, 20.0);
+    glFrustum(-0.6 * WIDTH / HEIGHT, 0.6 * WIDTH / HEIGHT, -0.6, 0.6, 1.5, 20.0);
     glMatrixMode(GL_MODELVIEW);
 
     Start = GetTickCount();
@@ -97,8 +181,58 @@ main(int argc, char **argv)
         QueryPerformanceCounter(&T0);
         glClearColor(0.10f, 0.15f, 0.30f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-        if (Mode == 2)
+        if (Mode == 2 || Mode == 3)
             goto Present;
+        if (Mode == 6 || Mode == 7)
+        {
+            static int Ready;
+
+            if (!Ready)
+            {
+                Ready = BuildHeavyProgram(Mode == 6 ? 12 : 4);
+                printf("heavy shader (%d iterations): %s\n", Mode == 6 ? 12 : 4, Ready ? "ok" : "FAILED");
+                if (!Ready)
+                    return 3;
+            }
+            glDisable(GL_DEPTH_TEST);
+            glBegin(GL_TRIANGLES);
+            glVertex2f(-1.0f, -1.0f);
+            glVertex2f(1.0f, -1.0f);
+            glVertex2f(-1.0f, 1.0f);
+            glVertex2f(1.0f, -1.0f);
+            glVertex2f(1.0f, 1.0f);
+            glVertex2f(-1.0f, 1.0f);
+            glEnd();
+            goto Present;
+        }
+        if (Mode == 4 || Mode == 5)
+        {
+            /* 4: clear and one tiny triangle (a job with almost no pixels); 5: a full-screen quad, depth test off */
+            glDisable(GL_DEPTH_TEST);
+            glMatrixMode(GL_PROJECTION);
+            glLoadIdentity();
+            glMatrixMode(GL_MODELVIEW);
+            glLoadIdentity();
+            glBegin(GL_TRIANGLES);
+            glColor3f(1.0f, 0.2f, 0.2f);
+            if (Mode == 4)
+            {
+                glVertex2f(-0.99f, -0.99f);
+                glVertex2f(-0.98f, -0.99f);
+                glVertex2f(-0.99f, -0.98f);
+            }
+            else
+            {
+                glVertex2f(-1.0f, -1.0f);
+                glVertex2f(1.0f, -1.0f);
+                glVertex2f(-1.0f, 1.0f);
+                glVertex2f(1.0f, -1.0f);
+                glVertex2f(1.0f, 1.0f);
+                glVertex2f(-1.0f, 1.0f);
+            }
+            glEnd();
+            goto Present;
+        }
         glLoadIdentity();
         glTranslatef(-1.3f, 0.0f, -6.0f);
         glRotatef(Angle, 0.3f, 1.0f, 0.2f);
@@ -115,9 +249,10 @@ main(int argc, char **argv)
         glVertex2f(0.0f, 1.0f);
         glEnd();
 Present:
-        glFinish();
+        if (!getenv("M450_NOFINISH"))
+            glFinish();
         QueryPerformanceCounter(&T1);
-        if (Mode != 1)
+        if (Mode != 1 && Mode != 3 && Mode != 4 && Mode != 5 && Mode != 6 && Mode != 7)
             SwapBuffers(Dc);
         QueryPerformanceCounter(&T2);
         RenderMs += (T1.QuadPart - T0.QuadPart) * 1000.0 / Freq.QuadPart;
