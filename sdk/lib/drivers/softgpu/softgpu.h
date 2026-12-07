@@ -315,6 +315,7 @@ typedef struct _SOFTGPU_DEVICE
     SIZE_T              ScanoutSize;
     ULONG               ScanoutPitch;
     BOOLEAN             ScanoutShadowed;
+    BOOLEAN             ScanoutCached;   /* scanout mapped cacheable: clean lines after CPU writes */
     KSPIN_LOCK          ScanoutLock;
     KMUTEX              ScanoutMutex;
     KMUTEX              PointerMutex;
@@ -447,6 +448,7 @@ typedef struct _SOFTGPU_PLATFORM_CONFIG
     ULONG               ScanoutPitch;
     ULONGLONG           ScanoutSize;
     PVOID               ScanoutShadow;
+    BOOLEAN             ScanoutCached;   /* platform: map scanout cacheable and clean after writes */
     BOOLEAN             SystemDisplayDirect;
     PHYSICAL_ADDRESS    HighestFrameBufferAddress;
     SIZE_T              MinimumAllocationSlabSize;
@@ -537,6 +539,12 @@ SoftGpuPlatformQueryDescriptor(
 
 MEMORY_CACHING_TYPE
 SoftGpuPlatformSegmentCacheType(VOID);
+
+/* Clean (write back) the data cache lines of a CPU-written range so non-coherent scanout DMA sees it. */
+VOID
+SoftGpuCacheClean(
+    _In_ const VOID *Address,
+    _In_ SIZE_T Length);
 
 NTSTATUS
 SoftGpuPlatformSetDisplayPower(

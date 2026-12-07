@@ -416,6 +416,7 @@ SoftGpuPlatformQueryStart(_In_ PSOFTGPU_DEVICE Device,
     Config->ScanoutPhysicalAddress = PostInfo.PhysicAddress;
     Config->ScanoutPitch = PostInfo.Pitch;
     Config->ScanoutSize = PostLength;
+    Config->ScanoutCached = TRUE;
     Config->SystemDisplayDirect = TRUE;
     Config->HighestFrameBufferAddress.QuadPart = 0xffffffffLL; /* VOP WIN0 addresses 32 bits */
     Config->MinimumAllocationSlabSize = WorkingSetSize;
@@ -540,8 +541,15 @@ VOID
 SoftGpuPlatformScanoutWritten(_Inout_ PSOFTGPU_DEVICE Device,
                               _In_ const RECT *Rect)
 {
-    UNREFERENCED_PARAMETER(Device);
-    UNREFERENCED_PARAMETER(Rect);
+    if (Device->ScanoutCached && Device->Scanout != NULL && Rect->right > Rect->left)
+    {
+        LONG Y;
+
+        for (Y = Rect->top; Y < Rect->bottom; ++Y)
+            SoftGpuCacheClean((PUCHAR)Device->Scanout + (SIZE_T)Y * Device->ScanoutPitch +
+                                  (SIZE_T)Rect->left * sizeof(ULONG),
+                              (SIZE_T)(Rect->right - Rect->left) * sizeof(ULONG));
+    }
 #if defined(_M_ARM64)
     __dsb(_ARM64_BARRIER_SY);
 #endif
@@ -605,7 +613,7 @@ SoftGpuPlatformQueryDescriptor(_In_ const PSOFTGPU_DEVICE Device,
 MEMORY_CACHING_TYPE
 SoftGpuPlatformSegmentCacheType(VOID)
 {
-    return MmWriteCombined;
+    return MmCached;
 }
 
 NTSTATUS
