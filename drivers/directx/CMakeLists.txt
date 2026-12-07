@@ -33,6 +33,14 @@ if((ARCH STREQUAL "arm64") AND VONTAR_X3_SUPPORT)
     add_subdirectory(mesonsm1vpu)
     add_subdirectory(mali-g31)  # Vontar X3 (Amlogic S905X3) Mali-G31 WDDM2 miniport and D3DKMT user-mode support
 endif()
+if((ARCH STREQUAL "arm64") AND H96_MAX_V11_SUPPORT)
+    add_subdirectory(rk3328display)  # RK3318/RK3328 VOP desktop output using the firmware framebuffer
+    add_subdirectory(mali-450/probe)  # log-only Mali-450 register probe for bring-up
+    add_subdirectory(rkvdec)  # RK3328 RKVDEC video decoder driver + register probe
+endif()
+if((ARCH STREQUAL "arm64") AND RK3318_SUPPORT)
+    add_subdirectory(mali-450)  # Rockchip RK3318/RK3328 Mali-450 MP WDDM2 miniport (scaffold, no 3D)
+endif()
 if((ARCH STREQUAL "riscv64") AND SPACEMIT_K1_SUPPORT)
     add_subdirectory(k1xdpu)
 endif()
