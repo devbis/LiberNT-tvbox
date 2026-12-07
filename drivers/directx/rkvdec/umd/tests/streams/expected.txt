@@ -1,0 +1,13 @@
+a_s_intra height=240 level=13 profile=High width=320  types=IIIIIIIIIIIIIIIIIIIIIIIIIIIIII
+b_s_p1 height=240 level=13 profile=High width=320  types=IPPPPPPPPPPPPPPPPPPPPPPPPPPPPP
+c_s_p4 height=240 level=13 profile=High width=320  types=IPPPPPPPPPPPPPPPPPPPPPPPPPPPPP
+d_s_b2 height=240 level=13 profile=High width=320  types=IBBPBBPBBPBBPBBPBBPBBPBBPBBPBP
+e_s_hi height=240 level=13 profile=High width=320  types=IBBBPBBBPBBBPBBBPBBBPBBBPBBBPP
+a_h_intra height=720 level=31 profile=High width=1280  types=IIIIIIIIII
+b_h_p1 height=720 level=31 profile=High width=1280  types=IPPPPPPPPP
+c_h_p4 height=720 level=31 profile=High width=1280  types=IPPPPPPPPP
+d_h_b2 height=720 level=31 profile=High width=1280  types=IBBPBBPBBP
+e_h_hi height=720 level=31 profile=High width=1280  types=IBBBPBBBPP
+f_s_cavlc height=240 level=13 profile=High width=320  types=IBBPBBPBPBBPBBPBBPBBPBBPBBPBBP
+g_s_cqm height=240 level=13 profile=High width=320  types=IBBPBBPBPP
+i_c_crop height=178 level=13 profile=High width=322  types=IBBPBBPBBP
