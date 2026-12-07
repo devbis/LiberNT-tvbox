@@ -132,6 +132,7 @@ jobs:
           -DH96_MAX_V11_TRUSTOS_IMG="$BLOBS/trustos.img" \
           -DH96_MAX_V11_CHAIN_UBOOT_IMAGE="$RUNNER_TEMP/uboot/LiberNT-H96-Max-V11-U-Boot-Chain.uImage" \
           -DBRCM4334_NVRAM="$BLOBS/nvram_4334.txt" \
+          -DPREINSTALL_IMAGE_SIZE_MB=2048 \
           -DENABLE_CCACHE=1
         ENV_NAME=Clang
         echo "outdir=output-$ENV_NAME-arm64-$BUILD_TYPE" >> "$GITHUB_OUTPUT"
