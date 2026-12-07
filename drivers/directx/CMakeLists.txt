@@ -44,6 +44,7 @@ if(REACTOS_USE_WDDM AND
    (ARCH STREQUAL "arm64") AND H96_MAX_V11_SUPPORT)
     add_subdirectory(rk3328display)  # RK3318/RK3328 VOP desktop output using the firmware framebuffer
     add_subdirectory(mali-450/probe)  # log-only Mali-450 register probe for bring-up
+    add_subdirectory(rkvdec/probe)  # log-only RK3328 RKVDEC/VPU register probe for bring-up
 endif()
 if(REACTOS_USE_WDDM AND
    (REACTOS_WDDM_TARGET_LEVEL GREATER_EQUAL 2000) AND
