@@ -119,9 +119,33 @@ static const IClassFactoryVtbl class_factory_vtbl =
     class_factory_LockServer,
 };
 
+#ifdef MSMPEG2VDEC_RKVDEC
+/* Media Foundation H.264 / HEVC decoders on the RK3328 RKVDEC block (rkvdec_backend.c). The device is opened when a
+ * decoder is created, so a box without it fails there with MF_E_TOPO_CODEC_NOT_FOUND, or falls back to FFmpeg when
+ * that is built in (rkvdec_dispatch.c). */
+#define msmpeg2vdec_load_video() TRUE
+#else
+#define msmpeg2vdec_load_video() msmpeg2vdec_load_ffmpeg()
+#endif
+
+#ifdef MSMPEG2VDEC_FFMPEG
+BOOL msmpeg2vdec_load_ffmpeg(VOID);
+
+#define msmpeg2vdec_load_audio() msmpeg2vdec_load_ffmpeg()
+#define msmpeg2vdec_load_vpx() msmpeg2vdec_load_ffmpeg()
+#else
+#define msmpeg2vdec_load_audio() FALSE
+#define msmpeg2vdec_load_vpx() FALSE
+#endif
+
 static struct class_factory h264_decoder_factory = {{&class_factory_vtbl}, h264_decoder_create};
+#ifdef MSMPEG2VDEC_RKVDEC
+static struct class_factory hevc_decoder_factory = {{&class_factory_vtbl}, hevc_decoder_create};
+#endif
 static struct class_factory aac_decoder_factory = {{&class_factory_vtbl}, aac_decoder_create};
+#ifdef MSMPEG2VDEC_FFMPEG
 static struct class_factory vpx_decoder_factory = {{&class_factory_vtbl}, vpx_decoder_create};
+#endif
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
 {
@@ -130,26 +154,30 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
     return TRUE;
 }
 
-BOOL msmpeg2vdec_load_ffmpeg(VOID);
-
 HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void **out)
 {
     TRACE("clsid %s, iid %s, out %p.\n", debugstr_guid(clsid), debugstr_guid(iid), out);
 
     *out = NULL;
-    if ((IsEqualGUID(clsid, &CLSID_MSH264DecoderMFT) || IsEqualGUID(clsid, &CLSID_MSAACDecMFT) ||
-         IsEqualGUID(clsid, &CLSID_MSVPxDecoder)) &&
-        !msmpeg2vdec_load_ffmpeg())
+    if (((IsEqualGUID(clsid, &CLSID_MSH264DecoderMFT) && !msmpeg2vdec_load_video()) ||
+        (IsEqualGUID(clsid, &CLSID_MSAACDecMFT) && !msmpeg2vdec_load_audio()) ||
+        (IsEqualGUID(clsid, &CLSID_MSVPxDecoder) && !msmpeg2vdec_load_vpx())))
     {
-        WARN("FFmpeg is not installed.\n");
+        WARN("The decoder backend is not available.\n");
         return CLASS_E_CLASSNOTAVAILABLE;
     }
     if (IsEqualGUID(clsid, &CLSID_MSH264DecoderMFT))
         return IClassFactory_QueryInterface(&h264_decoder_factory.IClassFactory_iface, iid, out);
+#ifdef MSMPEG2VDEC_RKVDEC
+    if (IsEqualGUID(clsid, &CLSID_MSH265DecoderMFT))
+        return IClassFactory_QueryInterface(&hevc_decoder_factory.IClassFactory_iface, iid, out);
+#endif
     if (IsEqualGUID(clsid, &CLSID_MSAACDecMFT))
         return IClassFactory_QueryInterface(&aac_decoder_factory.IClassFactory_iface, iid, out);
+#ifdef MSMPEG2VDEC_FFMPEG
     if (IsEqualGUID(clsid, &CLSID_MSVPxDecoder))
         return IClassFactory_QueryInterface(&vpx_decoder_factory.IClassFactory_iface, iid, out);
+#endif
 
     FIXME("Unknown class %s.\n", debugstr_guid(clsid));
     return CLASS_E_CLASSNOTAVAILABLE;
