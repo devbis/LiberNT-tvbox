@@ -88,3 +88,7 @@ add_executable(m450d3dcomp m450d3dcomp.c)
 set_module_type(m450d3dcomp win32cui)
 add_importlibs(m450d3dcomp msvcrt kernel32)
 add_dependencies(m450d3dcomp psdk)
+
+add_executable(m450gdi2 m450gdi2.c)
+set_module_type(m450gdi2 win32cui)
+add_importlibs(m450gdi2 msvcrt gdi32 user32 kernel32)
