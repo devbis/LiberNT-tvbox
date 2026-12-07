@@ -1,0 +1,52 @@
+From a5d7c9256470bdfe9f4fbec5f136a814a5cea009 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Tue, 1 Dec 2026 20:35:27 +0400
+Subject: [PATCH] Trace RK3318 relocation handoff
+
+---
+ common/board_f.c | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/common/board_f.c b/common/board_f.c
+index 08a7a497..03cc13e5 100644
+--- a/common/board_f.c
++++ b/common/board_f.c
+@@ -1036,16 +1036,27 @@ static void initcall_run_f(void)
+ 	INITCALL(show_dram_config);
+ 	RK3318_TRACE("after show_dram_config");
+ 	WATCHDOG_RESET();
++	RK3318_TRACE("before setup_bdinfo");
+ 	INITCALL(setup_bdinfo);
++	RK3318_TRACE("after setup_bdinfo");
+ 	INITCALL(display_new_sp);
+ 	WATCHDOG_RESET();
+ #if !CONFIG_IS_ENABLED(OF_BOARD_FIXUP) || \
+     !CONFIG_IS_ENABLED(INITIAL_DTB_READONLY)
++	RK3318_TRACE("before reloc_fdt");
+ 	INITCALL(reloc_fdt);
++	RK3318_TRACE("after reloc_fdt");
+ #endif
+ 	INITCALL(reloc_bootstage);
+ 	INITCALL(reloc_bloblist);
++	RK3318_TRACE("before setup_reloc");
++#ifdef CONFIG_TARGET_BOX_RK3318
++	printf("H96 trace: reloc=%016lx new_gd=%p sp=%016lx fdt=%p new_fdt=%p\n",
++	       gd->relocaddr, gd->new_gd, gd->start_addr_sp, gd->fdt_blob,
++	       gd->boardf->new_fdt);
++#endif
+ 	INITCALL(setup_reloc);
++	RK3318_TRACE("after setup_reloc");
+ #if CONFIG_IS_ENABLED(X86) || CONFIG_IS_ENABLED(ARC)
+ 	INITCALL(copy_uboot_to_ram);
+ 	INITCALL(do_elf_reloc_fixups);
+@@ -1075,6 +1086,7 @@ void board_init_f(ulong boot_flags)
+ 	gd->boardf = &boardf;
+ 
+ 	initcall_run_f();
++	RK3318_TRACE("board_init_f returning to relocation trampoline");
+ 
+ #if !defined(CONFIG_ARM) && !defined(CONFIG_SANDBOX) && \
+ 		!defined(CONFIG_EFI_APP) && !CONFIG_IS_ENABLED(X86_64) && \
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,0 +1,123 @@
+From 7f34176dd2d808feef8cb4472733952ca7f1bf81 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Tue, 1 Dec 2026 18:37:54 +0400
+Subject: [PATCH] Trace RK3318 handoff and launch EFI directly
+
+---
+ arch/arm/mach-rockchip/sdram.c |  1 +
+ common/board_f.c               | 18 ++++++++++++++++++
+ configs/rk3318-box_defconfig   |  1 +
+ include/configs/rk3318-box.h   |  5 ++++-
+ 4 files changed, 24 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm/mach-rockchip/sdram.c b/arch/arm/mach-rockchip/sdram.c
+index 525d6bf7..60e59e81 100644
+--- a/arch/arm/mach-rockchip/sdram.c
++++ b/arch/arm/mach-rockchip/sdram.c
+@@ -490,6 +490,7 @@ int dram_init(void)
+ #ifdef CONFIG_TARGET_BOX_RK3318
+ 	gd->ram_base = CFG_SYS_SDRAM_BASE;
+ 	gd->ram_size = SZ_4G;
++	printf("H96 trace: dram_init reports 4096 MiB\n");
+ 	return 0;
+ #else
+ 	struct ram_info ram;
+diff --git a/common/board_f.c b/common/board_f.c
+index df2b0dc8..492d36df 100644
+--- a/common/board_f.c
++++ b/common/board_f.c
+@@ -54,6 +54,12 @@
+ 
+ DECLARE_GLOBAL_DATA_PTR;
+ 
++#ifdef CONFIG_TARGET_BOX_RK3318
++#define RK3318_TRACE(_where) printf("H96 trace: %s\n", _where)
++#else
++#define RK3318_TRACE(_where) do { } while (0)
++#endif
++
+ /*
+  * Why is gd allocated a register? Prior to reloc it might be better to
+  * just pass it around to each function in this file?
+@@ -935,7 +941,9 @@ static void initcall_run_f(void)
+ 	INITCALL(init_func_i2c);
+ #endif
+ 	INITCALL(announce_dram_init);
++	RK3318_TRACE("before dram_init");
+ 	INITCALL(dram_init);		/* configure available RAM banks */
++	RK3318_TRACE("after dram_init");
+ #if CONFIG_IS_ENABLED(POST)
+ 	INITCALL(post_init_f);
+ #endif
+@@ -960,7 +968,9 @@ static void initcall_run_f(void)
+ 	 *  - monitor code
+ 	 *  - board info struct
+ 	 */
++	RK3318_TRACE("before setup_dest_addr");
+ 	INITCALL(setup_dest_addr);
++	RK3318_TRACE("after setup_dest_addr");
+ #if CONFIG_IS_ENABLED(OF_BOARD_FIXUP) && \
+     !CONFIG_IS_ENABLED(OF_INITIAL_DTB_READONLY)
+ 	INITCALL(fix_fdt);
+@@ -971,13 +981,18 @@ static void initcall_run_f(void)
+ 	INITCALL(reserve_round_4k);
+ 	INITCALL(setup_relocaddr_from_bloblist);
+ 	INITCALL(arch_reserve_mmu);
++	RK3318_TRACE("after arch_reserve_mmu");
+ 	INITCALL(reserve_video);
++	RK3318_TRACE("after reserve_video");
+ 	INITCALL(reserve_trace);
+ 	INITCALL(reserve_uboot);
++	RK3318_TRACE("after reserve_uboot");
+ 	INITCALL(reserve_malloc);
++	RK3318_TRACE("after reserve_malloc");
+ 	INITCALL(reserve_board);
+ 	INITCALL(reserve_global_data);
+ 	INITCALL(reserve_fdt);
++	RK3318_TRACE("after reserve_fdt");
+ #if CONFIG_IS_ENABLED(OF_BOARD_FIXUP) && \
+     CONFIG_IS_ENABLED(OF_INITIAL_DTB_READONLY)
+ 	INITCALL(reloc_fdt);
+@@ -987,8 +1002,11 @@ static void initcall_run_f(void)
+ 	INITCALL(reserve_bloblist);
+ 	INITCALL(reserve_arch);
+ 	INITCALL(reserve_stacks);
++	RK3318_TRACE("after reserve_stacks");
+ 	INITCALL(dram_init_banksize);
++	RK3318_TRACE("after dram_init_banksize");
+ 	INITCALL(show_dram_config);
++	RK3318_TRACE("after show_dram_config");
+ 	WATCHDOG_RESET();
+ 	INITCALL(setup_bdinfo);
+ 	INITCALL(display_new_sp);
+diff --git a/configs/rk3318-box_defconfig b/configs/rk3318-box_defconfig
+index f82f1b83..9391e107 100644
+--- a/configs/rk3318-box_defconfig
++++ b/configs/rk3318-box_defconfig
+@@ -25,6 +25,7 @@ CONFIG_SPL_FIT_SIGNATURE=y
+ CONFIG_SPL_LOAD_FIT=y
+ CONFIG_LEGACY_IMAGE_FORMAT=y
+ CONFIG_BOOTDELAY=1
++CONFIG_BOOTCOMMAND="run libernt_efi_boot"
+ CONFIG_USE_PREBOOT=y
+ CONFIG_DEFAULT_FDT_FILE="rockchip/rk3318-box.dtb"
+ CONFIG_LOGLEVEL=6
+diff --git a/include/configs/rk3318-box.h b/include/configs/rk3318-box.h
+index 2faa3a16..234cabe7 100644
+--- a/include/configs/rk3318-box.h
++++ b/include/configs/rk3318-box.h
+@@ -22,7 +22,10 @@
+         "fdtfile=" CONFIG_DEFAULT_FDT_FILE "\0" \
+         "fdt_high=0xffffffffffffffff\0" \
+         "initrd_high=0xffffffffffffffff\0" \
+-        "libernt_efi_stage=1\0" \
++        "libernt_efi_boot=fatload mmc 1:3 0x02080000 EFI/BOOT/BOOTAA64.EFI;" \
++                "fatload mmc 1:3 0x01e00000 dtb/rockchip/rk3318-box.dtb;" \
++                "fdt addr 0x01e00000;fdt resize 0x10000;" \
++                "bootefi 0x02080000 0x01e00000\0" \
+         "boot_targets=" BOOT_TARGETS "\0"
+ 
+ 
+-- 
+2.54.0 (Apple Git-157)
+

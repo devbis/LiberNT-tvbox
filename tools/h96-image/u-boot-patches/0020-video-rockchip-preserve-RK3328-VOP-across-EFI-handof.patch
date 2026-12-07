@@ -1,0 +1,99 @@
+From 8dfa983dafeb9696d6f05ec3d1b200aee46fe76c Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Wed, 2 Dec 2026 18:30:43 +0400
+Subject: [PATCH] [video] rockchip: preserve RK3328 VOP across EFI handoff
+
+Problem: The H96 HDMI output disappears when EFI exits boot services.
+
+Why: Device removal resets the VOP while LiberNT is still using the firmware GOP framebuffer.
+
+How: Mark the EFI handoff during device cleanup and keep the VOP power domain and scanout active.
+---
+ drivers/video/rockchip/rk3328_vop.c | 18 +++++++++++++++++-
+ include/efi_loader.h                |  3 +++
+ lib/efi_loader/efi_boottime.c       |  5 +++++
+ 3 files changed, 25 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/video/rockchip/rk3328_vop.c b/drivers/video/rockchip/rk3328_vop.c
+index f3405560..43d044d0 100644
+--- a/drivers/video/rockchip/rk3328_vop.c
++++ b/drivers/video/rockchip/rk3328_vop.c
+@@ -8,6 +8,9 @@
+ #include <video.h>
+ #include <asm/io.h>
+ #include <reset.h>
++#if CONFIG_IS_ENABLED(EFI_LOADER)
++#include <efi_loader.h>
++#endif
+ #include "rk_vop.h"
+ 
+ DECLARE_GLOBAL_DATA_PTR;
+@@ -54,6 +57,19 @@ static int rk3328_vop_remove(struct udevice *dev)
+ 
+ 	int ret;
+ 
++	/*
++	 * LiberNT's UEFI GOP continues to scan out through this VOP after
++	 * ExitBootServices(). Keep WIN0, its clocks and power domain alive so
++	 * the firmware framebuffer remains visible until an OS VOP driver takes
++	 * ownership. Other boot paths still reset the VOP below.
++	 */
++#if CONFIG_IS_ENABLED(EFI_LOADER)
++	if (efi_st_exit_boot_services) {
++		printf("RK3328 VOP: retaining GOP scanout across EFI handoff\n");
++		return 0;
++	}
++#endif
++
+ 	/* FIXME: Explicit disabling of WIN0 is needed to avoid iommu
+ 	 * page-fault in Linux, better handling of iommu-address in
+ 	 * Linux might drop this.
+@@ -103,5 +119,5 @@ U_BOOT_DRIVER(rk3328_vop) = {
+ 	.probe	= rk3328_vop_probe,
+ 	.remove = rk3328_vop_remove,
+ 	.priv_auto	= sizeof(struct rk_vop_priv),
+-	.flags	= DM_FLAG_PRE_RELOC | DM_FLAG_OS_PREPARE,
++	.flags	= DM_FLAG_PRE_RELOC | DM_FLAG_OS_PREPARE | DM_FLAG_LEAVE_PD_ON,
+ };
+diff --git a/include/efi_loader.h b/include/efi_loader.h
+index 3e70ac07..7d97f18c 100644
+--- a/include/efi_loader.h
++++ b/include/efi_loader.h
+@@ -205,6 +205,9 @@ extern efi_status_t efi_obj_list_initialized;
+ /* Flag used by the selftest to avoid detaching devices in ExitBootServices() */
+ extern bool efi_st_keep_devices;
+ 
++/* True while ExitBootServices() is removing active devices. */
++extern bool efi_st_exit_boot_services;
++
+ /* EFI system partition */
+ extern struct efi_system_partition {
+ 	enum uclass_id uclass_id;
+diff --git a/lib/efi_loader/efi_boottime.c b/lib/efi_loader/efi_boottime.c
+index f8908de5..db58cc38 100644
+--- a/lib/efi_loader/efi_boottime.c
++++ b/lib/efi_loader/efi_boottime.c
+@@ -45,6 +45,9 @@ static bool timers_enabled = true;
+ /* Flag used by the selftest to avoid detaching devices in ExitBootServices() */
+ bool efi_st_keep_devices;
+ 
++/* Let platform drivers retain state needed by the OS during device cleanup. */
++bool efi_st_exit_boot_services;
++
+ /* List of all events registered by RegisterProtocolNotify() */
+ static LIST_HEAD(efi_register_notify_events);
+ 
+@@ -2263,8 +2266,10 @@ static efi_status_t EFIAPI efi_exit_boot_services(efi_handle_t image_handle,
+ 		bootm_disable_interrupts();
+ 		if (IS_ENABLED(CONFIG_DM_ETH))
+ 			eth_halt();
++		efi_st_exit_boot_services = true;
+ 		board_quiesce_devices();
+ 		dm_remove_devices_active();
++		efi_st_exit_boot_services = false;
+ 	}
+ 
+ 	/* Patch out unsupported runtime function */
+-- 
+2.54.0 (Apple Git-157)
+

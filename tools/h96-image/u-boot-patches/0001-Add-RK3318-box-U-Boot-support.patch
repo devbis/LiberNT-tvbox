@@ -1,0 +1,498 @@
+From d58ab3c176c6e60160e6fcfd073e3ae828959cbe Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Tue, 1 Dec 2026 17:29:58 +0400
+Subject: [PATCH] Add RK3318 box U-Boot support
+
+---
+ arch/arm/mach-rockchip/rk3328/Kconfig       |   8 ++
+ board/rockchip/rk3318_box/Kconfig           |  15 +++
+ board/rockchip/rk3318_box/MAINTAINERS       |  26 +++++
+ board/rockchip/rk3318_box/Makefile          |   7 ++
+ board/rockchip/rk3318_box/README            |  70 ++++++++++++
+ board/rockchip/rk3318_box/rk3318-box.c      |   5 +
+ configs/rk3318-box_defconfig                | 120 ++++++++++++++++++++
+ drivers/usb/host/dwc2.c                     |   5 +-
+ drivers/usb/host/ehci-generic.c             |   6 +-
+ drivers/video/rockchip/rk3328_vop.c         |  24 ++++
+ dts/upstream/src/arm64/rockchip/rk3328.dtsi |   8 ++
+ include/configs/rk3318-box.h                |  29 +++++
+ 12 files changed, 319 insertions(+), 4 deletions(-)
+ create mode 100644 board/rockchip/rk3318_box/Kconfig
+ create mode 100644 board/rockchip/rk3318_box/MAINTAINERS
+ create mode 100644 board/rockchip/rk3318_box/Makefile
+ create mode 100644 board/rockchip/rk3318_box/README
+ create mode 100644 board/rockchip/rk3318_box/rk3318-box.c
+ create mode 100644 configs/rk3318-box_defconfig
+ create mode 100644 include/configs/rk3318-box.h
+
+diff --git a/arch/arm/mach-rockchip/rk3328/Kconfig b/arch/arm/mach-rockchip/rk3328/Kconfig
+index ec1dae8d..218d6959 100644
+--- a/arch/arm/mach-rockchip/rk3328/Kconfig
++++ b/arch/arm/mach-rockchip/rk3328/Kconfig
+@@ -10,6 +10,13 @@ config TARGET_EVB_RK3328
+ 	  with full function and phisical connectors support like
+ 	  usb2.0 host ports, LVDS, JTAG, MAC, SDcard, HDMI, USB-2-serial...
+ 
++config TARGET_BOX_RK3318
++	bool "Generic RK3318 Box"
++	help
++	  Generic RK3318/RK3328 Tvbox appliance,
++	  with full function and phisical connectors support like
++	  usb2.0 and usb3.0 ports, MAC, SDcard, HDMI, eMMC, WiFi, ...
++
+ endchoice
+ 
+ config ROCKCHIP_BOOT_MODE_REG
+@@ -34,5 +41,6 @@ config TPL_SYS_MALLOC_F_LEN
+ 	default 0x800
+ 
+ source "board/rockchip/evb_rk3328/Kconfig"
++source "board/rockchip/rk3318_box/Kconfig"
+ 
+ endif
+diff --git a/board/rockchip/rk3318_box/Kconfig b/board/rockchip/rk3318_box/Kconfig
+new file mode 100644
+index 00000000..17fb5825
+--- /dev/null
++++ b/board/rockchip/rk3318_box/Kconfig
+@@ -0,0 +1,15 @@
++if TARGET_BOX_RK3318
++
++config SYS_BOARD
++	default "rk3318_box"
++
++config SYS_VENDOR
++	default "rockchip"
++
++config SYS_CONFIG_NAME
++	default "rk3318-box"
++
++config BOARD_SPECIFIC_OPTIONS # dummy
++	def_bool y
++
++endif
+diff --git a/board/rockchip/rk3318_box/MAINTAINERS b/board/rockchip/rk3318_box/MAINTAINERS
+new file mode 100644
+index 00000000..e7dd59ff
+--- /dev/null
++++ b/board/rockchip/rk3318_box/MAINTAINERS
+@@ -0,0 +1,26 @@
++EVB-RK3328
++M:      Kever Yang <kever.yang@rock-chips.com>
++S:      Maintained
++F:      board/rockchip/evb_rk3328
++F:      include/configs/evb_rk3328.h
++F:      configs/evb-rk3328_defconfig
++
++ROC-RK3328-CC
++M:      Loic Devulder <ldevulder@suse.com>
++M:      Chen-Yu Tsai <wens@csie.org>
++S:      Maintained
++F:      configs/roc-cc-rk3328_defconfig
++F:      arch/arm/dts/rk3328-roc-cc-u-boot.dtsi
++
++ROCK64-RK3328
++M:      Matwey V. Kornilov <matwey.kornilov@gmail.com>
++S:      Maintained
++F:      configs/rock64-rk3328_defconfig
++F:      arch/arm/dts/rk3328-rock64-u-boot.dtsi
++
++ROCKPIE-RK3328
++M:      Banglang Huang <banglang.huang@foxmail.com>
++S:      Maintained
++F:      configs/rock-pi-e-rk3328_defconfig
++F:      arch/arm/dts/rk3328-rock-pi-e.dts
++F:      arch/arm/dts/rk3328-rock-pi-e-u-boot.dtsi
+diff --git a/board/rockchip/rk3318_box/Makefile b/board/rockchip/rk3318_box/Makefile
+new file mode 100644
+index 00000000..5eba9dfb
+--- /dev/null
++++ b/board/rockchip/rk3318_box/Makefile
+@@ -0,0 +1,7 @@
++#
++# (C) Copyright 2016 Rockchip Electronics Co., Ltd
++#
++# SPDX-License-Identifier:     GPL-2.0+
++#
++
++obj-y	+= rk3318-box.o
+diff --git a/board/rockchip/rk3318_box/README b/board/rockchip/rk3318_box/README
+new file mode 100644
+index 00000000..6cbb66a4
+--- /dev/null
++++ b/board/rockchip/rk3318_box/README
+@@ -0,0 +1,70 @@
++Introduction
++============
++
++RK3328 key features we might use in U-Boot:
++* CPU: ARMv8 64bit quad-core Cortex-A53
++* IRAM: 36KB
++* DRAM: 4GB-16MB dual-channel
++* eMMC: support eMMC 5.0/5.1, suport HS400, HS200, DDR50
++* SD/MMC: support SD 3.0, MMC 4.51
++* USB: USB2.0 EHCI host port *2
++* Display: RGB/HDMI/DP/MIPI/EDP
++
++evb key features:
++* regulator: pwm regulator for CPU B/L
++* PMIC: rk808
++* debug console: UART2
++
++In order to support Arm Trust Firmware(ATF), we need to use the
++miniloader from rockchip which:
++* do DRAM init
++* load and verify ATF image
++* load and verify U-Boot image
++
++Here is the step-by-step to boot to U-Boot on rk3328.
++
++Get the Source and prebuild binary
++==================================
++
++  > mkdir ~/evb_rk3328
++  > cd ~/evb_rk3328
++  > git clone https://github.com/ARM-software/arm-trusted-firmware.git
++  > git clone https://github.com/rockchip-linux/rkbin
++  > git clone https://github.com/rockchip-linux/rkflashtool
++
++Compile ATF
++===============
++
++  > cd arm-trusted-firmware
++  > make realclean
++  > make CROSS_COMPILE=aarch64-linux-gnu- PLAT=rk3328 bl31
++
++Compile U-Boot
++==================
++
++  > cd ../u-boot
++  > make CROSS_COMPILE=aarch64-linux-gnu- evb-rk3328_defconfig all
++
++Compile rkflashtool
++=======================
++
++  > cd ../rkflashtool
++  > make
++
++Package image for miniloader
++================================
++  > cd ..
++  > cp arm-trusted-firmware/build/rk3328/release/bl31.bin rkbin/rk33
++  > ./rkbin/tools/trust_merger rkbin/tools/RK3328TRUST.ini
++  > ./rkbin/tools/loaderimage --pack --uboot u-boot/u-boot-dtb.bin uboot.img
++  > mkdir image
++  > mv trust.img ./image/
++  > mv uboot.img ./image/rk3328evb-uboot.bin
++
++Flash image
++===============
++Power on(or reset with RESET KEY) with MASKROM KEY preesed, and then:
++
++  > ./rkflashtool/rkflashloader rk3328evb
++
++You should be able to get U-Boot log message in console/UART2 now.
+diff --git a/board/rockchip/rk3318_box/rk3318-box.c b/board/rockchip/rk3318_box/rk3318-box.c
+new file mode 100644
+index 00000000..779bc646
+--- /dev/null
++++ b/board/rockchip/rk3318_box/rk3318-box.c
+@@ -0,0 +1,5 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * (C) Copyright 2016 Rockchip Electronics Co., Ltd
++ */
++
+diff --git a/configs/rk3318-box_defconfig b/configs/rk3318-box_defconfig
+new file mode 100644
+index 00000000..f82f1b83
+--- /dev/null
++++ b/configs/rk3318-box_defconfig
+@@ -0,0 +1,120 @@
++CONFIG_ARM=y
++CONFIG_SKIP_LOWLEVEL_INIT=y
++CONFIG_COUNTER_FREQUENCY=24000000
++CONFIG_ARCH_ROCKCHIP=y
++CONFIG_NR_DRAM_BANKS=1
++CONFIG_SF_DEFAULT_SPEED=20000000
++CONFIG_DEFAULT_DEVICE_TREE="rockchip/rk3318-a95x-z2"
++CONFIG_DM_RESET=y
++CONFIG_ROCKCHIP_RK3328=y
++CONFIG_ROCKCHIP_EXTERNAL_TPL=y
++CONFIG_SPL_DRIVERS_MISC=y
++CONFIG_TARGET_BOX_RK3318=y
++CONFIG_SYS_LOAD_ADDR=0x800800
++CONFIG_PRE_CON_BUF_ADDR=0xf200000
++CONFIG_DEBUG_UART_BASE=0xFF130000
++CONFIG_DEBUG_UART_CLOCK=24000000
++CONFIG_DEBUG_UART=y
++CONFIG_LOCALVERSION="_armbian-2026.04-S88dc-Pa59d-H2165-V16c9-Bd800-R448a"
++# CONFIG_LOCALVERSION_AUTO is not set
++CONFIG_EFI_LOADER=y
++# CONFIG_TOOLS_MKEFICAPSULE is not set
++CONFIG_FIT=y
++CONFIG_FIT_VERBOSE=y
++CONFIG_SPL_FIT_SIGNATURE=y
++CONFIG_SPL_LOAD_FIT=y
++CONFIG_LEGACY_IMAGE_FORMAT=y
++CONFIG_BOOTDELAY=1
++CONFIG_USE_PREBOOT=y
++CONFIG_DEFAULT_FDT_FILE="rockchip/rk3318-box.dtb"
++CONFIG_LOGLEVEL=6
++CONFIG_SILENT_CONSOLE=y
++# CONFIG_SPL_SILENT_CONSOLE is not set
++# CONFIG_TPL_SILENT_CONSOLE is not set
++# CONFIG_SYS_DEVICE_NULLDEV is not set
++# CONFIG_DISPLAY_CPUINFO is not set
++CONFIG_DISPLAY_BOARDINFO_LATE=y
++CONFIG_LAST_STAGE_INIT=y
++CONFIG_BOARD_RNG_SEED=y
++CONFIG_SPL_MAX_SIZE=0x40000
++# CONFIG_SPL_RAW_IMAGE_SUPPORT is not set
++CONFIG_SPL_ATF=y
++CONFIG_SPL_ATF_NO_PLATFORM_PARAM=y
++CONFIG_CMD_BOOTZ=y
++CONFIG_CMD_GPIO=y
++CONFIG_CMD_GPT=y
++CONFIG_CMD_MMC=y
++CONFIG_CMD_USB=y
++# CONFIG_CMD_SETEXPR is not set
++CONFIG_CMD_TIME=y
++CONFIG_CMD_RNG=y
++CONFIG_CMD_BTRFS=y
++CONFIG_SPL_OF_CONTROL=y
++CONFIG_OF_SPL_REMOVE_PROPS="clock-names interrupt-parent assigned-clocks assigned-clock-rates assigned-clock-parents"
++CONFIG_ENV_IS_NOWHERE=y
++CONFIG_SPL_DM_SEQ_ALIAS=y
++CONFIG_REGMAP=y
++CONFIG_SPL_REGMAP=y
++CONFIG_SYSCON=y
++CONFIG_SPL_SYSCON=y
++CONFIG_BUTTON=y
++CONFIG_BUTTON_ADC=y
++CONFIG_BUTTON_GPIO=y
++CONFIG_CLK=y
++CONFIG_SPL_CLK=y
++CONFIG_ROCKCHIP_GPIO=y
++CONFIG_SYS_I2C_ROCKCHIP=y
++CONFIG_MMC_DW=y
++CONFIG_MMC_DW_ROCKCHIP=y
++CONFIG_DM_MDIO=y
++CONFIG_DM_ETH_PHY=y
++CONFIG_PHY_GIGE=y
++CONFIG_ETH_DESIGNWARE=y
++CONFIG_RGMII=y
++CONFIG_MII=y
++CONFIG_RMII=y
++CONFIG_GMAC_ROCKCHIP=y
++CONFIG_NOP_PHY=y
++CONFIG_PHY_ROCKCHIP_INNO_HDMI=y
++CONFIG_PHY_ROCKCHIP_INNO_USB2=y
++CONFIG_PINCTRL=y
++CONFIG_SPL_PINCTRL=y
++CONFIG_DM_PMIC=y
++# CONFIG_SPL_DM_PMIC is not set
++CONFIG_PMIC_RK8XX=y
++CONFIG_REGULATOR_PWM=y
++CONFIG_DM_REGULATOR_FIXED=y
++CONFIG_REGULATOR_RK8XX=y
++CONFIG_PWM_ROCKCHIP=y
++CONFIG_RAM=y
++CONFIG_SPL_RAM=y
++CONFIG_DM_RNG=y
++CONFIG_RNG_ROCKCHIP=y
++CONFIG_BAUDRATE=1500000
++CONFIG_DEBUG_UART_SHIFT=2
++CONFIG_DEBUG_UART_ANNOUNCE=y
++CONFIG_SYS_NS16550_MEM32=y
++CONFIG_SYSINFO=y
++CONFIG_SYSRESET=y
++CONFIG_USB=y
++CONFIG_USB_XHCI_HCD=y
++CONFIG_USB_XHCI_DWC3=y
++CONFIG_USB_EHCI_HCD=y
++CONFIG_USB_EHCI_GENERIC=y
++CONFIG_USB_OHCI_HCD=y
++CONFIG_USB_OHCI_GENERIC=y
++CONFIG_USB_DWC2=y
++CONFIG_USB_DWC3=y
++CONFIG_USB_DWC3_GENERIC=y
++CONFIG_USB_KEYBOARD=y
++CONFIG_USB_KEYBOARD_FN_KEYS=y
++CONFIG_VIDEO=y
++# CONFIG_BACKLIGHT_PWM is not set
++CONFIG_VIDEO_ANSI=y
++# CONFIG_PANEL is not set
++CONFIG_DISPLAY=y
++CONFIG_VIDEO_ROCKCHIP=y
++CONFIG_DISPLAY_ROCKCHIP_HDMI=y
++CONFIG_VIDEO_SIMPLE=y
++CONFIG_SPL_TINY_MEMSET=y
++CONFIG_ERRNO_STR=y
+diff --git a/drivers/usb/host/dwc2.c b/drivers/usb/host/dwc2.c
+index 16f21fa9..a3ffbd35 100644
+--- a/drivers/usb/host/dwc2.c
++++ b/drivers/usb/host/dwc2.c
+@@ -1351,7 +1351,10 @@ static int dwc2_usb_remove(struct udevice *dev)
+ 
+ 	dwc2_uninit_common(priv->regs);
+ 
+-	reset_release_bulk(&priv->resets);
++	// Assert first and then leave the resets deasserted
++	reset_assert_bulk(&priv->resets);
++	reset_deassert_bulk(&priv->resets);
++
+ 	clk_disable_bulk(&priv->clks);
+ 	clk_release_bulk(&priv->clks);
+ 
+diff --git a/drivers/usb/host/ehci-generic.c b/drivers/usb/host/ehci-generic.c
+index 1ae3619c..9b85ed3f 100644
+--- a/drivers/usb/host/ehci-generic.c
++++ b/drivers/usb/host/ehci-generic.c
+@@ -147,9 +147,9 @@ static int ehci_usb_remove(struct udevice *dev)
+ 	if (ret)
+ 		return ret;
+ 
+-	ret = reset_release_bulk(&priv->resets);
+-	if (ret)
+-		return ret;
++	// Assert first and then leave the resets deasserted
++	reset_assert_bulk(&priv->resets);
++	reset_deassert_bulk(&priv->resets);
+ 
+ 	return clk_release_bulk(&priv->clocks);
+ }
+diff --git a/drivers/video/rockchip/rk3328_vop.c b/drivers/video/rockchip/rk3328_vop.c
+index 55233f19..f3405560 100644
+--- a/drivers/video/rockchip/rk3328_vop.c
++++ b/drivers/video/rockchip/rk3328_vop.c
+@@ -4,8 +4,10 @@
+  */
+ 
+ #include <dm.h>
++#include <linux/delay.h>
+ #include <video.h>
+ #include <asm/io.h>
++#include <reset.h>
+ #include "rk_vop.h"
+ 
+ DECLARE_GLOBAL_DATA_PTR;
+@@ -36,11 +38,21 @@ static int rk3328_vop_probe(struct udevice *dev)
+ 	return rk_vop_probe(dev);
+ }
+ 
++/*
++ * During remove phase we assert the resets and deassert them,
++ * so in practice we "turn off" the VOP resetting it and then
++ * "turn on" it. This is especially true for the dlck because
++ * this avoids iommu complaining later during kernel boot
++ * @see https://lore.kernel.org/linux-arm-kernel/20230330131746.1475514-1-jagan@amarulasolutions.com/
++ */
+ static int rk3328_vop_remove(struct udevice *dev)
+ {
+ 	struct rk_vop_priv *priv = dev_get_priv(dev);
+ 	struct rk3288_vop *regs = priv->regs;
+ 	struct rk3288_vop *win_regs = priv->regs + priv->win_offset;
++	struct reset_ctl_bulk resets;
++
++	int ret;
+ 
+ 	/* FIXME: Explicit disabling of WIN0 is needed to avoid iommu
+ 	 * page-fault in Linux, better handling of iommu-address in
+@@ -49,6 +61,18 @@ static int rk3328_vop_remove(struct udevice *dev)
+ 	clrbits_le32(&win_regs->win0_ctrl0, M_WIN0_EN);
+ 	writel(0x01, &regs->reg_cfg_done);
+ 
++	ret = reset_get_bulk(dev, &resets);
++	if (ret) {
++		printf("failed to get resets (ret=%d)\n", ret);
++		return ret;
++	}
++
++	reset_assert_bulk(&resets);
++	udelay(20);
++
++	reset_deassert_bulk(&resets);
++	udelay(20);
++
+ 	return 0;
+ }
+ 
+diff --git a/dts/upstream/src/arm64/rockchip/rk3328.dtsi b/dts/upstream/src/arm64/rockchip/rk3328.dtsi
+index 03b7c431..02e0ad31 100644
+--- a/dts/upstream/src/arm64/rockchip/rk3328.dtsi
++++ b/dts/upstream/src/arm64/rockchip/rk3328.dtsi
+@@ -1054,6 +1054,8 @@
+ 		g-tx-fifo-size = <256 128 128 64 32 16>;
+ 		phys = <&u2phy_otg>;
+ 		phy-names = "usb2-phy";
++		resets = <&cru SRST_USB2OTG>;
++		reset-names = "otg";
+ 		status = "disabled";
+ 	};
+ 
+@@ -1064,6 +1066,8 @@
+ 		clocks = <&cru HCLK_HOST0>, <&u2phy>;
+ 		phys = <&u2phy_host>;
+ 		phy-names = "usb";
++		resets = <&cru SRST_USB2HOST_EHCIPHY>;
++		reset-names = "ehci";
+ 		status = "disabled";
+ 	};
+ 
+@@ -1074,6 +1078,8 @@
+ 		clocks = <&cru HCLK_HOST0>, <&u2phy>;
+ 		phys = <&u2phy_host>;
+ 		phy-names = "usb";
++		resets = <&cru SRST_USB2HOST_EHCIPHY>;
++		reset-names = "ehci";
+ 		status = "disabled";
+ 	};
+ 
+@@ -1101,6 +1107,8 @@
+ 			      "bus_clk";
+ 		dr_mode = "otg";
+ 		phy_type = "utmi_wide";
++		resets = <&cru SRST_USB3OTG>;
++		reset-names = "otg";
+ 		snps,dis-del-phy-power-chg-quirk;
+ 		snps,dis_enblslpm_quirk;
+ 		snps,dis-tx-ipgap-linecheck-quirk;
+diff --git a/include/configs/rk3318-box.h b/include/configs/rk3318-box.h
+new file mode 100644
+index 00000000..2faa3a16
+--- /dev/null
++++ b/include/configs/rk3318-box.h
+@@ -0,0 +1,29 @@
++/* SPDX-License-Identifier: GPL-2.0+ */
++/*
++ * (C) Copyright 2016 Rockchip Electronics Co., Ltd
++ */
++
++#ifndef __RK3318_BOX_H
++#define __RK3318_BOX_H
++
++#include <configs/rk3328_common.h>
++
++#undef BOOT_TARGETS
++
++#define BOOT_TARGETS	"mmc1 mmc3 usb mmc0 pxe dhcp"
++
++#undef CFG_EXTRA_ENV_SETTINGS
++
++#define CFG_EXTRA_ENV_SETTINGS \
++        ENV_MEM_LAYOUT_SETTINGS \
++        "stdin=serial,usbkbd\0" \
++        "stdout=serial,vidconsole\0" \
++        "stderr=serial,vidconsole\0" \
++        "fdtfile=" CONFIG_DEFAULT_FDT_FILE "\0" \
++        "fdt_high=0xffffffffffffffff\0" \
++        "initrd_high=0xffffffffffffffff\0" \
++        "libernt_efi_stage=1\0" \
++        "boot_targets=" BOOT_TARGETS "\0"
++
++
++#endif
+-- 
+2.54.0 (Apple Git-157)
+

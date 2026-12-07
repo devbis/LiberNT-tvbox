@@ -1,0 +1,34 @@
+From b155bf6460f135333e2d9dd30e4f497869cb1877 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 5 Dec 2026 01:12:05 +0400
+Subject: [PATCH] efi: drop the H96 EFI handle scan debug prints
+
+---
+ lib/efi_loader/efi_boottime.c | 7 -------
+ 1 file changed, 7 deletions(-)
+
+diff --git a/lib/efi_loader/efi_boottime.c b/lib/efi_loader/efi_boottime.c
+index db58cc38..c1af3116 100644
+--- a/lib/efi_loader/efi_boottime.c
++++ b/lib/efi_loader/efi_boottime.c
+@@ -1614,17 +1614,10 @@ static efi_status_t efi_locate_handle(
+ 		efiobj = handle->handle;
+ 		size += sizeof(void *);
+ 	} else {
+-#ifdef CONFIG_TARGET_BOX_RK3318
+-		printf("H96 EFI handles: scan begin list=%p next=%p prev=%p\n",
+-		       &efi_obj_list, efi_obj_list.next, efi_obj_list.prev);
+-#endif
+ 		list_for_each_entry(efiobj, &efi_obj_list, link) {
+ 			if (!efi_search(search_type, protocol, efiobj))
+ 				size += sizeof(void *);
+ 		}
+-#ifdef CONFIG_TARGET_BOX_RK3318
+-		printf("H96 EFI handles: scan done size=%zu\n", size);
+-#endif
+ 		if (size == 0)
+ 			return EFI_NOT_FOUND;
+ 	}
+-- 
+2.54.0 (Apple Git-157)
+

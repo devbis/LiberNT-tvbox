@@ -1,0 +1,30 @@
+From 028657497eff93ed4db50c9fceb93da2f09a1d40 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Tue, 1 Dec 2026 23:03:40 +0400
+Subject: [PATCH] [U-Boot] Restore RK3318 UART baudrate to 1500000
+
+Problem: The H96 firmware console and host UART use 1500000 baud, but the chain U-Boot was changed to 115200 for diagnosis.
+
+Why: Keep the second-stage firmware on the board console speed so FreeLDR can inherit it.
+
+How: Restore CONFIG_BAUDRATE=1500000 in the RK3318 box defconfig.
+---
+ configs/rk3318-box_defconfig | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/configs/rk3318-box_defconfig b/configs/rk3318-box_defconfig
+index 02749fdc..c0667cad 100644
+--- a/configs/rk3318-box_defconfig
++++ b/configs/rk3318-box_defconfig
+@@ -95,7 +95,7 @@ CONFIG_RAM=y
+ CONFIG_SPL_RAM=y
+ CONFIG_DM_RNG=y
+ CONFIG_RNG_ROCKCHIP=y
+-CONFIG_BAUDRATE=115200
++CONFIG_BAUDRATE=1500000
+ CONFIG_DEBUG_UART_SHIFT=2
+ CONFIG_DEBUG_UART_ANNOUNCE=y
+ CONFIG_SYS_NS16550_MEM32=y
+-- 
+2.54.0 (Apple Git-157)
+

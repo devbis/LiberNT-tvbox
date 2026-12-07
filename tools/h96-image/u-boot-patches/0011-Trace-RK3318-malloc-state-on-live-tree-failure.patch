@@ -1,0 +1,83 @@
+From e635abed7e7b1cdb58c3dff39baa7f1a91be393a Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Tue, 1 Dec 2026 21:24:45 +0400
+Subject: [PATCH] Trace RK3318 malloc state on live tree failure
+
+---
+ common/dlmalloc.c | 16 +++++++++++++++-
+ lib/of_live.c     | 10 ++++++++++
+ 2 files changed, 25 insertions(+), 1 deletion(-)
+
+diff --git a/common/dlmalloc.c b/common/dlmalloc.c
+index cc4d3a0a..f10d8546 100644
+--- a/common/dlmalloc.c
++++ b/common/dlmalloc.c
+@@ -583,8 +583,14 @@ void *sbrk(ptrdiff_t increment)
+ 	ulong old = mem_malloc_brk;
+ 	ulong new = old + increment;
+ 
+-	if ((new < mem_malloc_start) || (new > mem_malloc_end))
++	if ((new < mem_malloc_start) || (new > mem_malloc_end)) {
++#ifdef CONFIG_TARGET_BOX_RK3318
++		printf("H96 trace: sbrk reject old=%016lx new=%016lx start=%016lx end=%016lx inc=%016lx\n",
++		       old, new, mem_malloc_start, mem_malloc_end,
++		       (ulong)increment);
++#endif
+ 		return (void *)MORECORE_FAILURE;
++	}
+ 
+ 	/*
+ 	 * if we are giving memory back make sure we clear it out since
+@@ -603,6 +609,10 @@ void mem_malloc_init(ulong start, ulong size)
+ 	mem_malloc_start = (ulong)map_sysmem(start, size);
+ 	mem_malloc_end = mem_malloc_start + size;
+ 	mem_malloc_brk = mem_malloc_start;
++#ifdef CONFIG_TARGET_BOX_RK3318
++	printf("H96 trace: dlmalloc start=%016lx end=%016lx brk=%016lx\n",
++	       mem_malloc_start, mem_malloc_end, mem_malloc_brk);
++#endif
+ 
+ #ifdef CONFIG_SYS_MALLOC_DEFAULT_TO_INIT
+ 	malloc_init();
+@@ -613,6 +623,10 @@ void mem_malloc_init(ulong start, ulong size)
+ #if CONFIG_IS_ENABLED(SYS_MALLOC_CLEAR_ON_INIT)
+ 	memset((void *)mem_malloc_start, 0x0, size);
+ #endif
++#ifdef CONFIG_TARGET_BOX_RK3318
++	printf("H96 trace: dlmalloc ready start=%016lx end=%016lx brk=%016lx\n",
++	       mem_malloc_start, mem_malloc_end, mem_malloc_brk);
++#endif
+ }
+ 
+ /* field-extraction macros */
+diff --git a/lib/of_live.c b/lib/of_live.c
+index 9455a258..778233b7 100644
+--- a/lib/of_live.c
++++ b/lib/of_live.c
+@@ -19,6 +19,14 @@
+ #include <dm/of_access.h>
+ #include <linux/err.h>
+ #include <linux/sizes.h>
++#ifdef CONFIG_TARGET_BOX_RK3318
++#include <asm/global_data.h>
++
++DECLARE_GLOBAL_DATA_PTR;
++extern ulong mem_malloc_start;
++extern ulong mem_malloc_end;
++extern ulong mem_malloc_brk;
++#endif
+ 
+ enum {
+ 	BUF_STEP	= SZ_64K,
+@@ -296,6 +304,8 @@ int unflatten_device_tree(const void *blob, struct device_node **mynodes)
+ #ifdef CONFIG_TARGET_BOX_RK3318
+ 	printf("H96 trace: live tree fdt=%p total=%x expanded=%lx\n", blob,
+ 	       fdt_totalsize(blob), size);
++	printf("H96 trace: allocator start=%016lx end=%016lx brk=%016lx flags=%08lx\n",
++	       mem_malloc_start, mem_malloc_end, mem_malloc_brk, gd->flags);
+ #endif
+ 
+ 	/* Allocate memory for the expanded device tree */
+-- 
+2.54.0 (Apple Git-157)
+
