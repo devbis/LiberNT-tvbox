@@ -1,0 +1,88 @@
+From 054ddc7d19df3cf0e9b8579f746b0a9b83c707b3 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Tue, 1 Dec 2026 20:52:23 +0400
+Subject: [PATCH] Normalize RK3318 relocation address
+
+---
+ common/board_f.c | 44 +++++++++++++++++++++++++++++++++-----------
+ 1 file changed, 33 insertions(+), 11 deletions(-)
+
+diff --git a/common/board_f.c b/common/board_f.c
+index 03cc13e5..18343f36 100644
+--- a/common/board_f.c
++++ b/common/board_f.c
+@@ -60,6 +60,20 @@ DECLARE_GLOBAL_DATA_PTR;
+ #define RK3318_TRACE(_where) do { } while (0)
+ #endif
+ 
++#ifdef CONFIG_TARGET_BOX_RK3318
++static ulong rk3318_normalize_ram_addr(ulong addr, const char *name)
++{
++	/* This board's usable RAM is identity-mapped below the 4 GiB boundary. */
++	if ((addr >> 32) == 0xffffffffUL && (u32)addr <= 0xff000000) {
++		printf("H96 trace: normalize %s %016lx -> %08x\n", name, addr,
++		       (u32)addr);
++		return (u32)addr;
++	}
++
++	return addr;
++}
++#endif
++
+ /*
+  * Why is gd allocated a register? Prior to reloc it might be better to
+  * just pass it around to each function in this file?
+@@ -360,6 +374,10 @@ static int setup_dest_addr(void)
+ #endif
+ 	gd->ram_top = gd->ram_base + get_effective_memsize();
+ 	gd->ram_top = board_get_usable_ram_top(gd->mon_len);
++#ifdef CONFIG_TARGET_BOX_RK3318
++	gd->ram_base = rk3318_normalize_ram_addr(gd->ram_base, "RAM base");
++	gd->ram_top = rk3318_normalize_ram_addr(gd->ram_top, "RAM top");
++#endif
+ 	gd->relocaddr = gd->ram_top;
+ 	debug("Ram top: %08llX\n", (unsigned long long)gd->ram_top);
+ 
+@@ -501,17 +519,7 @@ static unsigned long reserve_stack_aligned(size_t size)
+ 	unsigned long start = gd->start_addr_sp;
+ 
+ #ifdef CONFIG_TARGET_BOX_RK3318
+-	/*
+-	 * The Android 2017 U-Boot handoff can leave the RK3328 RAM stack
+-	 * address sign-extended from 32 bits. RK3328 U-Boot uses an identity
+-	 * mapping for RAM below 4 GiB, so canonicalize it before using it as a
+-	 * stack or board-info pointer.
+-	 */
+-	if ((start >> 32) == 0xffffffffUL && (u32)start <= 0xff000000) {
+-		printf("H96 trace: normalize RAM stack %016lx -> %08x\n",
+-		       start, (u32)start);
+-		start = (u32)start;
+-	}
++	start = rk3318_normalize_ram_addr(start, "RAM stack");
+ #endif
+ 
+ 	return ALIGN_DOWN(start - size, 16);
+@@ -734,6 +742,20 @@ static int reloc_bloblist(void)
+ void mcheck_on_ramrelocation(size_t offset);
+ static int setup_reloc(void)
+ {
++#ifdef CONFIG_TARGET_BOX_RK3318
++	/*
++	 * The vendor handoff sign-extends some 32-bit physical RAM addresses.
++	 * The stack allocator canonicalizes its pointers, but relocation uses
++	 * gd->relocaddr directly, so normalize all RAM bounds before copying GD
++	 * and entering relocate_code().
++	 */
++	gd->ram_base = rk3318_normalize_ram_addr(gd->ram_base, "RAM base");
++	gd->ram_top = rk3318_normalize_ram_addr(gd->ram_top, "RAM top");
++	gd->relocaddr = rk3318_normalize_ram_addr(gd->relocaddr,
++						 "U-Boot relocation");
++	gd->start_addr_sp = rk3318_normalize_ram_addr(gd->start_addr_sp,
++						      "RAM stack");
++#endif
+ 	if (!(gd->flags & GD_FLG_SKIP_RELOC)) {
+ #ifdef CONFIG_TEXT_BASE
+ #ifdef ARM
+-- 
+2.54.0 (Apple Git-157)
+

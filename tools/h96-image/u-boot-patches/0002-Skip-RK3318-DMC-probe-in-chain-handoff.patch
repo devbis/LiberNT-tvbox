@@ -1,0 +1,42 @@
+From 0debc3535658ec24e0ddad4bce5feafb13b7c48b Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Tue, 1 Dec 2026 17:52:33 +0400
+Subject: [PATCH] Skip RK3318 DMC probe in chain handoff
+
+---
+ arch/arm/mach-rockchip/sdram.c | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/arch/arm/mach-rockchip/sdram.c b/arch/arm/mach-rockchip/sdram.c
+index d560f90e..525d6bf7 100644
+--- a/arch/arm/mach-rockchip/sdram.c
++++ b/arch/arm/mach-rockchip/sdram.c
+@@ -481,6 +481,17 @@ size_t rockchip_sdram_size(phys_addr_t reg)
+ 
+ int dram_init(void)
+ {
++	/*
++	 * The Android miniloader/BL31 has already trained DRAM before it
++	 * starts this chained U-Boot.  The H96 Max V11 boards in this profile
++	 * have 4 GiB, and probing the RK3328 DMC again is not safe in this
++	 * handoff path.  Report the known board size without touching the DMC.
++	 */
++#ifdef CONFIG_TARGET_BOX_RK3318
++	gd->ram_base = CFG_SYS_SDRAM_BASE;
++	gd->ram_size = SZ_4G;
++	return 0;
++#else
+ 	struct ram_info ram;
+ 	struct udevice *dev;
+ 	int ret;
+@@ -501,6 +512,7 @@ int dram_init(void)
+ 	      (unsigned long)ram.base, (unsigned long)ram.size);
+ 
+ 	return 0;
++#endif
+ }
+ 
+ phys_addr_t board_get_usable_ram_top(phys_size_t total_size)
+-- 
+2.54.0 (Apple Git-157)
+

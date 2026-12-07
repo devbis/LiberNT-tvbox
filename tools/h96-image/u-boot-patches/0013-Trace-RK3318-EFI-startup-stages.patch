@@ -1,0 +1,151 @@
+From 695cba51b7e22a137e406e8fa22b1f6a2f790145 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Tue, 1 Dec 2026 21:44:14 +0400
+Subject: [PATCH] Trace RK3318 EFI startup stages
+
+---
+ common/board_r.c           | 39 ++++++++++++++++++++++++++++++++++++++
+ lib/efi_loader/efi_setup.c | 18 ++++++++++++++++++
+ 2 files changed, 57 insertions(+)
+
+diff --git a/common/board_r.c b/common/board_r.c
+index 972b9116..e7372bae 100644
+--- a/common/board_r.c
++++ b/common/board_r.c
+@@ -669,11 +669,20 @@ static void initcall_run_r(void)
+ 	INITCALL(serial_initialize);
+ 	INITCALL(initr_announce);
+ 	INITCALL(dm_announce);
++#ifdef CONFIG_TARGET_BOX_RK3318
++	printf("H96 stage: after dm_announce\n");
++#endif
+ #if CONFIG_IS_ENABLED(WDT)
+ 	INITCALL(initr_watchdog);
+ #endif
+ 	WATCHDOG_RESET();
++#ifdef CONFIG_TARGET_BOX_RK3318
++	printf("H96 stage: before arch_initr_trap\n");
++#endif
+ 	INITCALL(arch_initr_trap);
++#ifdef CONFIG_TARGET_BOX_RK3318
++	printf("H96 stage: after arch_initr_trap\n");
++#endif
+ #if CONFIG_IS_ENABLED(BOARD_EARLY_INIT_R)
+ 	INITCALL(board_early_init_r);
+ #endif
+@@ -691,8 +700,14 @@ static void initcall_run_r(void)
+ #endif
+ #if CONFIG_IS_ENABLED(ARCH_EARLY_INIT_R)
+ 	INITCALL(arch_early_init_r);
++#endif
++#ifdef CONFIG_TARGET_BOX_RK3318
++	printf("H96 stage: before power_init_board\n");
+ #endif
+ 	INITCALL(power_init_board);
++#ifdef CONFIG_TARGET_BOX_RK3318
++	printf("H96 stage: after power_init_board\n");
++#endif
+ #if CONFIG_IS_ENABLED(MTD_NOR_FLASH)
+ 	INITCALL(initr_flash);
+ #endif
+@@ -702,7 +717,13 @@ static void initcall_run_r(void)
+ 	INITCALL(cpu_init_r);
+ #endif
+ #if CONFIG_IS_ENABLED(EFI_LOADER)
++	#ifdef CONFIG_TARGET_BOX_RK3318
++	printf("H96 stage: before efi_init_early\n");
++	#endif
+ 	INITCALL(efi_init_early);
++	#ifdef CONFIG_TARGET_BOX_RK3318
++	printf("H96 stage: after efi_init_early\n");
++	#endif
+ #endif
+ #if CONFIG_IS_ENABLED(CMD_NAND)
+ 	INITCALL(initr_nand);
+@@ -711,15 +732,27 @@ static void initcall_run_r(void)
+ 	INITCALL(initr_onenand);
+ #endif
+ #if CONFIG_IS_ENABLED(MMC)
++	#ifdef CONFIG_TARGET_BOX_RK3318
++	printf("H96 stage: before initr_mmc\n");
++	#endif
+ 	INITCALL(initr_mmc);
++	#ifdef CONFIG_TARGET_BOX_RK3318
++	printf("H96 stage: after initr_mmc\n");
++	#endif
+ #endif
+ #if CONFIG_IS_ENABLED(XEN)
+ 	INITCALL(xen_init);
+ #endif
+ #if CONFIG_IS_ENABLED(PVBLOCK)
+ 	INITCALL(initr_pvblock);
++#endif
++#ifdef CONFIG_TARGET_BOX_RK3318
++	printf("H96 stage: before initr_env\n");
+ #endif
+ 	INITCALL(initr_env);
++#ifdef CONFIG_TARGET_BOX_RK3318
++	printf("H96 stage: after initr_env\n");
++#endif
+ #if CONFIG_IS_ENABLED(SYS_MALLOC_BOOTPARAMS)
+ 	INITCALL(initr_malloc_bootparams);
+ #endif
+@@ -740,8 +773,14 @@ static void initcall_run_r(void)
+ 	INITCALL(jumptable_init);
+ #if CONFIG_IS_ENABLED(API)
+ 	INITCALL(api_init);
++#endif
++#ifdef CONFIG_TARGET_BOX_RK3318
++	printf("H96 stage: before console_init_r\n");
+ #endif
+ 	INITCALL(console_init_r);	/* fully init console as a device */
++#ifdef CONFIG_TARGET_BOX_RK3318
++	printf("H96 stage: after console_init_r\n");
++#endif
+ #if CONFIG_IS_ENABLED(DISPLAY_BOARDINFO_LATE)
+ 	INITCALL(console_announce_r);
+ 	INITCALL(show_board_info);
+diff --git a/lib/efi_loader/efi_setup.c b/lib/efi_loader/efi_setup.c
+index f06cf49e..49feb969 100644
+--- a/lib/efi_loader/efi_setup.c
++++ b/lib/efi_loader/efi_setup.c
+@@ -192,18 +192,36 @@ int efi_init_early(void)
+ 	allow_unaligned();
+ 
+ 	/* Initialize root node */
++#ifdef CONFIG_TARGET_BOX_RK3318
++	printf("H96 EFI: before root-node registration\n");
++#endif
+ 	ret = efi_root_node_register();
+ 	if (ret != EFI_SUCCESS)
+ 		goto out;
++#ifdef CONFIG_TARGET_BOX_RK3318
++	printf("H96 EFI: after root-node registration\n");
++#endif
+ 
++#ifdef CONFIG_TARGET_BOX_RK3318
++	printf("H96 EFI: before console registration\n");
++#endif
+ 	ret = efi_console_register();
+ 	if (ret != EFI_SUCCESS)
+ 		goto out;
++#ifdef CONFIG_TARGET_BOX_RK3318
++	printf("H96 EFI: after console registration\n");
++#endif
+ 
+ 	/* Initialize EFI driver uclass */
++#ifdef CONFIG_TARGET_BOX_RK3318
++	printf("H96 EFI: before driver initialization\n");
++#endif
+ 	ret = efi_driver_init();
+ 	if (ret != EFI_SUCCESS)
+ 		goto out;
++#ifdef CONFIG_TARGET_BOX_RK3318
++	printf("H96 EFI: after driver initialization\n");
++#endif
+ 
+ 	return 0;
+ out:
+-- 
+2.54.0 (Apple Git-157)
+

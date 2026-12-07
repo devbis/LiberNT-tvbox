@@ -1,0 +1,32 @@
+From caff6548d974c1aa8eed16e75093f63738190ad2 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Tue, 1 Dec 2026 22:12:44 +0400
+Subject: [PATCH] Skip EFI path scan when handle list is empty
+
+---
+ lib/efi_loader/efi_boottime.c | 9 +++++----
+ 1 file changed, 5 insertions(+), 4 deletions(-)
+
+diff --git a/lib/efi_loader/efi_boottime.c b/lib/efi_loader/efi_boottime.c
+index fa1b71a2..f8908de5 100644
+--- a/lib/efi_loader/efi_boottime.c
++++ b/lib/efi_loader/efi_boottime.c
+@@ -2735,10 +2735,11 @@ efi_install_multiple_protocol_interfaces_int(efi_handle_t *handle,
+ 		       i, protocol, protocol_interface);
+ #endif
+ 		/* Check that a device path has not been installed before */
+-		#ifdef CONFIG_TARGET_BOX_RK3318
+-		printf("H96 EFI install: compare device-path GUID\n");
+-		#endif
+-		if (!guidcmp(protocol, &efi_guid_device_path)) {
++		if (list_empty(&efi_obj_list)) {
++#ifdef CONFIG_TARGET_BOX_RK3318
++			printf("H96 EFI install: no existing handles; skip duplicate lookup\n");
++#endif
++		} else if (!guidcmp(protocol, &efi_guid_device_path)) {
+ 			struct efi_device_path *dp = protocol_interface;
+ 
+ #ifdef CONFIG_TARGET_BOX_RK3318
+-- 
+2.54.0 (Apple Git-157)
+

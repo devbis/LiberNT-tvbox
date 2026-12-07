@@ -1,0 +1,30 @@
+From ff5a5181f3faac39f39a330f58d429c01efdb9e5 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Tue, 1 Dec 2026 18:49:47 +0400
+Subject: [PATCH] Trace RK3318 memory reservation handoff
+
+---
+ common/board_f.c | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/common/board_f.c b/common/board_f.c
+index 492d36df..f0a7d76b 100644
+--- a/common/board_f.c
++++ b/common/board_f.c
+@@ -989,8 +989,13 @@ static void initcall_run_f(void)
+ 	RK3318_TRACE("after reserve_uboot");
+ 	INITCALL(reserve_malloc);
+ 	RK3318_TRACE("after reserve_malloc");
++	RK3318_TRACE("before reserve_board");
+ 	INITCALL(reserve_board);
++	RK3318_TRACE("after reserve_board");
++	RK3318_TRACE("before reserve_global_data");
+ 	INITCALL(reserve_global_data);
++	RK3318_TRACE("after reserve_global_data");
++	RK3318_TRACE("before reserve_fdt");
+ 	INITCALL(reserve_fdt);
+ 	RK3318_TRACE("after reserve_fdt");
+ #if CONFIG_IS_ENABLED(OF_BOARD_FIXUP) && \
+-- 
+2.54.0 (Apple Git-157)
+
