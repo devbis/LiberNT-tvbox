@@ -1111,6 +1111,8 @@ SoftGpuSetDisplayMode(
 
         if (Device->Scanout != NULL)
             RtlZeroMemory(Device->Scanout, (SIZE_T)Mode->Pitch * Mode->Height);
+        if (Device->Scanout != NULL && Device->ScanoutCached)
+            SoftGpuCacheClean(Device->Scanout, (SIZE_T)Mode->Pitch * Mode->Height);
     }
 
     KeReleaseMutex(&Device->ScanoutMutex, FALSE);
@@ -1660,6 +1662,13 @@ SoftGpuScanoutStart(
 
     MappingSize = (SIZE_T)Config->ScanoutSize;
     Mapping = Config->ScanoutShadow;
+    if (Mapping == NULL && Config->ScanoutCached)
+    {
+        Mapping = MmMapIoSpace(Config->ScanoutPhysicalAddress,
+                               MappingSize,
+                               MmCached);
+        Device->ScanoutCached = Mapping != NULL;
+    }
     if (Mapping == NULL)
     {
         Mapping = MmMapIoSpace(Config->ScanoutPhysicalAddress,
@@ -1731,6 +1740,7 @@ SoftGpuScanoutStop(
     Mapping = Device->ScanoutShadowed ? NULL : Device->Scanout;
     MappingSize = Device->ScanoutSize;
     Device->ScanoutShadowed = FALSE;
+    Device->ScanoutCached = FALSE;
     Device->Scanout = NULL;
     Device->ScanoutPhys.QuadPart = 0;
     Device->ScanoutSize = 0;
@@ -1797,6 +1807,8 @@ SoftGpuDdiSystemDisplayEnable(
         RtlZeroMemory(Scanout + (SIZE_T)Row * Device->ScanoutPitch,
                       (SIZE_T)Device->Width * SOFTGPU_DISPLAY_BYTES_PER_PIXEL);
     }
+    if (Device->ScanoutCached)
+        SoftGpuCacheClean(Scanout, (SIZE_T)Device->ScanoutPitch * Device->Height);
     KeMemoryBarrier();
 
     *Width = Device->Width;
@@ -1841,7 +1853,28 @@ SoftGpuDdiSystemDisplayWrite(
                       (const UCHAR *)Source + (SIZE_T)Row * SourceStride,
                       (SIZE_T)Width * SOFTGPU_DISPLAY_BYTES_PER_PIXEL);
     }
+    if (Device->ScanoutCached)
+        SoftGpuCacheClean(Scanout + (SIZE_T)PositionY * Device->ScanoutPitch,
+                          (SIZE_T)Height * Device->ScanoutPitch);
     KeMemoryBarrier();
+}
+
+VOID
+SoftGpuCacheClean(
+    _In_ const VOID *Address,
+    _In_ SIZE_T Length)
+{
+#if defined(_M_ARM64)
+    ULONG_PTR P = (ULONG_PTR)Address & ~(ULONG_PTR)63;
+    ULONG_PTR End = (ULONG_PTR)Address + Length;
+
+    for (; P < End; P += 64)
+        __asm__ volatile("dc cvac, %0" : : "r"(P) : "memory");
+    __asm__ volatile("dsb sy" : : : "memory");
+#else
+    UNREFERENCED_PARAMETER(Address);
+    UNREFERENCED_PARAMETER(Length);
+#endif
 }
 
 static BOOLEAN
@@ -1913,6 +1946,7 @@ SoftGpuPresentRectStaged(
         LONG Rows;
         LONG Y;
         PUCHAR Dst;
+        BOOLEAN Overlap;
 
         Chunk.left = DestinationRect->left;
         Chunk.top = Top;
@@ -1920,27 +1954,50 @@ SoftGpuPresentRectStaged(
         Chunk.bottom = min(Top + (LONG)SOFTGPU_PRESENT_CHUNK_ROWS, DestinationRect->bottom);
         Rows = Chunk.bottom - Chunk.top;
         Dst = (PUCHAR)Destination + (SIZE_T)Chunk.top * DestinationPitch + (SIZE_T)Chunk.left * sizeof(ULONG);
-        for (Y = 0; Y < Rows; ++Y)
-        {
-            LONG Offset = Chunk.top + Y - DestinationRect->top;
-            LONG SourceRow = Rotate180 ? Rect->bottom - 1 - Offset : Rect->top + Offset;
-            const ULONG *Src = (const ULONG *)((const UCHAR *)Source + (SIZE_T)SourceRow * SourcePitch) + Rect->left;
-            PULONG Stage = Device->PresentStage + (SIZE_T)Y * Width;
-            ULONG X;
-
-            if (!Rotate180)
-            {
-                RtlCopyMemory(Stage, Src, RowBytes);
-                continue;
-            }
-            for (X = 0; X < Width; ++X)
-                Stage[X] = Src[Width - 1 - X];
-        }
         KeAcquireSpinLock(&Device->PointerLock, &OldIrql);
-        if (Composite)
-            SoftGpuPointerCompositeStage(Device, Device->PresentStage, Width, &Chunk);
-        for (Y = 0; Y < Rows; ++Y)
-            RtlCopyMemory(Dst + (SIZE_T)Y * DestinationPitch, Device->PresentStage + (SIZE_T)Y * Width, RowBytes);
+        Overlap = Composite && Device->PointerBackingValid &&
+                  Chunk.left < Device->PointerSavedRect.right && Chunk.right > Device->PointerSavedRect.left &&
+                  Chunk.top < Device->PointerSavedRect.bottom && Chunk.bottom > Device->PointerSavedRect.top;
+        if (!Overlap && !Rotate180)
+        {
+            /* No software pointer in this chunk and no mirroring: copy straight to the destination. */
+            const UCHAR *DirectSrc = (const UCHAR *)Source +
+                                     (SIZE_T)(Rect->top + (Chunk.top - DestinationRect->top)) * SourcePitch +
+                                     (SIZE_T)Rect->left * sizeof(ULONG);
+
+            if (RowBytes == SourcePitch && RowBytes == DestinationPitch)
+            {
+                RtlCopyMemory(Dst, DirectSrc, RowBytes * Rows);
+            }
+            else
+            {
+                for (Y = 0; Y < Rows; ++Y)
+                    RtlCopyMemory(Dst + (SIZE_T)Y * DestinationPitch, DirectSrc + (SIZE_T)Y * SourcePitch, RowBytes);
+            }
+        }
+        else
+        {
+            for (Y = 0; Y < Rows; ++Y)
+            {
+                LONG Offset = Chunk.top + Y - DestinationRect->top;
+                LONG SourceRow = Rotate180 ? Rect->bottom - 1 - Offset : Rect->top + Offset;
+                const ULONG *Src = (const ULONG *)((const UCHAR *)Source + (SIZE_T)SourceRow * SourcePitch) + Rect->left;
+                PULONG Stage = Device->PresentStage + (SIZE_T)Y * Width;
+                ULONG X;
+
+                if (!Rotate180)
+                {
+                    RtlCopyMemory(Stage, Src, RowBytes);
+                    continue;
+                }
+                for (X = 0; X < Width; ++X)
+                    Stage[X] = Src[Width - 1 - X];
+            }
+            if (Composite)
+                SoftGpuPointerCompositeStage(Device, Device->PresentStage, Width, &Chunk);
+            for (Y = 0; Y < Rows; ++Y)
+                RtlCopyMemory(Dst + (SIZE_T)Y * DestinationPitch, Device->PresentStage + (SIZE_T)Y * Width, RowBytes);
+        }
         KeReleaseSpinLock(&Device->PointerLock, OldIrql);
     }
     return STATUS_SUCCESS;
