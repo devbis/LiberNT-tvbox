@@ -188,6 +188,7 @@ HRESULT h264_decoder_create(REFIID riid, void **ret);
 #ifdef __REACTOS__
 HRESULT vpx_decoder_create(REFIID riid, void **ret);
 #endif
+HRESULT hevc_decoder_create(REFIID riid, void **ret);
 HRESULT h264_encoder_create(REFIID riid, void **ret);
 
 extern const GUID MFAudioFormat_RAW_AAC;

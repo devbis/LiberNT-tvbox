@@ -1,0 +1,18 @@
+; PROJECT:     LiberNT Media Foundation decoders
+; LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+; PURPOSE:     MFT registration (MFT_CATEGORY_VIDEO_DECODER) of the RKVDEC-backed H.264 / HEVC decoders of msmpeg2vdec.
+;              The CLSIDs themselves come from the module's registry resource (msmpeg2vdec_classes.idl); this adds what
+;              DllRegisterServer() writes through MFTRegister(), which the offline hive build cannot capture.
+; COPYRIGHT:   Copyright 2026 LiberNT contributors
+
+[AddReg]
+HKCR,"MediaFoundation\Transforms\62ce7e72-4c71-4d20-b15d-452831a87d9d","",0x00000000,"Microsoft H264 Video Decoder MFT"
+HKCR,"MediaFoundation\Transforms\62ce7e72-4c71-4d20-b15d-452831a87d9d","InputTypes",0x00000001,76,69,64,73,00,00,10,00,80,00,00,aa,00,38,9b,71,48,32,36,34,00,00,10,00,80,00,00,aa,00,38,9b,71,76,69,64,73,00,00,10,00,80,00,00,aa,00,38,9b,71,f0,f4,40,3f,22,56,f8,4f,b6,d8,a1,7a,58,4b,ee,5e
+HKCR,"MediaFoundation\Transforms\62ce7e72-4c71-4d20-b15d-452831a87d9d","OutputTypes",0x00000001,76,69,64,73,00,00,10,00,80,00,00,aa,00,38,9b,71,4e,56,31,32,00,00,10,00,80,00,00,aa,00,38,9b,71,76,69,64,73,00,00,10,00,80,00,00,aa,00,38,9b,71,59,56,31,32,00,00,10,00,80,00,00,aa,00,38,9b,71,76,69,64,73,00,00,10,00,80,00,00,aa,00,38,9b,71,49,59,55,56,00,00,10,00,80,00,00,aa,00,38,9b,71,76,69,64,73,00,00,10,00,80,00,00,aa,00,38,9b,71,49,34,32,30,00,00,10,00,80,00,00,aa,00,38,9b,71,76,69,64,73,00,00,10,00,80,00,00,aa,00,38,9b,71,59,55,59,32,00,00,10,00,80,00,00,aa,00,38,9b,71
+HKCR,"MediaFoundation\Transforms\62ce7e72-4c71-4d20-b15d-452831a87d9d","MFTFlags",0x00010001,0x00000001
+HKCR,"MediaFoundation\Transforms\Categories\d6c02d4b-6833-45b4-971a-05a4b04bab91\62ce7e72-4c71-4d20-b15d-452831a87d9d","",0x00000010
+HKCR,"MediaFoundation\Transforms\420a51a3-d605-430c-b4fc-45274fa6c562","",0x00000000,"Microsoft HEVC Video Decoder MFT"
+HKCR,"MediaFoundation\Transforms\420a51a3-d605-430c-b4fc-45274fa6c562","InputTypes",0x00000001,76,69,64,73,00,00,10,00,80,00,00,aa,00,38,9b,71,48,45,56,43,00,00,10,00,80,00,00,aa,00,38,9b,71,76,69,64,73,00,00,10,00,80,00,00,aa,00,38,9b,71,48,45,56,53,00,00,10,00,80,00,00,aa,00,38,9b,71,76,69,64,73,00,00,10,00,80,00,00,aa,00,38,9b,71,48,32,36,35,00,00,10,00,80,00,00,aa,00,38,9b,71
+HKCR,"MediaFoundation\Transforms\420a51a3-d605-430c-b4fc-45274fa6c562","OutputTypes",0x00000001,76,69,64,73,00,00,10,00,80,00,00,aa,00,38,9b,71,4e,56,31,32,00,00,10,00,80,00,00,aa,00,38,9b,71,76,69,64,73,00,00,10,00,80,00,00,aa,00,38,9b,71,59,56,31,32,00,00,10,00,80,00,00,aa,00,38,9b,71,76,69,64,73,00,00,10,00,80,00,00,aa,00,38,9b,71,49,59,55,56,00,00,10,00,80,00,00,aa,00,38,9b,71,76,69,64,73,00,00,10,00,80,00,00,aa,00,38,9b,71,49,34,32,30,00,00,10,00,80,00,00,aa,00,38,9b,71,76,69,64,73,00,00,10,00,80,00,00,aa,00,38,9b,71,59,55,59,32,00,00,10,00,80,00,00,aa,00,38,9b,71
+HKCR,"MediaFoundation\Transforms\420a51a3-d605-430c-b4fc-45274fa6c562","MFTFlags",0x00010001,0x00000001
+HKCR,"MediaFoundation\Transforms\Categories\d6c02d4b-6833-45b4-971a-05a4b04bab91\420a51a3-d605-430c-b4fc-45274fa6c562","",0x00000010

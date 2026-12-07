@@ -26,3 +26,9 @@ coclass CMSAACDecMFT {}
     uuid(e3aaf548-c9a4-4c6e-234d-5ada374b0000)
 ]
 coclass CMSVPxDecoder {}
+
+[
+    threading(both),
+    uuid(420a51a3-d605-430c-b4fc-45274fa6c562)
+]
+coclass CMSH265DecoderMFT {}

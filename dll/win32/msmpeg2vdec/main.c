@@ -119,9 +119,33 @@ static const IClassFactoryVtbl class_factory_vtbl =
     class_factory_LockServer,
 };
 
+#ifdef MSMPEG2VDEC_RKVDEC
+/* Media Foundation H.264 / HEVC decoders on the RK3328 RKVDEC block (rkvdec_backend.c). The device is opened when a
+ * decoder is created, so a box without it fails there with MF_E_TOPO_CODEC_NOT_FOUND, or falls back to FFmpeg when
+ * that is built in (rkvdec_dispatch.c). */
+#define msmpeg2vdec_load_video() TRUE
+#else
+#define msmpeg2vdec_load_video() msmpeg2vdec_load_ffmpeg()
+#endif
+
+#ifdef MSMPEG2VDEC_FFMPEG
+BOOL msmpeg2vdec_load_ffmpeg(VOID);
+
+#define msmpeg2vdec_load_audio() msmpeg2vdec_load_ffmpeg()
+#define msmpeg2vdec_load_vpx() msmpeg2vdec_load_ffmpeg()
+#else
+#define msmpeg2vdec_load_audio() FALSE
+#define msmpeg2vdec_load_vpx() FALSE
+#endif
+
 static struct class_factory h264_decoder_factory = {{&class_factory_vtbl}, h264_decoder_create};
+#ifdef MSMPEG2VDEC_RKVDEC
+static struct class_factory hevc_decoder_factory = {{&class_factory_vtbl}, hevc_decoder_create};
+#endif
 static struct class_factory aac_decoder_factory = {{&class_factory_vtbl}, aac_decoder_create};
+#ifdef MSMPEG2VDEC_FFMPEG
 static struct class_factory vpx_decoder_factory = {{&class_factory_vtbl}, vpx_decoder_create};
+#endif
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
 {
@@ -130,26 +154,30 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
     return TRUE;
 }
 
-BOOL msmpeg2vdec_load_ffmpeg(VOID);
-
 HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void **out)
 {
     TRACE("clsid %s, iid %s, out %p.\n", debugstr_guid(clsid), debugstr_guid(iid), out);
 
     *out = NULL;
-    if ((IsEqualGUID(clsid, &CLSID_MSH264DecoderMFT) || IsEqualGUID(clsid, &CLSID_MSAACDecMFT) ||
-         IsEqualGUID(clsid, &CLSID_MSVPxDecoder)) &&
-        !msmpeg2vdec_load_ffmpeg())
+    if (((IsEqualGUID(clsid, &CLSID_MSH264DecoderMFT) && !msmpeg2vdec_load_video()) ||
+        (IsEqualGUID(clsid, &CLSID_MSAACDecMFT) && !msmpeg2vdec_load_audio()) ||
+        (IsEqualGUID(clsid, &CLSID_MSVPxDecoder) && !msmpeg2vdec_load_vpx())))
     {
-        WARN("FFmpeg is not installed.\n");
+        WARN("The decoder backend is not available.\n");
         return CLASS_E_CLASSNOTAVAILABLE;
     }
     if (IsEqualGUID(clsid, &CLSID_MSH264DecoderMFT))
         return IClassFactory_QueryInterface(&h264_decoder_factory.IClassFactory_iface, iid, out);
+#ifdef MSMPEG2VDEC_RKVDEC
+    if (IsEqualGUID(clsid, &CLSID_MSH265DecoderMFT))
+        return IClassFactory_QueryInterface(&hevc_decoder_factory.IClassFactory_iface, iid, out);
+#endif
     if (IsEqualGUID(clsid, &CLSID_MSAACDecMFT))
         return IClassFactory_QueryInterface(&aac_decoder_factory.IClassFactory_iface, iid, out);
+#ifdef MSMPEG2VDEC_FFMPEG
     if (IsEqualGUID(clsid, &CLSID_MSVPxDecoder))
         return IClassFactory_QueryInterface(&vpx_decoder_factory.IClassFactory_iface, iid, out);
+#endif
 
     FIXME("Unknown class %s.\n", debugstr_guid(clsid));
     return CLASS_E_CLASSNOTAVAILABLE;
@@ -170,14 +198,15 @@ HRESULT WINAPI DllRegisterServer(void)
         {MFMediaType_Video, MFVideoFormat_I420},
         {MFMediaType_Video, MFVideoFormat_YUY2},
     };
-    MFT_REGISTER_TYPE_INFO vpx_decoder_inputs[] =
+#ifdef MSMPEG2VDEC_RKVDEC
+    MFT_REGISTER_TYPE_INFO hevc_decoder_inputs[] =
     {
-        {MFMediaType_Video, MFVideoFormat_VP90},
+        {MFMediaType_Video, MFVideoFormat_HEVC},
+        {MFMediaType_Video, MFVideoFormat_HEVC_ES},
+        {MFMediaType_Video, MFVideoFormat_H265},
     };
-    MFT_REGISTER_TYPE_INFO vpx_decoder_outputs[] =
-    {
-        {MFMediaType_Video, MFVideoFormat_NV12},
-    };
+#endif
+#ifdef MSMPEG2VDEC_FFMPEG
     MFT_REGISTER_TYPE_INFO aac_decoder_inputs[] =
     {
         {MFMediaType_Audio, MFAudioFormat_AAC},
@@ -189,6 +218,15 @@ HRESULT WINAPI DllRegisterServer(void)
         {MFMediaType_Audio, MFAudioFormat_Float},
         {MFMediaType_Audio, MFAudioFormat_PCM},
     };
+    MFT_REGISTER_TYPE_INFO vpx_decoder_inputs[] =
+    {
+        {MFMediaType_Video, MFVideoFormat_VP90},
+    };
+    MFT_REGISTER_TYPE_INFO vpx_decoder_outputs[] =
+    {
+        {MFMediaType_Video, MFVideoFormat_NV12},
+    };
+#endif
     HRESULT hr;
 
     TRACE(".\n");
@@ -200,6 +238,14 @@ HRESULT WINAPI DllRegisterServer(void)
             ARRAY_SIZE(h264_decoder_inputs), h264_decoder_inputs,
             ARRAY_SIZE(h264_decoder_outputs), h264_decoder_outputs, NULL)))
         return hr;
+#ifdef MSMPEG2VDEC_RKVDEC
+    if (FAILED(hr = MFTRegister(CLSID_MSH265DecoderMFT, MFT_CATEGORY_VIDEO_DECODER,
+            (WCHAR *)L"Microsoft HEVC Video Decoder MFT", MFT_ENUM_FLAG_SYNCMFT,
+            ARRAY_SIZE(hevc_decoder_inputs), hevc_decoder_inputs,
+            ARRAY_SIZE(h264_decoder_outputs), h264_decoder_outputs, NULL)))
+        return hr;
+#endif
+#ifdef MSMPEG2VDEC_FFMPEG
     if (FAILED(hr = MFTRegister(CLSID_MSVPxDecoder, MFT_CATEGORY_VIDEO_DECODER,
             (WCHAR *)L"VP9 Video Decoder MFT", MFT_ENUM_FLAG_SYNCMFT,
             ARRAY_SIZE(vpx_decoder_inputs), vpx_decoder_inputs,
@@ -209,6 +255,9 @@ HRESULT WINAPI DllRegisterServer(void)
             (WCHAR *)L"Microsoft AAC Audio Decoder MFT", MFT_ENUM_FLAG_SYNCMFT,
             ARRAY_SIZE(aac_decoder_inputs), aac_decoder_inputs,
             ARRAY_SIZE(aac_decoder_outputs), aac_decoder_outputs, NULL);
+#else
+    return S_OK;
+#endif
 }
 
 HRESULT WINAPI DllUnregisterServer(void)
@@ -220,7 +269,12 @@ HRESULT WINAPI DllUnregisterServer(void)
     if (FAILED(hr = __wine_unregister_resources()))
         return hr;
     MFTUnregister(CLSID_MSH264DecoderMFT);
+#ifdef MSMPEG2VDEC_RKVDEC
+    MFTUnregister(CLSID_MSH265DecoderMFT);
+#endif
+#ifdef MSMPEG2VDEC_FFMPEG
     MFTUnregister(CLSID_MSAACDecMFT);
     MFTUnregister(CLSID_MSVPxDecoder);
+#endif
     return S_OK;
 }

@@ -19,86 +19,7 @@
 #include <string.h>
 #include "../rkvdec_abi.h"
 #include "rkvdec_hevc.h"
-
-static HANDLE g_Dev = INVALID_HANDLE_VALUE;
-
-static int
-Ioctl(DWORD Code, void *In, DWORD InLen, void *Out, DWORD OutLen)
-{
-    DWORD Got = 0;
-
-    return DeviceIoControl(g_Dev, Code, In, InLen, Out, OutLen, &Got, NULL) ? 0 : (int)GetLastError();
-}
-
-static int
-OsAlloc(void *Ctx, size_t Size, int Cached, rkvdec_buf *Buf)
-{
-    RKVDEC_ALLOC_IN In;
-    RKVDEC_ALLOC_OUT Out;
-    int Err;
-
-    (void)Ctx;
-    In.Size = (ULONG)Size;
-    In.Flags = Cached ? RKVDEC_ALLOC_CACHED : 0;
-    memset(&Out, 0, sizeof(Out));
-    Err = Ioctl(IOCTL_RKVDEC_ALLOC, &In, sizeof(In), &Out, sizeof(Out));
-    if (Err)
-        return Err;
-    Buf->Id = Out.Id;
-    Buf->Size = Out.Size;
-    Buf->Phys = (uint32_t)Out.PhysicalAddress;
-    Buf->Virt = (uint8_t *)(ULONG_PTR)Out.UserAddress;
-    Buf->Cached = Cached;
-    return 0;
-}
-
-static void
-OsFree(void *Ctx, rkvdec_buf *Buf)
-{
-    RKVDEC_FREE_IN In;
-
-    (void)Ctx;
-    In.Id = Buf->Id;
-    Ioctl(IOCTL_RKVDEC_FREE, &In, sizeof(In), NULL, 0);
-    memset(Buf, 0, sizeof(*Buf));
-}
-
-static int
-OsSync(void *Ctx, const rkvdec_buf *Buf, size_t Offset, size_t Length, int Direction)
-{
-    RKVDEC_SYNC_IN In;
-
-    (void)Ctx;
-    if (!Buf->Cached)
-        return 0;
-    In.Id = Buf->Id;
-    In.Offset = (ULONG)Offset;
-    In.Length = (ULONG)Length;
-    In.Direction = Direction == RKVDEC_SYNC_TO_DEVICE ? RKVDEC_SYNC_TO_DEVICE : RKVDEC_SYNC_FROM_DEVICE;
-    return Ioctl(IOCTL_RKVDEC_SYNC, &In, sizeof(In), NULL, 0);
-}
-
-static int
-OsDecode(void *Ctx, const uint32_t *Regs, unsigned NumRegs, unsigned TimeoutMs, rkvdec_decode_result *Result)
-{
-    static RKVDEC_DECODE_IN In;
-    RKVDEC_DECODE_OUT Out;
-    int Err;
-
-    (void)Ctx;
-    memset(&In, 0, sizeof(In));
-    memset(&Out, 0, sizeof(Out));
-    In.TimeoutMs = TimeoutMs;
-    In.NumRegs = NumRegs;
-    memcpy(In.Regs, Regs, NumRegs * 4);
-    Err = Ioctl(IOCTL_RKVDEC_DECODE, &In, sizeof(In), &Out, sizeof(Out));
-    Result->IntStatus = Out.IntStatus;
-    Result->ElapsedUs = Out.ElapsedUs;
-    Result->TimedOut = Out.TimedOut;
-    if (Err)
-        return Err;
-    return (Out.IntStatus & RKVDEC_INT_RDY_STA) && !Out.TimedOut ? 0 : -1;
-}
+#include "rkvdec_os_win.h"
 
 typedef struct OUTCTX
 {
@@ -177,6 +98,7 @@ main(int argc, char **argv)
     long Size;
     uint8_t *Data;
     rkvdec_os Os;
+    rkvdec_win *Win;
     rkhv_dec *Dec;
     OUTCTX Ctx;
     DWORD T0;
@@ -229,17 +151,12 @@ main(int argc, char **argv)
         return 1;
     }
 
-    g_Dev = CreateFileA(RKVDEC_USER_PATH, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
-    if (g_Dev == INVALID_HANDLE_VALUE)
+    Win = rkvdec_win_open(&Os);
+    if (!Win)
     {
         printf("cannot open %s: %lu\n", RKVDEC_USER_PATH, GetLastError());
         return 1;
     }
-    Os.Ctx = NULL;
-    Os.Alloc = OsAlloc;
-    Os.Free = OsFree;
-    Os.Sync = OsSync;
-    Os.Decode = OsDecode;
     Dec = rkhv_dec_create(&Os, Cached);
     if (!Dec)
     {
@@ -265,7 +182,7 @@ main(int argc, char **argv)
 
     rkhv_dec_destroy(Dec);
     fclose(Ctx.File);
-    CloseHandle(g_Dev);
+    rkvdec_win_close(Win);
     free(Data);
     free(Ctx.Row);
     return Ret;

@@ -1,0 +1,13 @@
+; PROJECT:     LiberNT RK3328 RKVDEC video decoder
+; LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+; PURPOSE:     Service key of the rkvdec.sys kernel driver (creates \\.\RkVdec, used by msmpeg2vdec and the rkvdec tools).
+;              Start=2 (auto start, loaded by the service controller after the boot drivers, ErrorControl 0: a load
+;              failure is ignored). Use Start=3 (demand, `sc start rkvdec`) to disable the automatic load.
+; COPYRIGHT:   Copyright 2026 LiberNT contributors
+
+[AddReg]
+HKLM,"SYSTEM\CurrentControlSet\Services\rkvdec","ErrorControl",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Services\rkvdec","ImagePath",0x00020000,"system32\drivers\rkvdec.sys"
+HKLM,"SYSTEM\CurrentControlSet\Services\rkvdec","Start",0x00010001,0x00000002
+HKLM,"SYSTEM\CurrentControlSet\Services\rkvdec","Type",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\rkvdec","DisplayName",0x00000000,"RK3328 RKVDEC Video Decoder"
