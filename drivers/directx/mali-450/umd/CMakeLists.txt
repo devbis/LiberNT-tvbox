@@ -64,3 +64,27 @@ set_module_type(m450ovl win32cui)
 target_link_libraries(m450ovl m450kmt)
 add_importlibs(m450ovl gdi32 user32 msvcrt kernel32 ntdll)
 add_dependencies(m450ovl psdk)
+
+# Direct3D 11 device creation probe (feature levels, driver types).
+add_executable(m450d3d11test m450d3d11test.c)
+set_module_type(m450d3d11test win32cui)
+add_importlibs(m450d3d11test gdi32 user32 msvcrt kernel32)
+add_dependencies(m450d3d11test psdk)
+
+# Process CPU time / thread count probe.
+add_executable(m450ps m450ps.c)
+set_module_type(m450ps win32cui)
+add_importlibs(m450ps msvcrt kernel32)
+add_dependencies(m450ps psdk)
+
+# Runs a program under the debugger API and logs its debug strings and exceptions.
+add_executable(m450dbg m450dbg.c)
+set_module_type(m450dbg win32cui)
+add_importlibs(m450dbg msvcrt kernel32)
+add_dependencies(m450dbg psdk)
+
+# D3DCompile profile probe.
+add_executable(m450d3dcomp m450d3dcomp.c)
+set_module_type(m450d3dcomp win32cui)
+add_importlibs(m450d3dcomp msvcrt kernel32)
+add_dependencies(m450d3dcomp psdk)
