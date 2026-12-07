@@ -1,0 +1,51 @@
+From 38a8b4ed5042d70dd61c7f11e78e89b5649480dd Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Tue, 1 Dec 2026 19:08:45 +0400
+Subject: [PATCH] Keep RK3318 handoff below reserved RAM top
+
+---
+ arch/arm/mach-rockchip/sdram.c | 5 +++++
+ common/board_f.c               | 7 +++++++
+ 2 files changed, 12 insertions(+)
+
+diff --git a/arch/arm/mach-rockchip/sdram.c b/arch/arm/mach-rockchip/sdram.c
+index 60e59e81..7b837eee 100644
+--- a/arch/arm/mach-rockchip/sdram.c
++++ b/arch/arm/mach-rockchip/sdram.c
+@@ -521,5 +521,10 @@ phys_addr_t board_get_usable_ram_top(phys_size_t total_size)
+ 	/* Make sure U-Boot only uses the space below the 4G address boundary */
+ 	u64 top = min_t(u64, CFG_SYS_SDRAM_BASE + SDRAM_MAX_SIZE, SZ_4G);
+ 
++#ifdef CONFIG_TARGET_BOX_RK3318
++	/* The stock H96 Max V11 memory map ends at 0xff000000. */
++	top = min_t(u64, top, 0xff000000ULL);
++#endif
++
+ 	return (gd->ram_top > top) ? top : gd->ram_top;
+ }
+diff --git a/common/board_f.c b/common/board_f.c
+index f0a7d76b..2e72a054 100644
+--- a/common/board_f.c
++++ b/common/board_f.c
+@@ -539,11 +539,18 @@ static int reserve_malloc(void)
+ /* (permanently) allocate a Board Info struct */
+ static int reserve_board(void)
+ {
++	RK3318_TRACE("reserve_board entered");
+ 	if (!gd->bd) {
+ 		gd->start_addr_sp = reserve_stack_aligned(sizeof(struct bd_info));
++#ifdef CONFIG_TARGET_BOX_RK3318
++		printf("H96 trace: reserve_board address=%016lx size=%zu\n",
++		       gd->start_addr_sp, sizeof(struct bd_info));
++#endif
+ 		gd->bd = (struct bd_info *)map_sysmem(gd->start_addr_sp,
+ 						      sizeof(struct bd_info));
++		RK3318_TRACE("reserve_board mapped board info");
+ 		memset(gd->bd, '\0', sizeof(struct bd_info));
++		RK3318_TRACE("reserve_board cleared board info");
+ 		debug("Reserving %zu Bytes for Board Info at: %08lx\n",
+ 		      sizeof(struct bd_info), gd->start_addr_sp);
+ 	}
+-- 
+2.54.0 (Apple Git-157)
+

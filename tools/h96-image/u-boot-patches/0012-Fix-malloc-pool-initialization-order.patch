@@ -1,0 +1,55 @@
+From 046d6b136360b91f264390d1db7240e402779d29 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Tue, 1 Dec 2026 21:36:21 +0400
+Subject: [PATCH] Fix malloc pool initialization order
+
+---
+ common/dlmalloc.c | 21 +++++++++++++++------
+ 1 file changed, 15 insertions(+), 6 deletions(-)
+
+diff --git a/common/dlmalloc.c b/common/dlmalloc.c
+index f10d8546..eca1f721 100644
+--- a/common/dlmalloc.c
++++ b/common/dlmalloc.c
+@@ -606,7 +606,18 @@ void *sbrk(ptrdiff_t increment)
+ 
+ void mem_malloc_init(ulong start, ulong size)
+ {
+-	mem_malloc_start = (ulong)map_sysmem(start, size);
++	ulong malloc_start = (ulong)map_sysmem(start, size);
++
++	/*
++	 * The clear-on-init pool may overlap relocated allocator state on
++	 * platforms which place their malloc pool below relocated U-Boot.
++	 * Clear it before writing any allocator bookkeeping into that range.
++	 */
++#if CONFIG_IS_ENABLED(SYS_MALLOC_CLEAR_ON_INIT)
++	memset((void *)malloc_start, 0x0, size);
++#endif
++
++	mem_malloc_start = malloc_start;
+ 	mem_malloc_end = mem_malloc_start + size;
+ 	mem_malloc_brk = mem_malloc_start;
+ #ifdef CONFIG_TARGET_BOX_RK3318
+@@ -618,15 +629,13 @@ void mem_malloc_init(ulong start, ulong size)
+ 	malloc_init();
+ #endif
+ 
+-	debug("using memory %#lx-%#lx for malloc()\n", mem_malloc_start,
+-	      mem_malloc_end);
+-#if CONFIG_IS_ENABLED(SYS_MALLOC_CLEAR_ON_INIT)
+-	memset((void *)mem_malloc_start, 0x0, size);
+-#endif
+ #ifdef CONFIG_TARGET_BOX_RK3318
+ 	printf("H96 trace: dlmalloc ready start=%016lx end=%016lx brk=%016lx\n",
+ 	       mem_malloc_start, mem_malloc_end, mem_malloc_brk);
+ #endif
++
++	debug("using memory %#lx-%#lx for malloc()\n", mem_malloc_start,
++	      mem_malloc_end);
+ }
+ 
+ /* field-extraction macros */
+-- 
+2.54.0 (Apple Git-157)
+

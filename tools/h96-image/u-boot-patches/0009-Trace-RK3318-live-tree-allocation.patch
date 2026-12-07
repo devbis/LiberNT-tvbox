@@ -1,0 +1,56 @@
+From c37084849a1c247fdecfc509d35d05522ea6d4b6 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Tue, 1 Dec 2026 21:07:43 +0400
+Subject: [PATCH] Trace RK3318 live tree allocation
+
+---
+ common/board_r.c |  4 ++++
+ lib/of_live.c    | 14 ++++++++++++++
+ 2 files changed, 18 insertions(+)
+
+diff --git a/common/board_r.c b/common/board_r.c
+index 76f9fc09..972b9116 100644
+--- a/common/board_r.c
++++ b/common/board_r.c
+@@ -231,6 +231,10 @@ static int initr_malloc(void)
+ 	 * reserve_noncached().
+ 	 */
+ 	start = gd->relocaddr - TOTAL_MALLOC_LEN;
++#ifdef CONFIG_TARGET_BOX_RK3318
++	printf("H96 trace: malloc reloc=%016lx start=%016lx size=%lx\n",
++	       gd->relocaddr, start, (ulong)TOTAL_MALLOC_LEN);
++#endif
+ 	gd_set_malloc_start(start);
+ 	mem_malloc_init(start, TOTAL_MALLOC_LEN);
+ 	return 0;
+diff --git a/lib/of_live.c b/lib/of_live.c
+index 24200b94..9455a258 100644
+--- a/lib/of_live.c
++++ b/lib/of_live.c
+@@ -293,9 +293,23 @@ int unflatten_device_tree(const void *blob, struct device_node **mynodes)
+ 	size = ALIGN(size, 4);
+ 
+ 	debug("  size is %lx, allocating...\n", size);
++#ifdef CONFIG_TARGET_BOX_RK3318
++	printf("H96 trace: live tree fdt=%p total=%x expanded=%lx\n", blob,
++	       fdt_totalsize(blob), size);
++#endif
+ 
+ 	/* Allocate memory for the expanded device tree */
+ 	mem = memalign(__alignof__(struct device_node), size + 4);
++	if (!mem) {
++#ifdef CONFIG_TARGET_BOX_RK3318
++		printf("H96 trace: live tree allocation failed (%lx bytes)\n",
++		       size + 4);
++#endif
++		return -ENOMEM;
++	}
++#ifdef CONFIG_TARGET_BOX_RK3318
++	printf("H96 trace: live tree allocation=%p\n", mem);
++#endif
+ 	memset(mem, '\0', size);
+ 
+ 	/* Set up value for dm_test_livetree_align() */
+-- 
+2.54.0 (Apple Git-157)
+

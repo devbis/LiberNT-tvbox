@@ -1,0 +1,100 @@
+From f90b5aa92087f3fe934a41ebb3ddde8892628e7f Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Tue, 1 Dec 2026 21:55:05 +0400
+Subject: [PATCH] Trace RK3318 EFI root protocol registration
+
+---
+ lib/efi_loader/efi_boottime.c  | 18 ++++++++++++++++++
+ lib/efi_loader/efi_root_node.c | 14 ++++++++++++++
+ 2 files changed, 32 insertions(+)
+
+diff --git a/lib/efi_loader/efi_boottime.c b/lib/efi_loader/efi_boottime.c
+index de57823b..f6a63a70 100644
+--- a/lib/efi_loader/efi_boottime.c
++++ b/lib/efi_loader/efi_boottime.c
+@@ -2711,12 +2711,23 @@ efi_install_multiple_protocol_interfaces_int(efi_handle_t *handle,
+ 		if (!protocol)
+ 			break;
+ 		protocol_interface = efi_va_arg(argptr, void*);
++#ifdef CONFIG_TARGET_BOX_RK3318
++		printf("H96 EFI install: protocol[%d]=%p interface=%p\n",
++		       i, protocol, protocol_interface);
++#endif
+ 		/* Check that a device path has not been installed before */
+ 		if (!guidcmp(protocol, &efi_guid_device_path)) {
+ 			struct efi_device_path *dp = protocol_interface;
+ 
++#ifdef CONFIG_TARGET_BOX_RK3318
++			printf("H96 EFI install: before device-path lookup\n");
++#endif
+ 			ret = EFI_CALL(efi_locate_device_path(protocol, &dp,
+ 							      &old_handle));
++#ifdef CONFIG_TARGET_BOX_RK3318
++			printf("H96 EFI install: after device-path lookup ret=%lx\n",
++			       ret);
++#endif
+ 			if (ret == EFI_SUCCESS &&
+ 			    dp->type == DEVICE_PATH_TYPE_END) {
+ 				EFI_PRINT("Path %pD already installed\n",
+@@ -2725,9 +2736,16 @@ efi_install_multiple_protocol_interfaces_int(efi_handle_t *handle,
+ 				break;
+ 			}
+ 		}
++#ifdef CONFIG_TARGET_BOX_RK3318
++		printf("H96 EFI install: before interface install[%d]\n", i);
++#endif
+ 		ret = EFI_CALL(efi_install_protocol_interface(handle, protocol,
+ 							      EFI_NATIVE_INTERFACE,
+ 							      protocol_interface));
++#ifdef CONFIG_TARGET_BOX_RK3318
++		printf("H96 EFI install: after interface install[%d] ret=%lx\n",
++		       i, ret);
++#endif
+ 		if (ret != EFI_SUCCESS)
+ 			break;
+ 		i++;
+diff --git a/lib/efi_loader/efi_root_node.c b/lib/efi_loader/efi_root_node.c
+index e5246f65..266f5404 100644
+--- a/lib/efi_loader/efi_root_node.c
++++ b/lib/efi_loader/efi_root_node.c
+@@ -34,9 +34,15 @@ efi_status_t efi_root_node_register(void)
+ 	struct efi_root_dp *dp;
+ 
+ 	/* Create device path protocol */
++#ifdef CONFIG_TARGET_BOX_RK3318
++	printf("H96 EFI root: before calloc\n");
++#endif
+ 	dp = calloc(1, sizeof(*dp));
+ 	if (!dp)
+ 		return EFI_OUT_OF_RESOURCES;
++#ifdef CONFIG_TARGET_BOX_RK3318
++	printf("H96 EFI root: after calloc dp=%p\n", dp);
++#endif
+ 
+ 	/* Fill vendor node */
+ 	dp->vendor.dp.type = DEVICE_PATH_TYPE_HARDWARE_DEVICE;
+@@ -50,6 +56,10 @@ efi_status_t efi_root_node_register(void)
+ 	dp->end.length = sizeof(struct efi_device_path);
+ 
+ 	/* Create root node and install protocols */
++#ifdef CONFIG_TARGET_BOX_RK3318
++	printf("H96 EFI root: before protocol install list=%p next=%p prev=%p\n",
++	       &efi_obj_list, efi_obj_list.next, efi_obj_list.prev);
++#endif
+ 	ret = efi_install_multiple_protocol_interfaces
+ 		(&efi_root,
+ 		 /* Device path protocol */
+@@ -85,6 +95,10 @@ efi_status_t efi_root_node_register(void)
+ 		 &efi_hii_config_routing,
+ #endif
+ 		 NULL);
++#ifdef CONFIG_TARGET_BOX_RK3318
++	printf("H96 EFI root: after protocol install ret=%lx handle=%p\n",
++	       ret, efi_root);
++#endif
+ 	efi_root->type = EFI_OBJECT_TYPE_U_BOOT_FIRMWARE;
+ 	return ret;
+ }
+-- 
+2.54.0 (Apple Git-157)
+

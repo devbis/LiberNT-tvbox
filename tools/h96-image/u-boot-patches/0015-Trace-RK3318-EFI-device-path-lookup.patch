@@ -1,0 +1,74 @@
+From 661283106fdad5c1e8434731fb5e126d08cfef6f Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Tue, 1 Dec 2026 22:04:05 +0400
+Subject: [PATCH] Trace RK3318 EFI device path lookup
+
+---
+ lib/efi_loader/efi_boottime.c | 22 ++++++++++++++++++++++
+ 1 file changed, 22 insertions(+)
+
+diff --git a/lib/efi_loader/efi_boottime.c b/lib/efi_loader/efi_boottime.c
+index f6a63a70..fa1b71a2 100644
+--- a/lib/efi_loader/efi_boottime.c
++++ b/lib/efi_loader/efi_boottime.c
+@@ -1611,10 +1611,17 @@ static efi_status_t efi_locate_handle(
+ 		efiobj = handle->handle;
+ 		size += sizeof(void *);
+ 	} else {
++#ifdef CONFIG_TARGET_BOX_RK3318
++		printf("H96 EFI handles: scan begin list=%p next=%p prev=%p\n",
++		       &efi_obj_list, efi_obj_list.next, efi_obj_list.prev);
++#endif
+ 		list_for_each_entry(efiobj, &efi_obj_list, link) {
+ 			if (!efi_search(search_type, protocol, efiobj))
+ 				size += sizeof(void *);
+ 		}
++#ifdef CONFIG_TARGET_BOX_RK3318
++		printf("H96 EFI handles: scan done size=%zu\n", size);
++#endif
+ 		if (size == 0)
+ 			return EFI_NOT_FOUND;
+ 	}
+@@ -1880,6 +1887,10 @@ efi_status_t EFIAPI efi_locate_device_path(const efi_guid_t *protocol,
+ 	efi_status_t ret;
+ 
+ 	EFI_ENTRY("%pUs, %p, %p", protocol, device_path, device);
++#ifdef CONFIG_TARGET_BOX_RK3318
++	printf("H96 EFI path: enter protocol=%p path=%p\n", protocol,
++	       device_path ? *device_path : NULL);
++#endif
+ 
+ 	if (!protocol || !device_path || !*device_path) {
+ 		ret = EFI_INVALID_PARAMETER;
+@@ -1888,10 +1899,18 @@ efi_status_t EFIAPI efi_locate_device_path(const efi_guid_t *protocol,
+ 
+ 	/* Find end of device path */
+ 	len = efi_dp_instance_size(*device_path);
++#ifdef CONFIG_TARGET_BOX_RK3318
++	printf("H96 EFI path: instance size=%zu\n", len);
++	printf("H96 EFI path: before handle lookup\n");
++#endif
+ 
+ 	/* Get all handles implementing the protocol */
+ 	ret = EFI_CALL(efi_locate_handle_buffer(BY_PROTOCOL, protocol, NULL,
+ 						&no_handles, &handles));
++#ifdef CONFIG_TARGET_BOX_RK3318
++	printf("H96 EFI path: after handle lookup ret=%lx count=%zu\n", ret,
++	       ret == EFI_SUCCESS ? no_handles : 0);
++#endif
+ 	if (ret != EFI_SUCCESS)
+ 		goto out;
+ 
+@@ -2716,6 +2735,9 @@ efi_install_multiple_protocol_interfaces_int(efi_handle_t *handle,
+ 		       i, protocol, protocol_interface);
+ #endif
+ 		/* Check that a device path has not been installed before */
++		#ifdef CONFIG_TARGET_BOX_RK3318
++		printf("H96 EFI install: compare device-path GUID\n");
++		#endif
+ 		if (!guidcmp(protocol, &efi_guid_device_path)) {
+ 			struct efi_device_path *dp = protocol_interface;
+ 
+-- 
+2.54.0 (Apple Git-157)
+

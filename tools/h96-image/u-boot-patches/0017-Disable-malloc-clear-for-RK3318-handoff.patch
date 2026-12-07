@@ -1,0 +1,26 @@
+From 07182ab2bcd26382f2b2a61d8a25471211052be7 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Tue, 1 Dec 2026 22:19:55 +0400
+Subject: [PATCH] Disable malloc clear for RK3318 handoff
+
+---
+ configs/rk3318-box_defconfig | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/configs/rk3318-box_defconfig b/configs/rk3318-box_defconfig
+index bb4629c9..c0667cad 100644
+--- a/configs/rk3318-box_defconfig
++++ b/configs/rk3318-box_defconfig
+@@ -19,6 +19,9 @@ CONFIG_LOCALVERSION="_armbian-2026.04-S88dc-Pa59d-H2165-V16c9-Bd800-R448a"
+ # CONFIG_LOCALVERSION_AUTO is not set
+ CONFIG_EFI_LOADER=y
+ CONFIG_SYS_MALLOC_DEFAULT_TO_INIT=y
++# The malloc pool overlaps relocated BSS on this handoff. Clearing it erases
++# EFI state such as efi_gd, initialized before board_init_r().
++# CONFIG_SYS_MALLOC_CLEAR_ON_INIT is not set
+ # CONFIG_TOOLS_MKEFICAPSULE is not set
+ CONFIG_FIT=y
+ CONFIG_FIT_VERBOSE=y
+-- 
+2.54.0 (Apple Git-157)
+

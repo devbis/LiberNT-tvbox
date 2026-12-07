@@ -1,0 +1,49 @@
+From da335a899898f1ca122bbc7c8f9a2cbfb4cb5692 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 5 Dec 2026 01:13:09 +0400
+Subject: [PATCH] efi: apply the U-Boot Ethernet MAC to the DTB handed to the
+ payload
+
+The LiberNT Ethernet driver reads local-mac-address from its node; without the fixup the board MAC
+in the U-Boot environment never reaches it.
+---
+ lib/efi_loader/efi_helper.c | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/lib/efi_loader/efi_helper.c b/lib/efi_loader/efi_helper.c
+index 44b806aa..971c7042 100644
+--- a/lib/efi_loader/efi_helper.c
++++ b/lib/efi_loader/efi_helper.c
+@@ -9,6 +9,7 @@
+ #include <bootm.h>
+ #include <efi_device_path.h>
+ #include <env.h>
++#include <fdt_support.h>
+ #include <image.h>
+ #include <log.h>
+ #include <malloc.h>
+@@ -545,6 +546,7 @@ void *efi_get_configuration_table(const efi_guid_t *guid)
+ efi_status_t efi_install_fdt(void *fdt)
+ {
+ 	struct bootm_headers img = { 0 };
++	const char *ethaddr;
+ 	efi_status_t ret;
+ 
+ 	/*
+@@ -594,6 +596,13 @@ efi_status_t efi_install_fdt(void *fdt)
+ 		log_err("out of memory\n");
+ 		return EFI_OUT_OF_RESOURCES;
+ 	}
++	ethaddr = env_get("ethaddr");
++	if (ethaddr) {
++		log_info("applying Ethernet MAC %s to EFI DTB\n", ethaddr);
++		fdt_fixup_ethernet(fdt);
++	} else {
++		log_warning("no Ethernet MAC in U-Boot environment for EFI DTB\n");
++	}
+ 
+ 	if (image_setup_libfdt(&img, fdt, false)) {
+ 		log_err("failed to process device tree\n");
+-- 
+2.54.0 (Apple Git-157)
+

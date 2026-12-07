@@ -1,0 +1,24 @@
+From 5ab7f66600e772ea85f30733b0fbdfc40e5e4fc3 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Tue, 1 Dec 2026 21:17:32 +0400
+Subject: [PATCH] Initialize full malloc pool for RK3318 handoff
+
+---
+ configs/rk3318-box_defconfig | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/configs/rk3318-box_defconfig b/configs/rk3318-box_defconfig
+index d970ec17..bb4629c9 100644
+--- a/configs/rk3318-box_defconfig
++++ b/configs/rk3318-box_defconfig
+@@ -18,6 +18,7 @@ CONFIG_DEBUG_UART=y
+ CONFIG_LOCALVERSION="_armbian-2026.04-S88dc-Pa59d-H2165-V16c9-Bd800-R448a"
+ # CONFIG_LOCALVERSION_AUTO is not set
+ CONFIG_EFI_LOADER=y
++CONFIG_SYS_MALLOC_DEFAULT_TO_INIT=y
+ # CONFIG_TOOLS_MKEFICAPSULE is not set
+ CONFIG_FIT=y
+ CONFIG_FIT_VERBOSE=y
+-- 
+2.54.0 (Apple Git-157)
+
