@@ -482,10 +482,45 @@ static const char *default_dbgstr_wn( const WCHAR *str, int n )
 }
 
 
+
+/* LiberNT: when LIBERNT_DBGFILE is set, debug output is also appended to that file (the kernel boot log keeps only kernel messages). */
+static int dbg_out( const char *prefix, const char *format, va_list args )
+{
+    static volatile LONG opened;
+    static HANDLE file = INVALID_HANDLE_VALUE;
+    va_list copy;
+    int ret;
+
+    va_copy( copy, args );
+    ret = vDbgPrintExWithPrefix( prefix, -1, 0, format, args );
+    if (!opened)
+    {
+        char path[260];
+
+        if (GetEnvironmentVariableA( "LIBERNT_DBGFILE", path, sizeof(path) ) && path[0])
+            file = CreateFileA( path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS,
+                                FILE_ATTRIBUTE_NORMAL, NULL );
+        opened = 1;
+    }
+    if (file != INVALID_HANDLE_VALUE)
+    {
+        char text[1200];
+        DWORD written;
+        int n = _snprintf( text, sizeof(text) - 1, "%s", prefix ? prefix : "" );
+
+        if (n < 0) n = 0;
+        n += _vsnprintf( text + n, sizeof(text) - 1 - n, format, copy );
+        if (n < 0 || n > (int)sizeof(text) - 1) n = sizeof(text) - 1;
+        WriteFile( file, text, n, &written, NULL );
+    }
+    va_end( copy );
+    return ret;
+}
+
 /* default implementation of wine_dbg_vprintf */
 static int default_dbg_vprintf( const char *format, va_list args )
 {
-    return vDbgPrintExWithPrefix("", -1, 0, format, args);
+    return dbg_out("", format, args);
 }
 
 
@@ -506,7 +541,7 @@ static int winefmt_default_dbg_vlog( enum __wine_debug_class cls, struct __wine_
         len += _snprintf(prefix + len, max_len - len, "%s:%s:%s ", debug_classes[cls], channel->name, func);
 
     prefix[max_len - 1] = 0;
-    return vDbgPrintExWithPrefix(prefix, -1, 0, format, args);
+    return dbg_out(prefix, format, args);
 }
 
 /* ReactOS format (default) */
@@ -529,7 +564,7 @@ static int rosfmt_default_dbg_vlog( enum __wine_debug_class cls, struct __wine_d
         len += _snprintf(prefix + len, max_len - len, "%s:%s: ", channel->name, func);
 
     prefix[max_len - 1] = 0;
-    return vDbgPrintExWithPrefix(prefix, -1, 0, format, args);
+    return dbg_out(prefix, format, args);
 }
 
 /* Extended format */
@@ -557,7 +592,7 @@ static int extfmt_default_dbg_vlog( enum __wine_debug_class cls, struct __wine_d
         len += _snprintf(prefix + len, max_len - len, "%s:%s ", channel->name, func);
 
     prefix[max_len - 1] = 0;
-    return vDbgPrintExWithPrefix(prefix, -1, 0, format, args);
+    return dbg_out(prefix, format, args);
 }
 
 /* wrappers to use the function pointers */
