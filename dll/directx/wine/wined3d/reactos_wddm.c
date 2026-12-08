@@ -115,7 +115,7 @@ BOOL wined3d_get_first_wddm_adapter_luid(LUID *luid)
     D3DKMT_QUERYADAPTERINFO query = {0};
     D3DKMT_ADAPTERTYPE type;
     D3DKMT_CLOSEADAPTER close_adapter;
-    BOOL found = FALSE;
+    BOOL found = FALSE, found_hardware = FALSE;
     ULONG i;
 
     if (D3DKMTEnumAdapters2(&enum_adapters) || !enum_adapters.NumAdapters)
@@ -126,6 +126,7 @@ BOOL wined3d_get_first_wddm_adapter_luid(LUID *luid)
     if (D3DKMTEnumAdapters2(&enum_adapters))
         enum_adapters.NumAdapters = 0;
 
+    /* Adapter start order is not stable: prefer a hardware renderer over the software one. */
     for (i = 0; i < enum_adapters.NumAdapters; ++i)
     {
         memset(&type, 0, sizeof(type));
@@ -133,10 +134,12 @@ BOOL wined3d_get_first_wddm_adapter_luid(LUID *luid)
         query.Type = KMTQAITYPE_ADAPTERTYPE;
         query.pPrivateDriverData = &type;
         query.PrivateDriverDataSize = sizeof(type);
-        if (!found && (!D3DKMTQueryAdapterInfo(&query) && type.RenderSupported))
+        if (!found_hardware && !D3DKMTQueryAdapterInfo(&query) && type.RenderSupported
+                && (!found || !type.SoftwareDevice))
         {
             *luid = adapters[i].AdapterLuid;
             found = TRUE;
+            found_hardware = !type.SoftwareDevice;
         }
         close_adapter.hAdapter = adapters[i].hAdapter;
         D3DKMTCloseAdapter(&close_adapter);
@@ -144,4 +147,16 @@ BOOL wined3d_get_first_wddm_adapter_luid(LUID *luid)
 
     free(adapters);
     return found;
+}
+
+BOOL wined3d_wddm_adapter_can_render(D3DKMT_HANDLE kmt_adapter)
+{
+    D3DKMT_QUERYADAPTERINFO query = {0};
+    D3DKMT_ADAPTERTYPE type = {0};
+
+    query.hAdapter = kmt_adapter;
+    query.Type = KMTQAITYPE_ADAPTERTYPE;
+    query.pPrivateDriverData = &type;
+    query.PrivateDriverDataSize = sizeof(type);
+    return D3DKMTQueryAdapterInfo(&query) || type.RenderSupported;
 }
