@@ -3991,6 +3991,10 @@ BOOLEAN
 DxgkIsDisplayBridgeDevice(
     _In_opt_ PDEVICE_OBJECT DeviceObject);
 
+BOOLEAN
+DxgkAdapterSupportsRender(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
 NTSTATUS
 DxgkCreateRedirectionSurface(
     _In_ PDXGKRNL_ADAPTER Adapter,
