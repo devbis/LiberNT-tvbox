@@ -2694,7 +2694,13 @@ static void init_format_fbo_compat_info(const struct wined3d_adapter *adapter,
     unsigned int i, type;
     GLuint fbo;
 
+#ifdef __REACTOS__
+    /* The ICD's glGetInternalformativ answers are not reliable (FRAMEBUFFER_RENDERABLE comes back as "no" for
+     * everything), so always probe framebuffer completeness instead. */
+    if (FALSE)
+#else
     if (gl_info->supported[ARB_INTERNALFORMAT_QUERY2])
+#endif
     {
         for (i = 0; i < WINED3D_FORMAT_COUNT; ++i)
         {
@@ -5748,6 +5754,16 @@ BOOL wined3d_get_primary_adapter_luid(LUID *luid)
 #endif
 
     *luid = open_adapter_param.AdapterLuid;
+#if defined(__REACTOS__) && defined(REACTOS_WINE_WDDM)
+    {
+        LUID render;
+
+        /* A display-only adapter cannot render: the primary output is driven through the first render adapter. */
+        if (!wined3d_wddm_adapter_can_render(open_adapter_param.hAdapter)
+                && wined3d_get_first_wddm_adapter_luid(&render))
+            *luid = render;
+    }
+#endif
     close_adapter_param.hAdapter = open_adapter_param.hAdapter;
     D3DKMTCloseAdapter(&close_adapter_param);
     return TRUE;

@@ -1104,6 +1104,10 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
                     SkippedOwner = TRUE;
                 }
             }
+            /* Which adapter enumerates the primary output depends on adapter start order. The software adapter composes
+             * for any output: its frames reach the display adapter through the cross-adapter scanout path. */
+            if (!OwnsOutput && Pass == 2 && IsSoftware && SUCCEEDED(Status) && HasNativeDriver(Desc.AdapterLuid))
+                OwnsOutput = TRUE;
             if (OwnsOutput)
             {
                 const D3D_FEATURE_LEVEL Levels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0};

@@ -5168,6 +5168,7 @@ extern CRITICAL_SECTION wined3d_command_cs;
 
 #if defined(__REACTOS__) && defined(REACTOS_WINE_WDDM)
 BOOL wined3d_get_first_wddm_adapter_luid(LUID *luid);
+BOOL wined3d_wddm_adapter_can_render(D3DKMT_HANDLE kmt_adapter);
 void wined3d_get_wddm_adapter_identifier(D3DKMT_HANDLE kmt_adapter,
         struct wined3d_adapter_identifier *identifier);
 #endif
