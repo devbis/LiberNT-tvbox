@@ -416,7 +416,7 @@ SoftGpuPlatformQueryStart(_In_ PSOFTGPU_DEVICE Device,
     Config->ScanoutPhysicalAddress = PostInfo.PhysicAddress;
     Config->ScanoutPitch = PostInfo.Pitch;
     Config->ScanoutSize = PostLength;
-    Config->ScanoutCached = TRUE;
+    Config->ScanoutCached = FALSE;
     Config->SystemDisplayDirect = TRUE;
     Config->HighestFrameBufferAddress.QuadPart = 0xffffffffLL; /* VOP WIN0 addresses 32 bits */
     Config->MinimumAllocationSlabSize = WorkingSetSize;
