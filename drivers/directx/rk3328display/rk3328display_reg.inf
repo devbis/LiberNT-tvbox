@@ -7,8 +7,6 @@ HKLM,"SYSTEM\CurrentControlSet\Services\rk3328display","Group",0x00000000,"Video
 HKLM,"SYSTEM\CurrentControlSet\Services\rk3328display","ImagePath",0x00020000,"system32\drivers\rk3328display.sys"
 HKLM,"SYSTEM\CurrentControlSet\Services\rk3328display","Start",0x00010001,0x00000003
 HKLM,"SYSTEM\CurrentControlSet\Services\rk3328display","Type",0x00010001,0x00000001
-HKLM,"SYSTEM\CurrentControlSet\Services\rk3328display","UserModeDriverName",0x00010000,"softgpuum.dll"
-HKLM,"SYSTEM\CurrentControlSet\Services\rk3328display","UserModeDriverNameWow",0x00010000,"softgpuum.dll"
 HKLM,"SYSTEM\CurrentControlSet\Services\rk3328display\Video","Service",0x00000000,"rk3328display"
 HKLM,"SYSTEM\CurrentControlSet\Services\rk3328display\Device0","InstalledDisplayDrivers",0x00010000,"framebuf"
 HKLM,"SYSTEM\CurrentControlSet\Services\rk3328display\Device0","Device Description",0x00000000,"Rockchip RK3328/RK3318 VOP firmware display"

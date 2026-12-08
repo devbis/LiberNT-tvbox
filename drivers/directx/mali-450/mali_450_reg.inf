@@ -8,8 +8,6 @@ HKLM,"SYSTEM\CurrentControlSet\Services\mali_450","Group",0x00000000,"Video"
 HKLM,"SYSTEM\CurrentControlSet\Services\mali_450","ImagePath",0x00020000,"system32\drivers\mali_450.sys"
 HKLM,"SYSTEM\CurrentControlSet\Services\mali_450","Start",0x00010001,0x00000003
 HKLM,"SYSTEM\CurrentControlSet\Services\mali_450","Type",0x00010001,0x00000001
-HKLM,"SYSTEM\CurrentControlSet\Services\mali_450","UserModeDriverName",0x00010000,"<>","softgpud3d.dll","softgpud3d.dll"
-HKLM,"SYSTEM\CurrentControlSet\Services\mali_450","UserModeDriverNameWow",0x00010000,"<>","softgpud3d.dll","softgpud3d.dll"
 HKLM,"SYSTEM\CurrentControlSet\Services\mali_450\Video","Service",0x00000000,"mali_450"
 HKLM,"SYSTEM\CurrentControlSet\Services\mali_450\Device0","InstalledDisplayDrivers",0x00010000,"framebuf"
 HKLM,"SYSTEM\CurrentControlSet\Services\mali_450\Device0","Device Description",0x00000000,"Arm Mali-450 MP GPU (WDDM)"
