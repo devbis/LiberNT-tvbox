@@ -1311,7 +1311,7 @@ SoftGpuPlatformQueryDescriptor(
 MEMORY_CACHING_TYPE
 SoftGpuPlatformSegmentCacheType(VOID)
 {
-    return MmCached;
+    return MmWriteCombined;
 }
 
 NTSTATUS
