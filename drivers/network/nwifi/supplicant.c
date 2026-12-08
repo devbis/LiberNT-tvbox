@@ -1294,7 +1294,6 @@ NwifiSupplicantInstallKeysWorker(
     DOT11_CIPHER_ALGORITHM Cipher;
     DOT11_MAC_ADDRESS Bssid;
     NDIS_STATUS Status;
-    ULONG Waited;
 
     if (Context == NULL || Context->Msm == NULL)
     {
@@ -1304,9 +1303,6 @@ NwifiSupplicantInstallKeysWorker(
     Adapter = Msm->Adapter;
     RtlZeroMemory(&Keys, sizeof(Keys));
     RtlZeroMemory(Bssid, sizeof(Bssid));
-
-    for (Waited = 0; Waited < 100 && InterlockedCompareExchange(&Adapter->PendingSends, 0, 0) != 0; ++Waited)
-        NdisMSleep(5000);
 
     /* Re-validate under the MSM lock: a disconnect/disassoc may have stopped the
      * supplicant between queueing and running this item. */
@@ -1503,6 +1499,7 @@ NwifiSupplicantRxEapol(
     ULONG Generation = 0;
     BOOLEAN QueueInstall = FALSE;
     BOOLEAN QueueGroupInstall = FALSE;
+    BOOLEAN DeferReply = FALSE;
     BOOLEAN ReplyUnencrypted = TRUE;
     BOOLEAN QueueRefill = FALSE;
     NDIS_STATUS SendStatus;
@@ -1560,6 +1557,8 @@ NwifiSupplicantRxEapol(
         Generation = Sup->Generation;
         QueueGroupInstall = TRUE;
     }
+    DeferReply = (NewState == RSNA_STATE_COMPLETED &&
+                  !Sup->KeysInstalled);
     if (NewState == RSNA_STATE_COMPLETED && Sup->KeysInstalled &&
         Length >= 7 && !(Eapol[6] & 0x08))
         ReplyUnencrypted = FALSE;
@@ -1569,7 +1568,7 @@ NwifiSupplicantRxEapol(
             Length, (ULONG)OutLen, NewState, Error);
     if (QueueRefill)
         NwifiSupplicantQueueRefill(Msm);
-    if (OutLen != 0)
+    if (OutLen != 0 && !DeferReply)
     {
         SendStatus = NwifiInjectL2Frame(Msm->Adapter,
                                         SrcMac,
@@ -1592,9 +1591,19 @@ NwifiSupplicantRxEapol(
             NwifiAllocate(sizeof(*Context));
         if (Context != NULL)
         {
+            if (OutLen == 0 || OutLen > sizeof(Context->Eapol))
+            {
+                NwifiFree(Context);
+                Context = NULL;
+            }
+        }
+        if (Context != NULL)
+        {
             Context->Msm = Msm;
             Context->Generation = Generation;
-            Context->EapolLength = 0;
+            RtlCopyMemory(Context->PeerMac, SrcMac, sizeof(Context->PeerMac));
+            Context->EapolLength = (ULONG)OutLen;
+            RtlCopyMemory(Context->Eapol, OutFrame, Context->EapolLength);
         }
         if (Context == NULL ||
             !NwifiMsmQueueWorkItem(Msm,
