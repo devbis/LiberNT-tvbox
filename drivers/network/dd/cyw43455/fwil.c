@@ -139,7 +139,7 @@ CywSdpcmSendData(
     Padded = ALIGN_UP(Total, ULONG);
 
     Avail = (UCHAR)(Adapter->TxMax - Adapter->TxSeq);
-    if ((Avail & 0x80) || Avail == 0 || Adapter->TxFlow)
+    if ((Avail & 0x80) || Avail == 0 || (Adapter->TxFlow & CYW_TX_PREC_MASK))
     {
         return STATUS_DEVICE_BUSY;
     }
@@ -152,7 +152,7 @@ CywSdpcmSendData(
     KeWaitForSingleObject(&Adapter->F2Lock, Executive, KernelMode, FALSE, NULL);
 
     Avail = (UCHAR)(Adapter->TxMax - Adapter->TxSeq);
-    if ((Avail & 0x80) || Avail == 0 || Adapter->TxFlow)
+    if ((Avail & 0x80) || Avail == 0 || (Adapter->TxFlow & CYW_TX_PREC_MASK))
     {
         KeReleaseMutex(&Adapter->F2Lock, FALSE);
         return STATUS_DEVICE_BUSY;
@@ -208,7 +208,7 @@ CywSdpcmSendNb(
     Dest = Frame + SDPCM_HEADER_LEN + BCDC_HEADER_LEN;
 
     Avail = (UCHAR)(Adapter->TxMax - Adapter->TxSeq);
-    if ((Avail & 0x80) || Avail == 0 || Adapter->TxFlow)
+    if ((Avail & 0x80) || Avail == 0 || (Adapter->TxFlow & CYW_TX_PREC_MASK))
     {
         return STATUS_DEVICE_BUSY;
     }
@@ -216,7 +216,7 @@ CywSdpcmSendNb(
     KeWaitForSingleObject(&Adapter->F2Lock, Executive, KernelMode, FALSE, NULL);
 
     Avail = (UCHAR)(Adapter->TxMax - Adapter->TxSeq);
-    if ((Avail & 0x80) || Avail == 0 || Adapter->TxFlow)
+    if ((Avail & 0x80) || Avail == 0 || (Adapter->TxFlow & CYW_TX_PREC_MASK))
     {
         KeReleaseMutex(&Adapter->F2Lock, FALSE);
         return STATUS_DEVICE_BUSY;
