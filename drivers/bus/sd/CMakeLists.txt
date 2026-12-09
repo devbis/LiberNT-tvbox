@@ -29,7 +29,7 @@ list(APPEND SOURCE
 
 add_library(sdbus MODULE ${SOURCE} sdbus.rc)
 if(H96_MAX_V11_SUPPORT)
-    target_compile_definitions(sdbus PRIVATE H96_PROTECT_EMMC)
+    target_compile_definitions(sdbus PRIVATE H96_PROTECT_EMMC H96_ACTIVITY_LED)
 endif()
 set_module_type(sdbus kernelmodedriver)
 target_link_libraries(sdbus fdtdrv wdmguid)
