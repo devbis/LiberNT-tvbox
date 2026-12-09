@@ -6,6 +6,7 @@
  */
 
 #include "sdbus.h"
+#include "hardware.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -3121,6 +3122,8 @@ SdBusHandleDeviceCommand(
     HasData = (DataLength > 0 && Mdl != NULL &&
                CmdDesc->TransferType != SDTT_CMD_ONLY);
     MaxRetries = HasData ? SD_MAX_RETRIES : 0;
+    if (HasData)
+        SdBusRk3328Activity(FdoExtension);
 
     for (Retry = 0; ; Retry++)
     {

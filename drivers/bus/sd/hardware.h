@@ -112,4 +112,9 @@ NTSTATUS
 SdBusRk3328Attach(
     _In_ PFDO_EXTENSION FdoExtension);
 
+/* Flashes the activity LED (H96 Max V11 SD card controller only; no-op elsewhere). */
+VOID
+SdBusRk3328Activity(
+    _In_ PFDO_EXTENSION FdoExtension);
+
 #endif /* _SDBUS_HARDWARE_H_ */
