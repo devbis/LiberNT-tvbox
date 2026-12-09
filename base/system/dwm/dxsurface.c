@@ -270,6 +270,33 @@ DwmDxRetireRemovedDevice(ULONG DeviceIndex)
     DwmDxCloseDevice(&g_Devices[DeviceIndex]);
 }
 
+/* The adapter that owns a shared resource. A resource opens only on a device of its own adapter. */
+BOOL
+DwmDxQueryShareAdapterLuid(ULONG GlobalShare, LUID *Luid)
+{
+    DWM_D3DKMT_GETSHAREDRESOURCEADAPTERLUID Query;
+
+    if (!g_GetSharedResourceAdapterLuidResolved)
+    {
+        HMODULE Gdi32 = GetModuleHandleW(L"gdi32.dll");
+
+        if (Gdi32 != NULL)
+        {
+            g_GetSharedResourceAdapterLuid =
+                (PFN_DWM_D3DKMT_GETSHAREDRESOURCEADAPTERLUID)GetProcAddress(Gdi32, "D3DKMTGetSharedResourceAdapterLuid");
+        }
+        g_GetSharedResourceAdapterLuidResolved = TRUE;
+    }
+    if (g_GetSharedResourceAdapterLuid == NULL || GlobalShare == 0)
+        return FALSE;
+    RtlZeroMemory(&Query, sizeof(Query));
+    Query.hGlobalShare = GlobalShare;
+    if (!NT_SUCCESS(g_GetSharedResourceAdapterLuid(&Query)))
+        return FALSE;
+    *Luid = Query.AdapterLuid;
+    return TRUE;
+}
+
 static BOOL
 DwmDxOpenView(const DWM_DX_SOURCE *Source, DWM_DX_VIEW *View)
 {

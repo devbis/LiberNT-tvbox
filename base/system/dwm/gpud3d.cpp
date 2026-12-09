@@ -1463,6 +1463,33 @@ BOOL SurfaceCurrent(const Surface *Slot, const DWM_WIN *Window)
            Slot->Image.Width == (LONG)Window->BaseWidth && Slot->Image.Height == (LONG)Window->BaseHeight;
 }
 
+/* The CDD publishes window FRONT surfaces on the adapter that owns the desktop. A compositor on another adapter
+ * (software rendering in front of a native display driver) cannot open them, so those windows upload from the
+ * mapped surface with dirty rectangles instead. */
+BOOL BaseShareForeign(const DWM_WIN *Window)
+{
+    struct Entry { ULONG Share, Generation; LUID Compositor; BOOL Foreign; };
+    static Entry Cache[16];
+    static ULONG Next;
+    if (Window->BaseGlobalShare == 0)
+        return FALSE;
+    for (Entry &E : Cache)
+    {
+        if (E.Share == Window->BaseGlobalShare && E.Generation == Window->BaseGeneration &&
+            E.Compositor.LowPart == State.AdapterLuid.LowPart && E.Compositor.HighPart == State.AdapterLuid.HighPart)
+            return E.Foreign;
+    }
+    LUID Owner;
+    if (!DwmDxQueryShareAdapterLuid(Window->BaseGlobalShare, &Owner))
+        return FALSE;
+    Entry &E = Cache[Next++ % ARRAYSIZE(Cache)];
+    E.Share = Window->BaseGlobalShare;
+    E.Generation = Window->BaseGeneration;
+    E.Compositor = State.AdapterLuid;
+    E.Foreign = Owner.LowPart != State.AdapterLuid.LowPart || Owner.HighPart != State.AdapterLuid.HighPart;
+    return E.Foreign;
+}
+
 Texture *UploadGdi(const DWM_WIN *Window, const BYTE *Pixels)
 {
     if (Window->Generation == 0 || Window->BaseUpdateId == 0 ||
@@ -1914,7 +1941,7 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
     if (Image == NULL)
     {
         DPT_SCOPE Trace = DptBegin(&g_DwmPresentTrace, DPT_TEXTURE);
-        Image = !Client && Window->BaseGlobalShare == 0 ? UploadGdi(Window, Pixels) : Import(Window, Client);
+        Image = !Client && (Window->BaseGlobalShare == 0 || BaseShareForeign(Window)) ? UploadGdi(Window, Pixels) : Import(Window, Client);
         DptEnd(&g_DwmPresentTrace, Trace, Image != NULL, 0);
     }
     if (Image == NULL)
@@ -2496,7 +2523,8 @@ DwmD3dPrepareWindow(const DWM_WIN *Window, ULONG Index)
 BOOL
 DwmD3dNeedsSurfacePixels(const DWM_WIN *Window)
 {
-    if (!State.Active || Window == NULL || Window->BaseGlobalShare != 0 || Window->BaseUpdateId == 0)
+    if (!State.Active || Window == NULL || Window->BaseUpdateId == 0 ||
+        (Window->BaseGlobalShare != 0 && !BaseShareForeign(Window)))
         return FALSE;
     Surface *Slot = FindSurface(Window, FALSE);
     return !SurfaceCurrent(Slot, Window) || Slot->UpdateId != Window->BaseUpdateId;
