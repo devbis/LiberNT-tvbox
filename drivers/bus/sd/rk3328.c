@@ -597,11 +597,145 @@ Done:
     return Status;
 }
 
+#ifdef H96_ACTIVITY_LED
+/*
+ * H96 Max V11: the "working" LED on GPIO2_C7 (blue when driven high, red otherwise) shows SD card
+ * activity. Every storage controller (SD card, eMMC) feeds it; the Wi-Fi SDIO controller does not.
+ * Every failure just leaves the LED off.
+ */
+#define RK3328_GPIO2_BASE           0xFF230000ULL
+#define RK3328_GPIO2_SIZE           0x100
+#define RK3328_GPIO2_GATE_BIT       9
+#define RK3328_LED_BIT              (1UL << 23)
+#define RK3328_LED_HOLD_100NS       300000LL    /* 30 ms after the last transfer */
+
+static PUCHAR SdBusLedGpio;
+#define RK3328_LED_MAX_OWNERS       4
+static PFDO_EXTENSION SdBusLedOwners[RK3328_LED_MAX_OWNERS];
+static KTIMER SdBusLedTimer;
+static KDPC SdBusLedDpc;
+static KSPIN_LOCK SdBusLedLock;
+static volatile LONG SdBusLedLit;
+static BOOLEAN SdBusLedReady;
+
+static VOID
+SdBusRk3328LedSet(_In_ BOOLEAN On)
+{
+    KIRQL OldIrql;
+    ULONG Value;
+
+    KeAcquireSpinLock(&SdBusLedLock, &OldIrql);
+    Value = READ_REGISTER_ULONG((PULONG)(SdBusLedGpio + RK3328_GPIO_DATA));
+    Value = On ? (Value | RK3328_LED_BIT) : (Value & ~RK3328_LED_BIT);
+    WRITE_REGISTER_ULONG((PULONG)(SdBusLedGpio + RK3328_GPIO_DATA), Value);
+    KeReleaseSpinLock(&SdBusLedLock, OldIrql);
+}
+
+static VOID
+NTAPI
+SdBusRk3328LedDpc(_In_ PKDPC Dpc,
+                  _In_opt_ PVOID Context,
+                  _In_opt_ PVOID Arg1,
+                  _In_opt_ PVOID Arg2)
+{
+    UNREFERENCED_PARAMETER(Dpc);
+    UNREFERENCED_PARAMETER(Context);
+    UNREFERENCED_PARAMETER(Arg1);
+    UNREFERENCED_PARAMETER(Arg2);
+
+    InterlockedExchange(&SdBusLedLit, 0);
+    SdBusRk3328LedSet(FALSE);
+}
+
+static VOID
+SdBusRk3328LedInit(_In_ PFDO_EXTENSION FdoExtension, _In_ PUCHAR Cru)
+{
+    PHYSICAL_ADDRESS Address;
+    ULONG Direction;
+    ULONG Index;
+
+    if (SdBusLedReady)
+    {
+        for (Index = 0; Index < RK3328_LED_MAX_OWNERS; Index++)
+        {
+            if (SdBusLedOwners[Index] == NULL)
+            {
+                SdBusLedOwners[Index] = FdoExtension;
+                break;
+            }
+        }
+        return;
+    }
+    Address.QuadPart = RK3328_GPIO2_BASE;
+    SdBusLedGpio = MmMapIoSpace(Address, RK3328_GPIO2_SIZE, MmNonCached);
+    if (SdBusLedGpio == NULL)
+        return;
+    SdBusRk3328EnableGate(Cru, RK3328_CRU_GPIO_GATE, RK3328_GPIO2_GATE_BIT);
+    KeInitializeSpinLock(&SdBusLedLock);
+    KeInitializeTimer(&SdBusLedTimer);
+    KeInitializeDpc(&SdBusLedDpc, SdBusRk3328LedDpc, NULL);
+    Direction = READ_REGISTER_ULONG((PULONG)(SdBusLedGpio + RK3328_GPIO_DIRECTION));
+    WRITE_REGISTER_ULONG((PULONG)(SdBusLedGpio + RK3328_GPIO_DIRECTION), Direction | RK3328_LED_BIT);
+    SdBusRk3328LedSet(FALSE);
+    SdBusLedOwners[0] = FdoExtension;
+    SdBusLedReady = TRUE;
+    DPRINT1("SdBusRk3328: SD activity LED on GPIO2_C7\n");
+}
+
+static VOID
+SdBusRk3328LedStop(_In_ PFDO_EXTENSION FdoExtension)
+{
+    ULONG Index;
+
+    if (!SdBusLedReady)
+        return;
+    for (Index = 0; Index < RK3328_LED_MAX_OWNERS; Index++)
+    {
+        if (SdBusLedOwners[Index] == FdoExtension)
+            SdBusLedOwners[Index] = NULL;
+    }
+    KeCancelTimer(&SdBusLedTimer);
+    SdBusRk3328LedSet(FALSE);
+}
+#endif
+
+VOID
+SdBusRk3328Activity(_In_ PFDO_EXTENSION FdoExtension)
+{
+#ifdef H96_ACTIVITY_LED
+    LARGE_INTEGER Due;
+    ULONG Index;
+    BOOLEAN Owned = FALSE;
+
+    if (!SdBusLedReady)
+        return;
+    for (Index = 0; Index < RK3328_LED_MAX_OWNERS; Index++)
+    {
+        if (SdBusLedOwners[Index] == FdoExtension)
+        {
+            Owned = TRUE;
+            break;
+        }
+    }
+    if (!Owned)
+        return;
+    if (InterlockedExchange(&SdBusLedLit, 1) == 0)
+        SdBusRk3328LedSet(TRUE);
+    Due.QuadPart = -RK3328_LED_HOLD_100NS;
+    KeSetTimer(&SdBusLedTimer, Due, &SdBusLedDpc);
+#else
+    UNREFERENCED_PARAMETER(FdoExtension);
+#endif
+}
+
 static VOID
 SdBusRk3328Release(_In_ PFDO_EXTENSION FdoExtension)
 {
     PSDBUS_RK3328_EXTENSION Extension = FdoExtension->HardwareExtension;
 
+#ifdef H96_ACTIVITY_LED
+    SdBusRk3328LedStop(FdoExtension);
+#endif
     if (Extension == NULL)
         return;
     if (Extension->ResetReady)
@@ -761,6 +895,10 @@ SdBusRk3328Attach(_In_ PFDO_EXTENSION FdoExtension)
                           RK3328_CRU_CLKGATE_BASE + RK3328_CLKGATE_PERI * sizeof(ULONG),
                           Instance->HclkGateBit);
     SdBusRk3328PulseReset(Cru, ResetId);
+#ifdef H96_ACTIVITY_LED
+    if (Instance->HclkId != RK3328_HCLK_SDIO)
+        SdBusRk3328LedInit(FdoExtension, Cru);
+#endif
     MmUnmapIoSpace(Cru, RK3328_CRU_SIZE);
 
     FdoExtension->DwMmcBusHz = BusHz;
