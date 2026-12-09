@@ -95,6 +95,10 @@ set(_fex_sdk_cmake_args
     -DREACTOS_SDK_CXX_RUNTIME:PATH=${REACTOS_LIBCXX_ROOT}
     -DREACTOS:BOOL=ON
     -DREACTOS_SDK:BOOL=ON
+    # FEX's own ENABLE_CCACHE sets RULE_LAUNCH_COMPILE to "ccache sloppiness=...",
+    # which stacked on the compiler launcher below makes ccache run "ccache" as
+    # the compiler. The launcher alone caches, so switch FEX's own off.
+    -DENABLE_CCACHE:BOOL=OFF
     ${REACTOS_NESTED_COMPILER_LAUNCHER})
 
 function(fex_discard_stale_build _name _binary_dir)
