@@ -27,6 +27,10 @@
 
 #define CYW_F1_BLOCKSIZE                64
 #define CYW_F2_BLOCKSIZE                512
+/* The SDPCM flow-control byte is a per-precedence mask (as in Linux brcmfmac, which only holds back
+ * the precedences whose bit is set).  Every frame is sent at priority 0 (best effort = precedence 0),
+ * so only bit 0 may stop the data path; other bits throttle classes this driver does not use. */
+#define CYW_TX_PREC_MASK                0x01
 
 #define SDIO_CCCR_IOEx                  0x02
 #define SDIO_CCCR_IORx                  0x03
