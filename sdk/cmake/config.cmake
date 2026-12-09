@@ -261,9 +261,15 @@ if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64" OR ARCH STREQUAL "arm64" OR ARC
    (ARCH STREQUAL "arm" AND RPI3_SUPPORT))
     set(_mesa_gallium_source_arch TRUE)
 endif()
+# Release images leave the optional software Mesa ICDs out, but a build that
+# asks for the Lima Mali-450 driver has no other OpenGL ICD for the GPU.
+set(_mesa_gallium_release_ok FALSE)
+if(NOT CMAKE_BUILD_TYPE STREQUAL Release OR ENABLE_MESA_LIMA)
+    set(_mesa_gallium_release_ok TRUE)
+endif()
 cmake_dependent_option(MESA_GALLIUM_FROM_SOURCE
                        "Build the Mesa Gallium OpenGL ICD from source" OFF
-                       "_mesa_gallium_source_arch;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC;NOT CMAKE_BUILD_TYPE STREQUAL Release" OFF)
+                       "_mesa_gallium_source_arch;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC;_mesa_gallium_release_ok" OFF)
 unset(ENABLE_MESA_SOFTPIPE CACHE)
 if(MESA_GALLIUM_FROM_SOURCE)
     set(ENABLE_MESA_LLVMPIPE ON CACHE BOOL
