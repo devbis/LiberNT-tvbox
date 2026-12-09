@@ -254,6 +254,7 @@ if(_wow_swcore_source)
 endif()
 if(WOW64_I386_MESA_FILE OR _wow_swcore_source)
     list(APPEND _wow64_i386_cmake_args
+        -DMESA_GALLIUM_IN_RELEASE:BOOL=${MESA_GALLIUM_FROM_SOURCE}
         -DMESA_BISON:FILEPATH=${MESA_BISON}
         -DMESA_FLEX:FILEPATH=${MESA_FLEX}
         -DMESA_PYTHON:FILEPATH=${MESA_PYTHON})
