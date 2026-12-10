@@ -15,7 +15,8 @@
  * While APLL relocks, clk_core runs from GPLL (divided to at most 600 MHz),
  * which is how the Linux rockchip cpuclk switches too. Register layouts and
  * operating points follow the Linux clk-rk3328 and pwm-rockchip drivers and
- * the cpu0-opp-table of the box's own Android device tree (408 to 1104 MHz).
+ * the cpu0-opp-table of the box's own Android device tree (408 to 1104 MHz), plus the
+ * disabled 1200 MHz point of the Armbian rk3318-box device tree.
  *
  * The driver takes over only a CPU that U-Boot left on one of its operating
  * points with a running PWM; otherwise it refuses to start and changes nothing.
@@ -24,6 +25,8 @@
  * sensor at 0xff250000, brought up here: clocks, reset, auto conversion). It
  * is polled every 250 ms and the trips of the board device tree apply:
  *   >= 80 C: at most 816 MHz;  >= 95 C: 600 MHz (2 C hysteresis).
+ * The point above the Android table, 1200 MHz, only runs while the SoC is cool:
+ * >= 75 C: at most 1104 MHz.
  * The cap is enforced by this driver itself (it lowers the clock at once and
  * clamps every later request) and is also reported to the PPM as a
  * performance constraint. The TSADC hardware shutdown is armed at 100 C (the
@@ -35,6 +38,7 @@
  */
 
 #include <ntddk.h>
+#include <ntstrsafe.h>
 #include <ntpoapi.h>
 #include <poclass.h>
 #include <pepfx.h>
@@ -106,10 +110,11 @@
 
 #define THERMAL_POLL_MS         250
 #define THERMAL_HYSTERESIS_MC   2000
-#define THERMAL_TRIP1_MC        80000                  /* cap at state THERMAL_CAP1_STATE (816 MHz) */
-#define THERMAL_TRIP2_MC        95000                  /* cap at state THERMAL_CAP2_STATE (600 MHz) */
-#define THERMAL_CAP1_STATE      2
-#define THERMAL_CAP2_STATE      3
+#define THERMAL_TRIP1_MC        80000                  /* the board's passive trip: at most 816 MHz */
+#define THERMAL_TRIP2_MC        95000                  /* the board's critical-ish trip: 600 MHz */
+#define THERMAL_BOOST_MC        75000                  /* above this, no 1200 MHz */
+#define THERMAL_LOG_STEP_MC     3000
+#define THERMAL_LOG_MAX         256
 #define THERMAL_MAX_BAD_READS   3
 
 typedef struct _CPUFREQ_OPP
@@ -121,9 +126,19 @@ typedef struct _CPUFREQ_OPP
     ULONG PostDiv2;
 } CPUFREQ_OPP;
 
-/* Fastest first, as the kernel PPM expects. Voltages: the box's Android cpu0-opp-table, leakage bin L0. */
-static const CPUFREQ_OPP CpuFreqOpps[] =
+/*
+ * Fastest first, as the kernel PPM expects. 408 to 1104 MHz and their voltages are the box's Android
+ * cpu0-opp-table, leakage bin L0. 1200 MHz is the opp-1200000000 that the Armbian rk3318-box device tree
+ * carries as disabled (there at 1.2 V); the PLL settings are Linux's for that rate. This board needs more:
+ * a self-checking load on all four cores miscomputed at 1.275 V (3, 15 and 4 errors in three 4-minute
+ * runs) and was clean at 1.300 V, so it gets 1.325 V, a margin over that. 1296 MHz did not pass below
+ * 1.375 V (1.325 V: 89 errors, 1.350 V: 1) with the regulator at 1.4 V at most, so it is left out.
+ * 1200 MHz is only used while the SoC is cool, see CpuFreqTrips. A DWORD Microvolts1200 under the
+ * service's Parameters key replaces its voltage (read when the driver loads), for tuning a board.
+ */
+static CPUFREQ_OPP CpuFreqOpps[] =
 {
+    { 1200, 1325000, 50, 1, 1 },
     { 1104, 1275000, 92, 2, 1 },
     { 1008, 1150000, 84, 2, 1 },
     {  816, 1050000, 68, 2, 1 },
@@ -180,6 +195,8 @@ typedef struct _CPUFREQ_EXTENSION
     volatile LONG ConstraintsPending;
     volatile LONG ThermalCap;        /* slowest-allowed index limit: states below it (faster) are forbidden */
     volatile LONG Millidegrees;
+    LONG LoggedMillidegrees;
+    ULONG LoggedTemperatures;
     ULONG BadReads;
     BOOLEAN TimerActive;
     KSPIN_LOCK Lock;
@@ -443,16 +460,55 @@ TsadcReadTemperature(_In_ PCPUFREQ_EXTENSION Extension, _Out_ PLONG Millidegrees
     return TsadcCodeToTemp(TsadcRead(Extension, TSADC_DATA0), Millidegrees);
 }
 
+/*
+ * The fastest frequency allowed, whatever the temperature: MaxMhz under the service's Parameters key,
+ * read when the driver loads. Unset means every operating point.
+ */
+static ULONG CpuFreqMaxMhz = MAXULONG;
+
+/* From this temperature on, no state is faster than CapMhz. Ascending. */
+typedef struct _CPUFREQ_TRIP
+{
+    LONG Millidegrees;
+    ULONG CapMhz;
+} CPUFREQ_TRIP;
+
+static const CPUFREQ_TRIP CpuFreqTrips[] =
+{
+    { THERMAL_BOOST_MC, 1104 },
+    { THERMAL_TRIP1_MC,   816 },
+    { THERMAL_TRIP2_MC,   600 },
+};
+
+/* Index of the fastest state that is no faster than Mhz. */
+static LONG
+StateAtMost(_In_ ULONG Mhz)
+{
+    LONG Index;
+
+    for (Index = 0; Index < (LONG)CPUFREQ_OPP_COUNT - 1; ++Index)
+    {
+        if (CpuFreqOpps[Index].Mhz <= Mhz)
+            break;
+    }
+    return Index;
+}
+
 /* Slowest-allowed cap (index of the fastest permitted state) for a temperature, with hysteresis. */
 static LONG
 ThermalCapFor(_In_ LONG Millidegrees, _In_ LONG PreviousCap)
 {
-    LONG Cap = 0;
+    LONG Cap = StateAtMost(CpuFreqMaxMhz);
+    ULONG Trip;
 
-    if (Millidegrees >= THERMAL_TRIP1_MC || (PreviousCap >= THERMAL_CAP1_STATE && Millidegrees >= THERMAL_TRIP1_MC - THERMAL_HYSTERESIS_MC))
-        Cap = THERMAL_CAP1_STATE;
-    if (Millidegrees >= THERMAL_TRIP2_MC || (PreviousCap >= THERMAL_CAP2_STATE && Millidegrees >= THERMAL_TRIP2_MC - THERMAL_HYSTERESIS_MC))
-        Cap = THERMAL_CAP2_STATE;
+    for (Trip = 0; Trip < RTL_NUMBER_OF(CpuFreqTrips); ++Trip)
+    {
+        LONG State = StateAtMost(CpuFreqTrips[Trip].CapMhz);
+
+        if (Millidegrees >= CpuFreqTrips[Trip].Millidegrees ||
+            (PreviousCap >= State && Millidegrees >= CpuFreqTrips[Trip].Millidegrees - THERMAL_HYSTERESIS_MC))
+            Cap = max(Cap, State);
+    }
     return min(Cap, (LONG)CPUFREQ_OPP_COUNT - 1);
 }
 
@@ -493,6 +549,16 @@ ThermalDpc(_In_ PKDPC Dpc, _In_opt_ PVOID Context, _In_opt_ PVOID Arg1, _In_opt_
         Extension->BadReads = 0;
         Extension->Millidegrees = Millidegrees;
         Cap = ThermalCapFor(Millidegrees, Previous);
+        /* A trace of the temperature, for tuning the trips: one line per few degrees of change. */
+        if (Extension->LoggedTemperatures < THERMAL_LOG_MAX &&
+            (Millidegrees - Extension->LoggedMillidegrees >= THERMAL_LOG_STEP_MC ||
+             Extension->LoggedMillidegrees - Millidegrees >= THERMAL_LOG_STEP_MC))
+        {
+            Extension->LoggedTemperatures++;
+            Extension->LoggedMillidegrees = Millidegrees;
+            LOG("temperature %ld.%03ld C at %lu MHz, cap %lu MHz\n", Millidegrees / 1000, Millidegrees % 1000,
+                CpuFreqOpps[Extension->CurrentState].Mhz, CpuFreqOpps[Previous].Mhz);
+        }
     }
     else if (++Extension->BadReads >= THERMAL_MAX_BAD_READS)
     {
@@ -1016,7 +1082,42 @@ DriverEntry(_In_ PDRIVER_OBJECT DriverObject, _In_ PUNICODE_STRING RegistryPath)
 {
     ULONG Index;
 
-    UNREFERENCED_PARAMETER(RegistryPath);
+    {
+        RTL_QUERY_REGISTRY_TABLE Query[3] = {{0}};
+        ULONG MaxMhz = MAXULONG;
+        ULONG Opp;
+
+        Query[0].Flags = RTL_QUERY_REGISTRY_SUBKEY;
+        Query[0].Name = L"Parameters";
+        Query[1].Flags = RTL_QUERY_REGISTRY_DIRECT;
+        Query[1].Name = L"MaxMhz";
+        Query[1].EntryContext = &MaxMhz;
+        if (NT_SUCCESS(RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE, RegistryPath->Buffer, Query, NULL, NULL)) &&
+            MaxMhz != 0 && MaxMhz != MAXULONG)
+        {
+            CpuFreqMaxMhz = MaxMhz;
+            LOG("MaxMhz %lu from the registry\n", MaxMhz);
+        }
+
+        /* Microvolts1200 only: the point that is not from the board's own table. */
+        for (Opp = 0; Opp < CPUFREQ_OPP_COUNT; ++Opp)
+        {
+            WCHAR Name[24];
+            ULONG Microvolts = 0;
+
+            if (CpuFreqOpps[Opp].Mhz != 1200)
+                continue;
+            RtlStringCchPrintfW(Name, RTL_NUMBER_OF(Name), L"Microvolts%lu", CpuFreqOpps[Opp].Mhz);
+            Query[1].Name = Name;
+            Query[1].EntryContext = &Microvolts;
+            if (NT_SUCCESS(RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE, RegistryPath->Buffer, Query, NULL, NULL)) &&
+                Microvolts >= 1000000 && Microvolts <= 1400000)
+            {
+                CpuFreqOpps[Opp].Microvolts = Microvolts;
+                LOG("%lu MHz at %lu uV from the registry\n", CpuFreqOpps[Opp].Mhz, Microvolts);
+            }
+        }
+    }
     for (Index = 0; Index <= IRP_MJ_MAXIMUM_FUNCTION; ++Index)
         DriverObject->MajorFunction[Index] = CpuFreqDispatchOther;
     DriverObject->MajorFunction[IRP_MJ_PNP] = CpuFreqDispatchPnp;
