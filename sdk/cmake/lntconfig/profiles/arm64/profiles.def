@@ -6,6 +6,7 @@ config PROFILE_ARM64
     value profile_raspberry "Raspberry Pi 3/5"
     value profile_raspberry4 "Raspberry Pi 4"
     value profile_vontar_x3 "Vontar X3 (Amlogic S905X3)"
+    value profile_vontar_x4 "Vontar X4 (Amlogic S905X4)"
     value profile_nintendo_switch "Nintendo Switch (minimal)"
     value profile_macbook_m3 "MacBook (Apple M3)"
     default generic
@@ -31,6 +32,12 @@ config PROFILE_ARM64
       host driver packages. Hardware support is at an initial, unvalidated
       bring-up stage. Set VONTAR_X3_UBOOT_EXT to include a compatible Amlogic
       second-stage U-Boot image as u-boot.ext for toothpick multiboot.
+
+      Vontar X4 (S905X4, SC2) is a boot-media-only bring-up profile: the device
+      tree read from a running unit and a U-Boot script that launches the ARM64
+      EFI loader from USB. None of the S905X3 peripheral drivers are enabled,
+      since the SC2 clock, reset, pinctrl, USB PHY and display blocks differ.
+      Set VONTAR_X4_UBOOT_EXT to include a second-stage U-Boot as u-boot.ext.
 
       Nintendo Switch (minimal) builds the SD card image started from
       hekate's L4T loader through Switchroot's U-Boot with its EFI loader
