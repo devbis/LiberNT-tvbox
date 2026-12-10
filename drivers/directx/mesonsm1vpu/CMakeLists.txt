@@ -5,6 +5,7 @@ add_softgpu_engine(mesonsm1vpu_softgpu)
 
 add_library(mesonsm1vpu MODULE
     platform_meson.c
+    hdmi_meson.c
     mesonsm1vpu.rc
     ${CMAKE_CURRENT_BINARY_DIR}/mesonsm1vpu.def)
 

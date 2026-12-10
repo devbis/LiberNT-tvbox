@@ -8,3 +8,7 @@ add_subdirectory(acpipagr)
 if((ARCH STREQUAL "arm64") AND RK3328_CPUFREQ_SUPPORT)
     add_subdirectory(rk3328cpufreq)
 endif()
+
+if((ARCH STREQUAL "arm64") AND MESON_SM1_CPUFREQ_SUPPORT)
+    add_subdirectory(mesonsm1cpufreq)
+endif()

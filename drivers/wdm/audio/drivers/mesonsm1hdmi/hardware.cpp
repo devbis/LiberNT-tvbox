@@ -46,6 +46,22 @@
 #define TOHDMITX_I2S_BLOCK_INV  (1u << 7)
 #define TOHDMITX_I2S_BCLK_SEL   (3u << 4)
 
+#define HHI_MPLL_CNTL5          0x28c
+#define HHI_MPLL_CNTL6          0x290
+#define HHI_FIX_PLL_CNTL0       0x2a0
+#define HHI_FIX_PLL_ENABLE      (1u << 28)
+#define HHI_FIX_PLL_LOCKED      (1u << 31)
+#define MPLL_CNTL6_INIT         0x40000033u
+#define MPLL_SDM_MASK           0x3fffu
+#define MPLL_N2_SHIFT           20
+#define MPLL_N2_MASK            (0x1ffu << MPLL_N2_SHIFT)
+#define MPLL_SSEN               (1u << 29)
+#define MPLL_SDM_ENABLE         (1u << 30)
+#define MPLL_GATE               (1u << 31)
+#define MPLL2_N2                6u
+#define MPLL2_SDM               12807u
+#define MPLL2_SETTLE_US         100
+
 #define AUDIO_CLK_GATE_EN       0x00
 #define AUDIO_MCLK_B_CTRL       0x0c
 #define AUDIO_MST_B_SCLK_CTRL0  0x48
@@ -136,6 +152,8 @@ CMesonSm1HdmiAdapter::CMesonSm1HdmiAdapter()
       m_ToHdmiTxSize(0),
       m_AudioClock(NULL),
       m_AudioClockSize(0),
+      m_Hhi(NULL),
+      m_HhiSize(0),
       m_HdmiTx(NULL),
       m_HdmiTxSize(0),
       m_AudioBufferMdl(NULL),
@@ -234,8 +252,9 @@ CMesonSm1HdmiAdapter::OpenHardware(PDEVICE_OBJECT PhysicalDeviceObject)
 {
     ULONG AuxLength, Link0, Link3, Link4, Codec, AudioBus;
     ULONG RegSize, TdmoutNode, FrddrNode, ToHdmiNode, HdmiNode, ClockNode;
+    ULONG ClkcNode, HhiNode, ClocksLength;
     ULONGLONG Phandle;
-    const VOID *Aux;
+    const VOID *Aux, *Clocks;
     NTSTATUS Status;
 
     Status = FdtDriverOpen(PhysicalDeviceObject, &m_Tree);
@@ -309,6 +328,23 @@ CMesonSm1HdmiAdapter::OpenHardware(PDEVICE_OBJECT PhysicalDeviceObject)
         goto Failure;
     }
 
+    Clocks = FdtGetProperty(&m_Tree.Fdt, ClockNode, "clocks", &ClocksLength);
+    ClkcNode = ReadPhandleNode(&m_Tree, Clocks, ClocksLength);
+    HhiNode = (ClkcNode == FDT_NO_NODE) ? FDT_NO_NODE : FdtDriverFindParentNode(&m_Tree, ClkcNode);
+    if (!NodeHasCompatible(&m_Tree, ClkcNode, "amlogic,sm1-clkc") ||
+        !NodeHasCompatible(&m_Tree, HhiNode, "amlogic,meson-gx-hhi-sysctrl"))
+    {
+        Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+        goto Failure;
+    }
+    m_Hhi = FdtDriverMapReg(&m_Tree, HhiNode, 0, NULL, &RegSize);
+    m_HhiSize = RegSize;
+    if (m_HhiSize < HHI_FIX_PLL_CNTL0 + sizeof(ULONG))
+    {
+        Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+        goto Failure;
+    }
+
     m_HdmiTx = FdtDriverMapReg(&m_Tree, HdmiNode, 0, NULL, &RegSize);
     m_HdmiTxSize = RegSize;
     if (m_HdmiTxSize <= HDMI_MC_CLKDIS)
@@ -331,6 +367,8 @@ CMesonSm1HdmiAdapter::CloseHardware()
     {
         if (m_HdmiTx)
             m_Tree.Io->Unmap(m_HdmiTx, m_HdmiTxSize);
+        if (m_Hhi)
+            m_Tree.Io->Unmap(m_Hhi, m_HhiSize);
         if (m_AudioClock)
             m_Tree.Io->Unmap(m_AudioClock, m_AudioClockSize);
         if (m_ToHdmiTx)
@@ -343,6 +381,8 @@ CMesonSm1HdmiAdapter::CloseHardware()
 
     m_HdmiTx = NULL;
     m_HdmiTxSize = 0;
+    m_Hhi = NULL;
+    m_HhiSize = 0;
     m_AudioClock = NULL;
     m_AudioClockSize = 0;
     m_ToHdmiTx = NULL;
@@ -410,9 +450,45 @@ CMesonSm1HdmiAdapter::SetClockBits(PVOID Registers, ULONG Offset, ULONG Mask, UL
     WRITE_REGISTER_ULONG(reinterpret_cast<PULONG>(Address), (Current & ~Mask) | (Value & Mask));
 }
 
-VOID
+NTSTATUS
+CMesonSm1HdmiAdapter::ProgramMpll2()
+{
+    PUCHAR Hhi = reinterpret_cast<PUCHAR>(m_Hhi);
+    ULONG Fixed, Current, Config, Mask;
+
+    if (!Hhi)
+        return STATUS_DEVICE_NOT_READY;
+
+    Fixed = READ_REGISTER_ULONG(reinterpret_cast<PULONG>(Hhi + HHI_FIX_PLL_CNTL0));
+    if ((Fixed & (HHI_FIX_PLL_ENABLE | HHI_FIX_PLL_LOCKED)) != (HHI_FIX_PLL_ENABLE | HHI_FIX_PLL_LOCKED))
+        return STATUS_DEVICE_NOT_READY;
+
+    Config = MPLL_SDM_ENABLE | (MPLL2_N2 << MPLL_N2_SHIFT) | MPLL2_SDM;
+    Mask = MPLL_GATE | MPLL_SSEN | MPLL_SDM_ENABLE | MPLL_N2_MASK | MPLL_SDM_MASK;
+    Current = READ_REGISTER_ULONG(reinterpret_cast<PULONG>(Hhi + HHI_MPLL_CNTL5));
+    if ((Current & Mask) == (MPLL_GATE | Config))
+        return STATUS_SUCCESS;
+
+    WRITE_REGISTER_ULONG(reinterpret_cast<PULONG>(Hhi + HHI_MPLL_CNTL5), Current & ~Mask);
+    WRITE_REGISTER_ULONG(reinterpret_cast<PULONG>(Hhi + HHI_MPLL_CNTL6), MPLL_CNTL6_INIT);
+    WRITE_REGISTER_ULONG(reinterpret_cast<PULONG>(Hhi + HHI_MPLL_CNTL5), (Current & ~Mask) | Config);
+    KeMemoryBarrier();
+    WRITE_REGISTER_ULONG(reinterpret_cast<PULONG>(Hhi + HHI_MPLL_CNTL5),
+                         (Current & ~Mask) | Config | MPLL_GATE);
+    KeMemoryBarrier();
+    KeStallExecutionProcessor(MPLL2_SETTLE_US);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
 CMesonSm1HdmiAdapter::ProgramClocks()
 {
+    NTSTATUS Status;
+
+    Status = ProgramMpll2();
+    if (!NT_SUCCESS(Status))
+        return Status;
+
     /* SM1 audio clocks use MPLL2 (294.912 MHz) for a 12.288 MHz MCLK. */
     SetClockBits(m_AudioClock, AUDIO_CLK_GATE_EN,
                  AUDIO_CLK_DDR_ARB | AUDIO_CLK_TDMOUT_B | AUDIO_CLK_FRDDR_A,
@@ -437,6 +513,7 @@ CMesonSm1HdmiAdapter::ProgramClocks()
                      AUDIO_TDM_SCLK_PARENT | AUDIO_TDM_LRCLK_PARENT,
                  AUDIO_TDM_SCLK_ENABLE | AUDIO_TDM_LRCLK_ENABLE |
                      (1u << 24) | (1u << 20));
+    return STATUS_SUCCESS;
 }
 
 VOID
@@ -706,6 +783,8 @@ CMesonSm1HdmiAdapter::FreeBuffer(PPORTWAVERTSTREAM PortStream, PMDL AudioBufferM
 NTSTATUS
 CMesonSm1HdmiAdapter::SetStreamState(KSSTATE State)
 {
+    NTSTATUS Status;
+
     if (State < KSSTATE_STOP || State > KSSTATE_RUN)
         return STATUS_INVALID_PARAMETER;
     if (InterlockedCompareExchange(&m_Shutdown, 0, 0))
@@ -723,7 +802,9 @@ CMesonSm1HdmiAdapter::SetStreamState(KSSTATE State)
     if (InterlockedCompareExchange(&m_Running, 0, 0))
         return STATUS_SUCCESS;
 
-    ProgramClocks();
+    Status = ProgramClocks();
+    if (!NT_SUCCESS(Status))
+        return Status;
     ProgramAudioPath();
     InterlockedExchange(&m_Running, 1);
     return STATUS_SUCCESS;
