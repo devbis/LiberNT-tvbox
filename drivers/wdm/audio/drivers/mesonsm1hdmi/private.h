@@ -78,7 +78,8 @@ class CMesonSm1HdmiAdapter : public CUnknownImpl<IUnknown>
     static VOID NTAPI PeriodDpc(PRKDPC Dpc, PVOID DeferredContext, PVOID SystemArgument1, PVOID SystemArgument2);
     NTSTATUS OpenHardware(PDEVICE_OBJECT PhysicalDeviceObject);
     VOID CloseHardware();
-    VOID ProgramClocks();
+    NTSTATUS ProgramMpll2();
+    NTSTATUS ProgramClocks();
     VOID ProgramAudioPath();
     VOID DisableAudioPath();
     VOID ApplyGain();
@@ -102,6 +103,8 @@ class CMesonSm1HdmiAdapter : public CUnknownImpl<IUnknown>
     ULONG m_ToHdmiTxSize;
     PVOID m_AudioClock;
     ULONG m_AudioClockSize;
+    PVOID m_Hhi;
+    ULONG m_HhiSize;
     PVOID m_HdmiTx;
     ULONG m_HdmiTxSize;
     PMDL m_AudioBufferMdl;

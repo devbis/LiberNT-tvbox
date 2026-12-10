@@ -993,8 +993,8 @@ SdBusFdoStartDevice(
         }
         else if (FdoExtension->HostType == SdBusHostMeson && !FdoExtension->NonRemovable)
         {
-            /* Removable AXG slots need a GPIO card-detect backend before probing. */
-            PresentState = 0;
+            /* Removable AXG slots report presence through the DT cd-gpios line. */
+            PresentState = MesonMmcCardPresent(FdoExtension) ? SDHCI_PS_CARD_INSERTED : 0;
         }
 
         if ((PresentState & SDHCI_PS_CARD_INSERTED) || FdoExtension->NonRemovable)
@@ -1017,8 +1017,16 @@ SdBusFdoStartDevice(
 
     InterlockedExchange(&FdoExtension->RequestsBlocked, 0);
 
+    /* Meson has no card-detect interrupt: poll its cd-gpios line for hotplug. */
+    if (FdoExtension->HostType == SdBusHostMeson)
+    {
+        if (!FdoExtension->NonRemovable)
+        {
+            MesonMmcStartCardDetectPolling(FdoExtension);
+        }
+    }
     /* Device is Started and the ISR is live: enable card-detect signaling for hotplug. */
-    if (!FdoExtension->NonRemovable)
+    else if (!FdoExtension->NonRemovable)
     {
         /*
          * The synchronous startup scan consumed the initial card-present state.
