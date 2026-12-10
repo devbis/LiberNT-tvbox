@@ -748,6 +748,17 @@ EarlyUartLocateDeviceTreeAddress(_Out_ ARM64_UART_INTERFACE *UartInterface)
     Path = FdtGetProperty(&Fdt, Chosen, "stdout-path", &Length);
     if (!Path)
         Path = FdtGetProperty(&Fdt, Chosen, "linux,stdout-path", &Length);
+    if (!Path)
+    {
+        /*
+         * Vendor Amlogic trees carry the console only in the kernel command
+         * line and name the first UART through /aliases/serial0.
+         */
+        ULONG Aliases;
+
+        if (FdtFindNode(&Fdt, "/aliases", &Aliases, NULL))
+            Path = FdtGetProperty(&Fdt, Aliases, "serial0", &Length);
+    }
     if (!Path || Length == 0 || Path[Length - 1] != '\0' ||
         !FdtResolvePath(&Fdt, Path, &Node, &Parent, NULL) || Parent == FDT_NO_NODE)
     {
@@ -788,7 +799,8 @@ EarlyUartLocateDeviceTreeAddress(_Out_ ARM64_UART_INTERFACE *UartInterface)
     }
     else if (FdtStringListContains(Compatible, Length, "amlogic,meson-g12a-uart") ||
              FdtStringListContains(Compatible, Length, "amlogic,meson-gx-uart") ||
-             FdtStringListContains(Compatible, Length, "amlogic,meson-ao-uart"))
+             FdtStringListContains(Compatible, Length, "amlogic,meson-ao-uart") ||
+             FdtStringListContains(Compatible, Length, "amlogic,meson-uart"))
     {
         Interface = Arm64UartMeson;
     }

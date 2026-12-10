@@ -671,6 +671,20 @@ if(VONTAR_X3_SUPPORT)
         list(APPEND _preinstall_partition_deps ${VONTAR_X3_UBOOT_EXT})
     endif()
 endif()
+if(VONTAR_X4_SUPPORT)
+    list(APPEND _preinstall_boot_partition_files
+        -add ${VONTAR_X4_BOOT_SCRIPT} boot.scr
+        -add ${VONTAR_X4_BOOT_SCRIPT_SOURCE} boot.cmd
+        -mkdir dtb
+        -mkdir dtb/amlogic
+        -add ${VONTAR_X4_DTB} dtb/amlogic/meson-sc2-vontar-x4.dtb)
+    list(APPEND _preinstall_partition_deps
+        ${VONTAR_X4_BOOT_SCRIPT} ${VONTAR_X4_BOOT_SCRIPT_SOURCE} ${VONTAR_X4_DTB})
+    if(VONTAR_X4_UBOOT_EXT)
+        list(APPEND _preinstall_boot_partition_files -add ${VONTAR_X4_UBOOT_EXT} u-boot.ext)
+        list(APPEND _preinstall_partition_deps ${VONTAR_X4_UBOOT_EXT})
+    endif()
+endif()
 if(H96_MAX_V11_SUPPORT AND NOT H96_MAX_V11_SYSTEM_ONLY)
     list(APPEND _preinstall_boot_partition_files
         -mkdir extlinux
