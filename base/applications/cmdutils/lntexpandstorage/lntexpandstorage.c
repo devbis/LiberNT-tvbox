@@ -243,6 +243,43 @@ QueryPartitionNumber(ULONG DriveNumber, ULONGLONG StartingOffset, PULONG Partiti
     return FALSE;
 }
 
+#define DISK_START_BACKUP_SECTORS   34
+#define DISK_START_BACKUP_FILE      L"C:\\lntexpandstorage-disk-start.bin"
+
+/* Keep the MBR, the GPT header and its entries, so a failed update can be put back by hand. */
+static BOOL
+BackupDiskStart(DISK_CONTEXT* Disk, ULONG SectorSize)
+{
+    ULONG Bytes = DISK_START_BACKUP_SECTORS * SectorSize;
+    HANDLE File;
+    DWORD Written;
+    BOOL Ok;
+
+    if (Bytes > SCRATCH_SIZE || !DiskSeekRead(Disk, 0, Bytes, Disk->Scratch))
+    {
+        Print("lntexpandstorage: cannot read the start of the disk to back it up (error %lu)\n", GetLastError());
+        return FALSE;
+    }
+
+    File = CreateFileW(DISK_START_BACKUP_FILE, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+    {
+        Print("lntexpandstorage: cannot create %ls (error %lu)\n", DISK_START_BACKUP_FILE, GetLastError());
+        return FALSE;
+    }
+
+    Ok = WriteFile(File, Disk->Scratch, Bytes, &Written, NULL) && Written == Bytes && FlushFileBuffers(File);
+    CloseHandle(File);
+    if (!Ok)
+    {
+        Print("lntexpandstorage: cannot write %ls (error %lu)\n", DISK_START_BACKUP_FILE, GetLastError());
+        return FALSE;
+    }
+
+    Print("  disk start saved to %ls\n", DISK_START_BACKUP_FILE);
+    return TRUE;
+}
+
 static BOOL
 GrowPartition(DISK_CONTEXT* Disk, ULONG PartitionNumber, ULONGLONG Bytes)
 {
@@ -915,6 +952,7 @@ main(int argc, char* argv[])
     ULONG SystemPartition = 0;
     ULONG PartitionNumber = 0;
     ULONG LivePartition = 0;
+    DWORD Returned;
     ULONGLONG PadMb = DEFAULT_PAD_MB;
     ULONGLONG MinMb = DEFAULT_MIN_MB;
     BOOL HaveDrive = FALSE;
@@ -1140,6 +1178,40 @@ main(int argc, char* argv[])
             Print("lntexpandstorage: cannot erase the leftover GPT header: %s (error %lu)\n",
                   ExpandStatusText(Status),
                   GetLastError());
+            VirtualFree(Disk.Scratch, 0, MEM_RELEASE);
+            CloseHandle(Disk.Handle);
+            return 1;
+        }
+    }
+
+    if (Plan.RewritePartitionTable && Plan.TableStyle == EXPAND_TABLE_GPT)
+    {
+        /* The driver grows a GPT partition only inside the usable range its header names, which a
+         * disk flashed from a smaller image still has at the end of the image.  Back up the first
+         * sectors, move both GPT copies to the end of this disk, and have the driver read them. */
+        if (!BackupDiskStart(&Disk, SectorSize))
+        {
+            VirtualFree(Disk.Scratch, 0, MEM_RELEASE);
+            CloseHandle(Disk.Handle);
+            return 1;
+        }
+
+        Device.Write = DeviceWrite;
+        Status = ExpandRelocateGpt(&Device, &Plan);
+        Device.Write = NULL;
+        if (Status != EXPAND_OK)
+        {
+            Print("lntexpandstorage: cannot move the GPT to the end of the disk: %s (error %lu)\n",
+                  ExpandStatusText(Status),
+                  GetLastError());
+            VirtualFree(Disk.Scratch, 0, MEM_RELEASE);
+            CloseHandle(Disk.Handle);
+            return 1;
+        }
+
+        if (!DeviceIoControl(Disk.Handle, IOCTL_DISK_UPDATE_PROPERTIES, NULL, 0, NULL, 0, &Returned, NULL))
+        {
+            Print("lntexpandstorage: the driver cannot reread the partition table (error %lu)\n", GetLastError());
             VirtualFree(Disk.Scratch, 0, MEM_RELEASE);
             CloseHandle(Disk.Handle);
             return 1;

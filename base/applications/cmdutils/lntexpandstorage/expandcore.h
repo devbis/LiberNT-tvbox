@@ -74,6 +74,8 @@ int ExpandApplyPlan(EXPAND_DEVICE* Device, const EXPAND_PLAN* Plan);
 
 int ExpandEraseStaleGpt(EXPAND_DEVICE* Device, const EXPAND_PLAN* Plan);
 
+int ExpandRelocateGpt(EXPAND_DEVICE* Device, const EXPAND_PLAN* Plan);
+
 #define EXPAND_WORKSPACE_BYTES  (128 * 1024)
 
 int ExpandGrowVolume(EXPAND_DEVICE* Device,

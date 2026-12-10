@@ -939,7 +939,7 @@ GptBuildPlan(EXPAND_DEVICE* Device,
  * volume has already been told it owns.
  */
 static int
-GptApplyPlan(EXPAND_DEVICE* Device, const EXPAND_PLAN* Plan)
+GptRewrite(EXPAND_DEVICE* Device, const EXPAND_PLAN* Plan, int GrowEntry)
 {
     uint8_t Entries[GPT_MAX_ENTRY_BYTES];
     uint8_t Sector[MAX_SECTOR_SIZE];
@@ -976,10 +976,17 @@ GptApplyPlan(EXPAND_DEVICE* Device, const EXPAND_PLAN* Plan)
     BackupArrayLba = DiskSectors - 1 - EntrySectors;
 
     Entry = GptEntryAt(Entries, &Primary, Plan->PartitionSlot);
-    Entry->EndingLba =
-        Entry->StartingLba + Plan->NewPartitionBytes / Device->SectorSize - 1;
-    if (Entry->EndingLba > LastUsable)
+    if (GrowEntry)
+    {
+        Entry->EndingLba =
+            Entry->StartingLba + Plan->NewPartitionBytes / Device->SectorSize - 1;
+        if (Entry->EndingLba > LastUsable)
+            return EXPAND_NO_ROOM;
+    }
+    else if (Plan->NewPartitionBytes / Device->SectorSize + Entry->StartingLba - 1 > LastUsable)
+    {
         return EXPAND_NO_ROOM;
+    }
 
     Crc = Crc32(Entries, Bytes);
 
@@ -1049,10 +1056,29 @@ GptApplyPlan(EXPAND_DEVICE* Device, const EXPAND_PLAN* Plan)
     }
 
     Report(Device,
-           "GPT partition %lu now ends at LBA %llu (both copies rewritten)\n",
+           GrowEntry ? "GPT partition %lu now ends at LBA %llu (both copies rewritten)\n"
+                     : "GPT copies moved to the end of the disk; partition %lu still ends at LBA %llu\n",
            (unsigned long)Plan->PartitionNumber,
            (unsigned long long)Entry->EndingLba);
     return EXPAND_OK;
+}
+
+static int
+GptApplyPlan(EXPAND_DEVICE* Device, const EXPAND_PLAN* Plan)
+{
+    return GptRewrite(Device, Plan, 1);
+}
+
+/*
+ * Move a GPT written for a smaller image to the end of this disk and widen its
+ * usable range, leaving the partition entries as they are.  A running system
+ * grows the partition itself afterwards, which the driver only accepts inside
+ * the usable range its layout names.
+ */
+int
+ExpandRelocateGpt(EXPAND_DEVICE* Device, const EXPAND_PLAN* Plan)
+{
+    return GptRewrite(Device, Plan, 0);
 }
 
 /*
