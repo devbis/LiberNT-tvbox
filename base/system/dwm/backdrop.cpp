@@ -18,6 +18,7 @@
 #endif
 
 #include "backdrop.h"
+#include "glblur.h"
 #include "gpud3d_internal.h"
 #include "gpugeometry.h"
 #include "gpublurdamage.h"
@@ -357,7 +358,8 @@ DwmBackdropForceSoftwareBlur(void)
 {
     if (!g_Backdrop.ForceSwBlurLoaded)
         DwmBackdropReloadSettings();
-    return g_Backdrop.ForceSwBlur;
+    /* A Mali GPU blurs for the software renderer, so a software adapter keeps its backdrop. */
+    return DwmGlBlurAvailable() || g_Backdrop.ForceSwBlur;
 }
 
 extern "C" void

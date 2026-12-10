@@ -32,6 +32,7 @@
 #include "animation.h"
 #include "gpugeometry.h"
 #include "backdrop.h"
+#include "glblur.h"
 #include "chrome.h"
 #include "gpublurdamage.h"
 #include "gpuscenecache.h"
@@ -117,12 +118,19 @@ struct BlurTarget
     ULONGLONG OwnerBase, OwnerClient; /* owner publications a later capture saw */
     ULONGLONG LastUse;
     BOOL Valid, Pinned;
+    /* The result a GPU blur on another thread last delivered into Result, which may predate the
+     * frame being composed. */
+    BOOL GlData;
+    LONG GlWidth, GlHeight;
+    ID3D11Texture2D *GlResource;
 
     void Reset()
     {
         Horizontal.Reset();
         Result.Reset();
         Valid = FALSE;
+        GlData = FALSE;
+        GlResource = NULL;
     }
 };
 
@@ -1846,6 +1854,133 @@ BlurTarget *CachedBlur(const RECT &Bounds, ULONG Radius, ULONG Call)
     return NULL;
 }
 
+/* Reads the lower scene a blur is taken from into GlCapture, halved when the blur runs at half size. */
+ID3D11Texture2D *GlStaging;
+LONG GlStagingWidth, GlStagingHeight;
+ULONG *GlCapture, *GlTaken;
+SIZE_T GlCaptureCapacity, GlTakenCapacity;
+
+BOOL GlCaptureCanvas(const RECT &Bounds, ULONG Scale, LONG FilterWidth, LONG FilterHeight)
+{
+    LONG Width = Bounds.right - Bounds.left, Height = Bounds.bottom - Bounds.top;
+    SIZE_T Texels = (SIZE_T)FilterWidth * FilterHeight;
+
+    if (State.Canvas.Format != DXGI_FORMAT_B8G8R8A8_UNORM || State.Canvas.Resource == NULL ||
+        Width <= 0 || Height <= 0 || Bounds.left < 0 || Bounds.top < 0)
+        return FALSE;
+    if (GlStaging == NULL || GlStagingWidth < Width || GlStagingHeight < Height)
+    {
+        /* Same shape as the mirror's staging texture, which is known to map. */
+        D3D11_TEXTURE2D_DESC Desc;
+        Release(GlStaging);
+        State.Canvas.Resource->GetDesc(&Desc);
+        Desc.Usage = D3D11_USAGE_STAGING;
+        Desc.BindFlags = 0;
+        Desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        Desc.MiscFlags = 0;
+        GlStagingWidth = (LONG)Desc.Width;
+        GlStagingHeight = (LONG)Desc.Height;
+        if (FAILED(State.Device->CreateTexture2D(&Desc, NULL, &GlStaging)))
+        {
+            GlStaging = NULL;
+            return FALSE;
+        }
+    }
+    if (Texels > GlCaptureCapacity)
+    {
+        ULONG *Grown = (ULONG *)realloc(GlCapture, Texels * sizeof(ULONG));
+        if (Grown == NULL)
+            return FALSE;
+        GlCapture = Grown;
+        GlCaptureCapacity = Texels;
+    }
+    D3D11_BOX Box = {(UINT)Bounds.left, (UINT)Bounds.top, 0, (UINT)Bounds.right, (UINT)Bounds.bottom, 1};
+    UnbindTextures();
+    State.Context->CopySubresourceRegion(GlStaging, 0, 0, 0, 0, State.Canvas.Resource, 0, &Box);
+    D3D11_MAPPED_SUBRESOURCE Mapped = {};
+    if (FAILED(State.Context->Map(GlStaging, 0, D3D11_MAP_READ, 0, &Mapped)))
+        return FALSE;
+    for (LONG Y = 0; Y < FilterHeight; ++Y)
+    {
+        ULONG *Out = GlCapture + (SIZE_T)Y * FilterWidth;
+        if (Scale <= 1)
+        {
+            memcpy(Out, (const BYTE *)Mapped.pData + (SIZE_T)Y * Mapped.RowPitch, (SIZE_T)FilterWidth * sizeof(ULONG));
+            continue;
+        }
+        LONG Y0 = Y * 2, Y1 = Y0 + 1 < Height ? Y0 + 1 : Y0;
+        const ULONG *Row0 = (const ULONG *)((const BYTE *)Mapped.pData + (SIZE_T)Y0 * Mapped.RowPitch);
+        const ULONG *Row1 = (const ULONG *)((const BYTE *)Mapped.pData + (SIZE_T)Y1 * Mapped.RowPitch);
+        for (LONG X = 0; X < FilterWidth; ++X)
+        {
+            LONG X0 = X * 2, X1 = X0 + 1 < Width ? X0 + 1 : X0;
+            ULONG A = Row0[X0], B = Row0[X1], C = Row1[X0], D = Row1[X1];
+            ULONG Low = (((A & 0x00FF00FFu) + (B & 0x00FF00FFu) + (C & 0x00FF00FFu) + (D & 0x00FF00FFu) + 0x00020002u) >> 2) & 0x00FF00FFu;
+            ULONG High = ((((A >> 8) & 0x00FF00FFu) + ((B >> 8) & 0x00FF00FFu) + ((C >> 8) & 0x00FF00FFu) +
+                           ((D >> 8) & 0x00FF00FFu) + 0x00020002u) >> 2) & 0x00FF00FFu;
+            Out[X] = Low | (High << 8);
+        }
+    }
+    State.Context->Unmap(GlStaging, 0);
+    /* A staging texture that was mapped once fails its next Map with E_INVALIDARG, so each capture uses a new one. */
+    Release(GlStaging);
+    GlStaging = NULL;
+    return TRUE;
+}
+
+/* The lower scene is blurred on a Mali GPU by another thread, so a result arrives a few frames
+ * after its capture and is used until the next one does. NULL until the first result exists. */
+BlurTarget *FilterCaptureGl(BlurTarget *Target, BOOL SameOwner, const RECT &Bounds, ULONG Radius, ULONG Call,
+                            ULONG Scale, LONG FilterWidth, LONG FilterHeight)
+{
+    if (!EnsureScratch(Target->Result, FilterWidth, FilterHeight, TRUE))
+        return NULL;
+    if (Target->GlResource != Target->Result.Resource || !SameOwner)
+    {
+        Target->GlData = FALSE;
+        Target->GlResource = Target->Result.Resource;
+    }
+    ULONG Key = (ULONG)(Target - State.Blurs);
+    SIZE_T Room = (SIZE_T)Target->Result.Width * Target->Result.Height;
+    if (Room > GlTakenCapacity)
+    {
+        ULONG *Grown = (ULONG *)realloc(GlTaken, Room * sizeof(ULONG));
+        if (Grown != NULL)
+        {
+            GlTaken = Grown;
+            GlTakenCapacity = Room;
+        }
+    }
+    LONG TakenWidth = 0, TakenHeight = 0;
+    if (GlTakenCapacity >= Room && DwmGlBlurTake(Key, GlTaken, GlTakenCapacity, &TakenWidth, &TakenHeight) &&
+        TakenWidth <= Target->Result.Width && TakenHeight <= Target->Result.Height)
+    {
+        D3D11_BOX Box = {0, 0, 0, (UINT)TakenWidth, (UINT)TakenHeight, 1};
+        State.Context->UpdateSubresource(Target->Result.Resource, 0, &Box, GlTaken, TakenWidth * sizeof(ULONG), 0);
+        Target->GlData = TRUE;
+        Target->GlWidth = TakenWidth;
+        Target->GlHeight = TakenHeight;
+    }
+    /* The worker takes one job at a time; a busy frame leaves the capture for a later one. */
+    if (!DwmGlBlurBusy() && GlCaptureCanvas(Bounds, Scale, FilterWidth, FilterHeight))
+        DwmGlBlurSubmit(Key, GlCapture, FilterWidth, FilterHeight, (Radius + Scale - 1) / Scale);
+    if (!Target->GlData)
+        return NULL;
+    Target->Width = Target->GlWidth;
+    Target->Height = Target->GlHeight;
+    Target->Bounds = Bounds;
+    Target->Radius = Radius;
+    Target->Call = Call;
+    Target->Frame = State.Frame;
+    Target->ValidFrame = State.Frame;
+    Target->OwnerBase = State.BlurOwnerBase;
+    Target->OwnerClient = State.BlurOwnerClient;
+    Target->LastUse = ++State.BlurUse;
+    Target->Valid = State.BlurOwnerValid;
+    ++State.Filtered;
+    return Target;
+}
+
 BlurTarget *FilterCaptureImpl(const RECT &Bounds, ULONG Radius, ULONG Call)
 {
     BlurTarget *Oldest = NULL, *Reusable = NULL;
@@ -1864,11 +1999,20 @@ BlurTarget *FilterCaptureImpl(const RECT &Bounds, ULONG Radius, ULONG Call)
     }
     /* Invalid pixels can still use the owner's previous texture storage. */
     BlurTarget *Target = Reusable ? Reusable : Oldest;
+    BOOL SameOwner = Target->Owner.SurfaceId == State.BlurOwner.SurfaceId && Target->Call == Call;
     Target->Valid = FALSE;
     Target->Owner = State.BlurOwner;
     LONG Width = Bounds.right - Bounds.left, Height = Bounds.bottom - Bounds.top;
     ULONG Scale = Radius >= 12 ? 2 : 1;
     LONG FilterWidth = (Width + Scale - 1) / Scale, FilterHeight = (Height + Scale - 1) / Scale;
+    if (State.Software && DwmGlBlurAvailable())
+    {
+        /* No Mali result yet: failing the capture would fail the whole frame, so this one is filtered here. */
+        BlurTarget *Taken = FilterCaptureGl(Target, SameOwner, Bounds, Radius, Call, Scale, FilterWidth, FilterHeight);
+        if (Taken != NULL)
+            return Taken;
+        Target->GlData = FALSE;
+    }
     if (!EnsureScratch(Target->Horizontal, FilterWidth, FilterHeight, TRUE) ||
         !EnsureScratch(Target->Result, FilterWidth, FilterHeight, TRUE))
         return NULL;

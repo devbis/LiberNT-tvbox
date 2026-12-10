@@ -9,6 +9,7 @@
 #include <libernt/dwmframe.h>
 
 #include "gpucomp.h"
+#include "glblur.h"
 #include "gpud3d.h"
 #include "presenttrace.h"
 
@@ -276,5 +277,6 @@ DwmGpuComposeCheckOutput(void)
 void
 DwmGpuComposeShutdown(void)
 {
+    DwmGlBlurShutdown();
     DwmD3dShutdown();
 }
