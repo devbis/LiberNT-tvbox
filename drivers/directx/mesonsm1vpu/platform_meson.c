@@ -8,6 +8,7 @@
 #include "softgpu.h"
 #include "softgpu_2d_core.h"
 #include <libernt/drivers/fdtdrv.h>
+#include "hdmi_meson.h"
 
 #define MSM1_TAG '1sVM'
 #define MSM1_REG(Reg) ((ULONG)(Reg) << 2)
@@ -388,6 +389,11 @@ SoftGpuPlatformQueryStart(
     }
 
     Msm1SaveOutput(Context);
+    Status = Msm1HdmiColdStart(&Context->Tree, Context->Vpu, Context->VpuSize, &Width, &Height);
+    if (!NT_SUCCESS(Status))
+    {
+        DbgPrintEx(101, 0, "MESONSM1VPU: HDMI cold start failed 0x%08lx, keeping the loader output\n", Status);
+    }
     OutputSize = Msm1Read(Context, MSM1_VPP_OUT_H_V_SIZE);
     Width = (OutputSize >> 16) & 0xffff;
     Height = OutputSize & 0xffff;

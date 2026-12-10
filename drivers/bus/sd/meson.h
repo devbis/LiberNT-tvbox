@@ -13,6 +13,15 @@
 NTSTATUS
 SdBusMesonAttach(_In_ PFDO_EXTENSION FdoExtension);
 
+BOOLEAN
+MesonMmcCardPresent(_In_ PFDO_EXTENSION FdoExtension);
+
+VOID
+MesonMmcStartCardDetectPolling(_In_ PFDO_EXTENSION FdoExtension);
+
+VOID
+MesonMmcStopCardDetectPolling(_In_ PFDO_EXTENSION FdoExtension);
+
 NTSTATUS
 MesonMmcInitializeController(_In_ PFDO_EXTENSION FdoExtension);
 

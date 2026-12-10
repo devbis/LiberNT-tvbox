@@ -207,6 +207,8 @@ static VOID
 MesonGmacStopHardware(
     _In_ PMESONG12_DWMAC_ADAPTER Adapter)
 {
+    ULONG i;
+
     if (!Adapter->RegisterBase || !Adapter->HardwarePowered)
         return;
 
@@ -217,6 +219,15 @@ MesonGmacStopHardware(
     MesonGmacWrite32(Adapter, MESON_MAC_CONFIG,
                   MesonGmacRead32(Adapter, MESON_MAC_CONFIG) &
                   ~(MESON_MAC_CONFIG_TE | MESON_MAC_CONFIG_RE));
+    MesonGmacWrite32(Adapter, MESON_DMA_BUS_MODE, MESON_DMA_BUS_MODE_SWR);
+    for (i = 0; i < 10000; i++)
+    {
+        if (!(MesonGmacRead32(Adapter, MESON_DMA_BUS_MODE) & MESON_DMA_BUS_MODE_SWR))
+            break;
+        KeStallExecutionProcessor(10);
+    }
+    if (i == 10000)
+        DPRINT1("MESONG12_DWMAC: DMA software reset on stop did not complete\n");
     MesonGmacWrite32(Adapter, MESON_DMA_STATUS, MESON_DMA_STATUS_ALL);
     Adapter->HardwarePowered = FALSE;
 }
@@ -1188,7 +1199,7 @@ MesonGmacReadEfuseMac(
     KeMemoryBarrier();
     Result = (LONG)MesonGmacCallSmc(MESON_EFUSE_READ_SMC, Offset, Length, 0, 0, 0);
     KeMemoryBarrier();
-    if (Result < 0 || (ULONG)Result > Length)
+    if (Result < 0 || (ULONG)Result != Length)
         return NDIS_STATUS_ADAPTER_NOT_FOUND;
 
     RtlCopyMemory(Adapter->PermanentMacAddress, Adapter->EfuseOutputBase, Length);
@@ -1365,6 +1376,28 @@ MesonGmacRkValidateReset(
            FdtReadBigEndian32(Resets + sizeof(ULONG)) == ExpectedReset;
 }
 
+static BOOLEAN
+MesonGmacReadFdtMac(
+    _In_ PFDT_DRIVER_TREE Tree,
+    _Out_writes_(ETH_LENGTH_OF_ADDRESS) PUCHAR MacAddress)
+{
+    static const CHAR *const Names[] = { "local-mac-address", "mac-address" };
+    const VOID *Property;
+    ULONG Length, i;
+
+    for (i = 0; i < RTL_NUMBER_OF(Names); i++)
+    {
+        Property = FdtGetProperty(&Tree->Fdt, Tree->Node, Names[i], &Length);
+        if (Property != NULL && Length == ETH_LENGTH_OF_ADDRESS &&
+            MesonGmacIsValidMacAddress(Property))
+        {
+            RtlCopyMemory(MacAddress, Property, ETH_LENGTH_OF_ADDRESS);
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 static NDIS_STATUS
 MesonGmacReadRockchipConfiguration(
     _Inout_ PFDT_DRIVER_TREE Tree,
@@ -1528,7 +1561,7 @@ MesonGmacReadConfiguration(
     NTSTATUS Status;
     const VOID *Property;
     const UCHAR *Cells;
-    ULONG Length, Phandle, Node, Parent, RxDelayPs = 0, RxDelayNs, TxDelayNs = 2;
+    ULONG Length, CellsLength, Phandle, Node, Parent, RxDelayPs = 0, RxDelayNs, TxDelayNs = 2;
     ULONG64 Address, Size;
     const UCHAR *Compatible;
     PVOID NetworkAddress = NULL;
@@ -1705,6 +1738,9 @@ MesonGmacReadConfiguration(
     Adapter->TxDelayNs = TxDelayNs;
     Adapter->RxDelayPs = RxDelayPs;
 
+    if (MesonGmacReadFdtMac(&Tree, Adapter->PermanentMacAddress))
+        goto MacReady;
+
     Property = FdtGetProperty(&Tree.Fdt, Tree.Node, "nvmem-cells", &Length);
     if (!Property || Length < sizeof(ULONG))
     {
@@ -1724,10 +1760,10 @@ MesonGmacReadConfiguration(
         goto Done;
     }
     Compatible = FdtGetProperty(&Tree.Fdt, Parent, "compatible", &Length);
-    Cells = FdtGetProperty(&Tree.Fdt, Node, "reg", &Length);
+    Cells = FdtGetProperty(&Tree.Fdt, Node, "reg", &CellsLength);
     if (!Compatible ||
         !FdtStringListContains(Compatible, Length, "amlogic,meson-gxbb-efuse") ||
-        !Cells || Length != 2 * sizeof(ULONG))
+        !Cells || CellsLength != 2 * sizeof(ULONG))
     {
         Status = STATUS_DEVICE_CONFIGURATION_ERROR;
         goto Done;
@@ -1742,6 +1778,7 @@ MesonGmacReadConfiguration(
         goto Done;
     }
 
+MacReady:
     RtlCopyMemory(Adapter->CurrentMacAddress, Adapter->PermanentMacAddress, ETH_LENGTH_OF_ADDRESS);
     NdisOpenConfiguration(&NdisStatus, &ConfigurationHandle, Adapter->MiniportHandle);
     if (NdisStatus == NDIS_STATUS_SUCCESS)

@@ -6,6 +6,7 @@
  */
 
 #include "sdbus.h"
+#include "meson.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -222,8 +223,17 @@ SdBusEnumerateInsertedCard(
         KeDelayExecutionThread(KernelMode, FALSE, &Delay);
     }
 
+    if (FdoExtension->HostType == SdBusHostMeson)
+    {
+        if (!MesonMmcCardPresent(FdoExtension))
+        {
+            DPRINT1("SdBusEnumerateInsertedCard: insert bounced, card gone "
+                    "(gen=%lu)\n", CurrentGeneration);
+            return STATUS_NO_MEDIA_IN_DEVICE;
+        }
+    }
     /* The BCM2835 SDHost has no present-state register; its boot card is always inserted */
-    if (FdoExtension->HostType == SdBusHostSdhci)
+    else if (FdoExtension->HostType == SdBusHostSdhci)
     {
         PresentState = SdBusReadReg32(FdoExtension, SDHCI_PRESENT_STATE);
         if (!(PresentState & SDHCI_PS_CARD_INSERTED))
@@ -412,8 +422,10 @@ SdBusCardDetectWorker(
         NT_SUCCESS(SdBusAcquireRequestAdmission(FdoExtension)))
     {
         if ((PendingStatus & SDHCI_INT_CARD_INSERTION) ||
-            (SdBusReadReg32(FdoExtension, SDHCI_PRESENT_STATE) &
-             SDHCI_PS_CARD_INSERTED))
+            (FdoExtension->HostType == SdBusHostMeson ?
+                 MesonMmcCardPresent(FdoExtension) :
+                 (SdBusReadReg32(FdoExtension, SDHCI_PRESENT_STATE) &
+                  SDHCI_PS_CARD_INSERTED) != 0))
         {
             (VOID)SdBusEnumerateInsertedCard(FdoExtension, TRUE, TRUE);
         }

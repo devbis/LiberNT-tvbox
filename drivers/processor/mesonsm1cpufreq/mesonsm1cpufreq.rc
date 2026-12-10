@@ -1,0 +1,16 @@
+/*
+ * PROJECT:         LiberNT Amlogic S905X3 CPU frequency driver
+ * LICENSE:         GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * COPYRIGHT:       Copyright 2026 LiberNT contributors
+ */
+
+#include <windows.h>
+#include <ntverp.h>
+
+#define VER_FILETYPE                    VFT_DRV
+#define VER_FILESUBTYPE                 VFT2_DRV_SYSTEM
+#define VER_FILEDESCRIPTION_STR         "Amlogic S905X3 CPU Frequency Driver"
+#define VER_INTERNALNAME_STR            "mesonsm1cpufreq"
+#define VER_ORIGINALFILENAME_STR        "mesonsm1cpufreq.sys"
+
+#include "common.ver"

@@ -1,0 +1,1085 @@
+/*
+ * PROJECT:     LiberNT Amlogic SM1 VPU display miniport
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     HDMI cold start: 1920x1080p60 from the VPU encoder through the DesignWare HDMI transmitter
+ * COPYRIGHT:   Copyright 2026 LiberNT contributors
+ *
+ * The vendor loader leaves only a CVBS framebuffer running. This module
+ * brings up the HDMI output with a fixed CEA mode (VIC 16, 148.5 MHz, RGB
+ * 8 bit on the wire, YCbCr 4:4:4 from the VPU): HDMI PLL and video clocks,
+ * ENCP timing, the Amlogic HDMI TX wrapper and PHY, and the DesignWare
+ * frame composer, packetizer and colour conversion. Sequences follow the
+ * techniques of the Linux meson DRM driver and the Synopsys dw-hdmi core.
+ * A loader that already drives HDMI is left untouched.
+ */
+
+#include "softgpu.h"
+#include <libernt/drivers/fdtdrv.h>
+#include "hdmi_meson.h"
+
+#define HDMI_REG(Reg) ((ULONG)(Reg) << 2)
+
+#define HHI_MEM_PD_REG0        0x100
+#define HHI_GCLK_MPEG2         0x148
+#define HHI_VID_CLK_DIV        0x164
+#define HHI_VID_CLK_CNTL       0x17c
+#define HHI_VID_CLK_CNTL2      0x194
+#define HHI_VID_PLL_CLK_DIV    0x1a0
+#define HHI_HDMI_CLK_CNTL      0x1cc
+#define HHI_HDMI_PLL_CNTL      0x320
+#define HHI_HDMI_PLL_CNTL2     0x324
+#define HHI_HDMI_PLL_CNTL3     0x328
+#define HHI_HDMI_PLL_CNTL4     0x32c
+#define HHI_HDMI_PLL_CNTL5     0x330
+#define HHI_HDMI_PLL_CNTL6     0x334
+#define HHI_HDMI_PLL_CNTL7     0x338
+#define HHI_HDMI_PHY_CNTL0     0x3a0
+#define HHI_HDMI_PHY_CNTL1     0x3a4
+#define HHI_HDMI_PHY_CNTL3     0x3ac
+#define HHI_HDMI_PHY_CNTL5     0x3b4
+#define HHI_MIN_SIZE           (HHI_HDMI_PHY_CNTL5 + sizeof(ULONG))
+
+#define GCLK_MPEG2_HTX_PCLK    (1UL << 4)
+#define GCLK_MPEG2_VPU_INTR    (1UL << 25)
+#define HDMI_CLK_CNTL_ENABLE   0x100
+#define HDMI_CLK_PIXEL_SEL     (0xfUL << 16)
+#define HDMI_CLK_SYS_SEL       (0x7UL << 9)
+#define HDMI_CLK_SYS_DIV       0x7fUL
+#define HDMI_CLK_SYS_EN        (1UL << 8)
+
+#define HDMI_PLL_M             0x7b
+#define HDMI_PLL_FRAC          0x18000
+#define HDMI_PLL_BASE          0x0b3a0400
+#define HDMI_PLL_ENABLE_RESET  (3UL << 28)
+#define HDMI_PLL_RESET         (1UL << 29)
+#define HDMI_PLL_LOCK          (3UL << 30)
+#define HDMI_PLL_OD1_SHIFT     16
+#define HDMI_PLL_OD2_SHIFT     18
+#define HDMI_PLL_OD3_SHIFT     20
+#define HDMI_PLL_OD_MASK       3UL
+#define HDMI_PLL_OD1_REG       0
+#define HDMI_PLL_OD2_REG       1
+#define HDMI_PLL_OD3_REG       1
+#define HDMI_PLL_LOCK_TRIES    10
+#define HDMI_PLL_LOCK_US       10000
+
+#define VID_PLL_EN             (1UL << 19)
+#define VID_PLL_BYPASS         (1UL << 18)
+#define VID_PLL_PRESET         (1UL << 15)
+#define VID_PLL_SEL_MASK       (3UL << 16)
+#define VID_PLL_SHIFT_MASK     0x7fffUL
+#define VID_PLL_DIV5_SHIFT_VAL 0x739c
+#define VID_PLL_DIV5_SEL       2UL
+
+#define VID_CLK_SEL_MASK       (7UL << 16)
+#define VID_CLK_EN             (1UL << 19)
+#define VID_CLK_DIV1_EN        (1UL << 0)
+#define VID_CLK_DIV_MASK       0xffUL
+#define VID_CLK_ENCP_SEL_MASK  (0xfUL << 24)
+#define VID_CLK2_ENCP_EN       (1UL << 2)
+#define VID_CLK2_HDMI_TX_EN    (1UL << 5)
+
+#define PHY_CNTL1_INIT         0x03900000
+#define PHY_CNTL0_INIT         0x000b4242
+#define PHY_CNTL0_1485         0x33eb4242
+#define PHY_CNTL3_1485         0x2ab0ff3b
+#define PHY_CNTL5_1485         0x00000003
+
+#define HDMITX_TOP_G12A_OFFSET 0x8000
+#define TOP_SW_RESET           0x000
+#define TOP_CLK_CNTL           0x001
+#define TOP_INTR_MASKN         0x003
+#define TOP_BIST_CNTL          0x006
+#define TOP_TMDS_CLK_PTTN_01   0x00a
+#define TOP_TMDS_CLK_PTTN_23   0x00b
+#define TOP_TMDS_CLK_PTTN_CNTL 0x00c
+#define TOP_STAT0              0x00e
+
+#define DW_DESIGN_ID           0x0000
+#define DW_REVISION_ID         0x0001
+#define DW_IH_MUTE_FC_STAT2    0x0182
+#define DW_TX_INVID0           0x0200
+#define DW_TX_INSTUFFING       0x0201
+#define DW_TX_GYDATA0          0x0202
+#define DW_VP_PR_CD            0x0801
+#define DW_VP_STUFF            0x0802
+#define DW_VP_REMAP            0x0803
+#define DW_VP_CONF             0x0804
+#define DW_FC_INVIDCONF        0x1000
+#define DW_FC_INHACTV0         0x1001
+#define DW_FC_INHBLANK0        0x1003
+#define DW_FC_INVACTV0         0x1005
+#define DW_FC_INVBLANK         0x1007
+#define DW_FC_HSYNCINDELAY0    0x1008
+#define DW_FC_HSYNCINWIDTH0    0x100a
+#define DW_FC_VSYNCINDELAY     0x100c
+#define DW_FC_VSYNCINWIDTH     0x100d
+#define DW_FC_CTRLDUR          0x1011
+#define DW_FC_EXCTRLDUR        0x1012
+#define DW_FC_EXCTRLSPAC       0x1013
+#define DW_FC_CH0PREAM         0x1014
+#define DW_FC_CH1PREAM         0x1015
+#define DW_FC_CH2PREAM         0x1016
+#define DW_FC_AVICONF3         0x1017
+#define DW_FC_AVICONF0         0x1019
+#define DW_FC_AVICONF1         0x101a
+#define DW_FC_AVICONF2         0x101b
+#define DW_FC_AVIVID           0x101c
+#define DW_FC_AVIETB0          0x101d
+#define DW_FC_DATAUTO3         0x10b7
+#define DW_FC_PRCONF           0x10e0
+#define DW_IH_I2CM_STAT0       0x0105
+#define DW_IH_MUTE_I2CM_STAT0  0x0185
+#define DW_I2CM_SLAVE          0x7e00
+#define DW_I2CM_ADDRESS        0x7e01
+#define DW_I2CM_DATAI          0x7e03
+#define DW_I2CM_OPERATION      0x7e04
+#define DW_I2CM_INT            0x7e05
+#define DW_I2CM_CTLINT         0x7e06
+#define DW_I2CM_DIV            0x7e07
+#define DW_I2CM_SEGADDR        0x7e08
+#define DW_I2CM_SOFTRSTZ       0x7e09
+#define DW_I2CM_SEGPTR         0x7e0a
+#define I2CM_OP_READ           0x01
+#define I2CM_OP_READ_EXT       0x02
+#define I2CM_INT_DONE_POL      0x08
+#define I2CM_CTLINT_NAC_POL    0x80
+#define I2CM_CTLINT_ARB_POL    0x08
+#define I2CM_STAT_DONE         0x02
+#define I2CM_STAT_ERROR        0x01
+#define EDID_DDC_ADDRESS       0x50
+#define EDID_SEGMENT_ADDRESS   0x30
+#define EDID_BLOCK_SIZE        128
+#define EDID_MAX_BLOCKS        4
+#define EDID_I2C_POLL_US       100
+#define EDID_I2C_POLL_TRIES    1000
+#define CEA_VIC_1080P60        16
+#define DW_MC_CLKDIS           0x4001
+#define DW_MC_SWRSTZ           0x4002
+#define DW_MC_FLOWCTRL         0x4004
+#define DW_CSC_CFG             0x4100
+#define DW_CSC_SCALE           0x4101
+#define DW_CSC_COEF_A1_MSB     0x4102
+#define DW_A_HDCPCFG0          0x5000
+#define DW_A_HDCPCFG1          0x5001
+#define DW_A_VIDPOLCFG         0x5009
+
+#define MC_CLKDIS_ALL          0x7f
+#define MC_CLKDIS_PIXEL        0x01
+#define MC_CLKDIS_TMDS         0x02
+#define MC_CLKDIS_CSC          0x10
+#define MC_SWRSTZ_TMDS_REQ     0x02
+#define DATAUTO3_GCP_AUTO      0x04
+
+#define VPU_VIU_VENC_MUX_CTRL  0x271a
+#define VPU_HDMI_SETTING       0x271b
+#define VPU_HDMI_FMT_CTRL      0x2743
+#define VPU_VIU_VENC_MUX_ENCP  0xa
+#define VPU_HDMI_ENCP_TO_HDMI  (1UL << 1)
+#define VPU_HDMI_INV_HSYNC     (1UL << 2)
+#define VPU_HDMI_INV_VSYNC     (1UL << 3)
+#define VPU_HDMI_OUT_CBYCR     (4UL << 5)
+#define VPU_HDMI_WR_CLK_MASK   (0xfUL << 8)
+
+#define VENC_VDAC_SETTING      0x1b7e
+#define ENCI_VIDEO_EN          0x1b57
+#define ENCP_VIDEO_EN          0x1b80
+#define VENC_DVI_SETTING       0x1b62
+#define ENCP_VIDEO_MODE        0x1b8d
+#define ENCP_VIDEO_MODE_ADV    0x1b8e
+#define VENC_VIDEO_PROG_MODE   0x1b68
+#define ENCP_VIDEO_FILT_CTRL   0x1bb8
+#define ENCP_VIDEO_YFP1_HTIME  0x1b94
+#define ENCP_VIDEO_YFP2_HTIME  0x1b95
+#define ENCP_VIDEO_MAX_PXCNT   0x1b97
+#define ENCP_VIDEO_HSPULS_BEGIN 0x1b98
+#define ENCP_VIDEO_HSPULS_END  0x1b99
+#define ENCP_VIDEO_HSPULS_SWITCH 0x1b9a
+#define ENCP_VIDEO_VSPULS_BEGIN 0x1b9b
+#define ENCP_VIDEO_VSPULS_END  0x1b9c
+#define ENCP_VIDEO_VSPULS_BLINE 0x1b9d
+#define ENCP_VIDEO_VSPULS_ELINE 0x1b9e
+#define ENCP_VIDEO_HAVON_END   0x1ba3
+#define ENCP_VIDEO_HAVON_BEGIN 0x1ba4
+#define ENCP_VIDEO_VAVON_BLINE 0x1ba6
+#define ENCP_VIDEO_HSO_BEGIN   0x1ba7
+#define ENCP_VIDEO_HSO_END     0x1ba8
+#define ENCP_VIDEO_VSO_BEGIN   0x1ba9
+#define ENCP_VIDEO_VSO_END     0x1baa
+#define ENCP_VIDEO_VSO_BLINE   0x1bab
+#define ENCP_VIDEO_VSO_ELINE   0x1bac
+#define ENCP_VIDEO_MAX_LNCNT   0x1bae
+#define ENCP_VIDEO_VAVON_ELINE 0x1baf
+#define ENCP_DVI_HSO_BEGIN     0x1c30
+#define ENCP_DVI_HSO_END       0x1c31
+#define ENCP_DVI_VSO_BLINE_EVN 0x1c32
+#define ENCP_DVI_VSO_ELINE_EVN 0x1c34
+#define ENCP_DVI_VSO_BEGIN_EVN 0x1c36
+#define ENCP_DVI_VSO_END_EVN   0x1c38
+#define ENCP_DE_H_BEGIN        0x1c3a
+#define ENCP_DE_H_END          0x1c3b
+#define ENCP_DE_V_BEGIN_EVEN   0x1c3c
+#define ENCP_DE_V_END_EVEN     0x1c3d
+#define ENCP_VIDEO_MODE_DE_V_HIGH (1UL << 14)
+
+#define VPP_POSTBLEND_H_SIZE   0x1d21
+#define VPP_OUT_H_V_SIZE       0x1da5
+#define VPP_OSD1_BLD_H_SCOPE   0x1df5
+#define VPP_OSD1_BLD_V_SCOPE   0x1df6
+#define OSD1_HDR2_CTRL         0x38a0
+#define OSD1_HDR2_CTRL_CLEAR   ((1UL << 16) | (1UL << 13))
+#define VPP_WRAP_OSD1_MATRIX_COEF00_01 0x3d60
+#define VPP_WRAP_OSD1_MATRIX_COEF02_10 0x3d61
+#define VPP_WRAP_OSD1_MATRIX_COEF11_12 0x3d62
+#define VPP_WRAP_OSD1_MATRIX_COEF20_21 0x3d63
+#define VPP_WRAP_OSD1_MATRIX_COEF22 0x3d64
+#define VPP_WRAP_OSD1_MATRIX_OFFSET0_1 0x3d69
+#define VPP_WRAP_OSD1_MATRIX_OFFSET2 0x3d6a
+#define VPP_WRAP_OSD1_MATRIX_PRE_OFFSET0_1 0x3d6b
+#define VPP_WRAP_OSD1_MATRIX_PRE_OFFSET2 0x3d6c
+#define VPP_WRAP_OSD1_MATRIX_EN_CTRL 0x3d6d
+
+#define RESET_APB_ID           0x13
+#define RESET_TX_ID            0x42
+#define RESET_PHY_ID           0x4f
+#define RESET_MIN_SIZE         (3 * sizeof(ULONG))
+#define RESET_BANK_BITS        32
+
+#define HDMI_TX_PHYS           0xff600000ULL
+#define HDMI_RESET_PHYS        0xffd01004ULL
+#define HDMI_TX_MIN_SIZE       0x10000
+
+#define MODE_WIDTH             1920
+#define MODE_HEIGHT            1080
+#define MODE_HTOTAL            2200
+#define MODE_HSYNC_START       2008
+#define MODE_HSYNC_END         2052
+#define MODE_VTOTAL            1125
+#define MODE_VSYNC_START       1084
+#define MODE_VSYNC_END         1089
+#define MODE_VIC               16
+#define MODE_VENC_LATENCY      2
+
+typedef struct _HDMI_ENV
+{
+    PFDT_DRIVER_TREE VpuTree;
+    PUCHAR Vpu;
+    ULONG VpuSize;
+    PUCHAR Hhi;
+    ULONG HhiSize;
+    FDT_DRIVER_TREE TxTree;
+    BOOLEAN TxOpen;
+    PUCHAR Tx;
+    ULONG TxSize;
+    FDT_DRIVER_TREE ResetTree;
+    BOOLEAN ResetOpen;
+    PUCHAR Reset;
+    ULONG ResetSize;
+} HDMI_ENV, *PHDMI_ENV;
+
+typedef struct _HDMI_COEFF_ROW
+{
+    USHORT Value[4];
+} HDMI_COEFF_ROW;
+
+static const HDMI_COEFF_ROW HdmiCscYuvToRgb709[3] =
+{
+    { { 0x2000, 0x7106, 0x7a02, 0x00a7 } },
+    { { 0x2000, 0x3264, 0x0000, 0x7e6d } },
+    { { 0x2000, 0x0000, 0x3b61, 0x7e25 } },
+};
+
+static const LONG HdmiOsd1MatrixRgbToYuv709[] =
+{
+    186, 627, 63, -102, -344, 448, 448, -406, -40
+};
+
+static VOID
+HdmiDelayMs(
+    _In_ ULONG Milliseconds)
+{
+    LARGE_INTEGER Delay;
+
+    if (KeGetCurrentIrql() >= DISPATCH_LEVEL)
+    {
+        KeStallExecutionProcessor(Milliseconds * 1000);
+        return;
+    }
+    Delay.QuadPart = -10000LL * Milliseconds;
+    KeDelayExecutionThread(KernelMode, FALSE, &Delay);
+}
+
+static ULONG
+VpuRead(_In_ PHDMI_ENV Env, _In_ ULONG Register)
+{
+    ASSERT(HDMI_REG(Register) + sizeof(ULONG) <= Env->VpuSize);
+    return READ_REGISTER_ULONG((PULONG)(Env->Vpu + HDMI_REG(Register)));
+}
+
+static VOID
+VpuWrite(_In_ PHDMI_ENV Env, _In_ ULONG Register, _In_ ULONG Value)
+{
+    ASSERT(HDMI_REG(Register) + sizeof(ULONG) <= Env->VpuSize);
+    WRITE_REGISTER_ULONG((PULONG)(Env->Vpu + HDMI_REG(Register)), Value);
+}
+
+static VOID
+VpuUpdate(_In_ PHDMI_ENV Env, _In_ ULONG Register, _In_ ULONG Mask, _In_ ULONG Value)
+{
+    VpuWrite(Env, Register, (VpuRead(Env, Register) & ~Mask) | (Value & Mask));
+}
+
+static ULONG
+HhiRead(_In_ PHDMI_ENV Env, _In_ ULONG Offset)
+{
+    ASSERT(Offset + sizeof(ULONG) <= Env->HhiSize);
+    return READ_REGISTER_ULONG((PULONG)(Env->Hhi + Offset));
+}
+
+static VOID
+HhiWrite(_In_ PHDMI_ENV Env, _In_ ULONG Offset, _In_ ULONG Value)
+{
+    ASSERT(Offset + sizeof(ULONG) <= Env->HhiSize);
+    WRITE_REGISTER_ULONG((PULONG)(Env->Hhi + Offset), Value);
+    KeMemoryBarrier();
+}
+
+static VOID
+HhiUpdate(_In_ PHDMI_ENV Env, _In_ ULONG Offset, _In_ ULONG Mask, _In_ ULONG Value)
+{
+    HhiWrite(Env, Offset, (HhiRead(Env, Offset) & ~Mask) | (Value & Mask));
+}
+
+static ULONG
+TopRead(_In_ PHDMI_ENV Env, _In_ ULONG Address)
+{
+    return READ_REGISTER_ULONG((PULONG)(Env->Tx + HDMITX_TOP_G12A_OFFSET + (Address << 2)));
+}
+
+static VOID
+TopWrite(_In_ PHDMI_ENV Env, _In_ ULONG Address, _In_ ULONG Value)
+{
+    WRITE_REGISTER_ULONG((PULONG)(Env->Tx + HDMITX_TOP_G12A_OFFSET + (Address << 2)), Value);
+    KeMemoryBarrier();
+}
+
+static UCHAR
+DwRead(_In_ PHDMI_ENV Env, _In_ ULONG Address)
+{
+    ASSERT(Address < HDMITX_TOP_G12A_OFFSET);
+    return READ_REGISTER_UCHAR(Env->Tx + Address);
+}
+
+static VOID
+DwWrite(_In_ PHDMI_ENV Env, _In_ ULONG Address, _In_ ULONG Value)
+{
+    ASSERT(Address < HDMITX_TOP_G12A_OFFSET);
+    WRITE_REGISTER_UCHAR(Env->Tx + Address, (UCHAR)Value);
+    KeMemoryBarrier();
+}
+
+static VOID
+DwUpdate(_In_ PHDMI_ENV Env, _In_ ULONG Address, _In_ ULONG Mask, _In_ ULONG Value)
+{
+    DwWrite(Env, Address, (DwRead(Env, Address) & ~Mask) | (Value & Mask));
+}
+
+static VOID
+HdmiReleaseEnv(_Inout_ PHDMI_ENV Env)
+{
+    if (Env->Hhi != NULL)
+        Env->VpuTree->Io->Unmap(Env->Hhi, Env->HhiSize);
+    if (Env->TxOpen)
+    {
+        if (Env->Tx != NULL)
+            Env->TxTree.Io->Unmap(Env->Tx, Env->TxSize);
+        FdtDriverClose(&Env->TxTree);
+    }
+    if (Env->ResetOpen)
+    {
+        if (Env->Reset != NULL)
+            Env->ResetTree.Io->Unmap(Env->Reset, Env->ResetSize);
+        FdtDriverClose(&Env->ResetTree);
+    }
+}
+
+static NTSTATUS
+HdmiMapBlock(
+    _Out_ PFDT_DRIVER_TREE Tree,
+    _Out_ PBOOLEAN Open,
+    _Out_ PUCHAR *Base,
+    _Out_ PULONG Size,
+    _In_z_ PCSTR Compatible,
+    _In_ ULONG64 Address,
+    _In_ ULONG MinSize)
+{
+    ULONG64 Found = 0;
+    NTSTATUS Status;
+
+    *Open = FALSE;
+    *Base = NULL;
+    *Size = 0;
+    Status = FdtDriverOpenByAddress(Compatible, Address, Tree);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    *Open = TRUE;
+    *Base = FdtDriverMapReg(Tree, Tree->Node, 0, &Found, Size);
+    if (*Base == NULL || *Size < MinSize || Found != Address)
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    return STATUS_SUCCESS;
+}
+
+static VOID
+HdmiResetPulse(_In_ PHDMI_ENV Env, _In_ ULONG Id)
+{
+    ULONG Bank = Id / RESET_BANK_BITS;
+
+    ASSERT((Bank + 1) * sizeof(ULONG) <= Env->ResetSize);
+    WRITE_REGISTER_ULONG((PULONG)(Env->Reset + Bank * sizeof(ULONG)), 1UL << (Id % RESET_BANK_BITS));
+    KeMemoryBarrier();
+    KeStallExecutionProcessor(10);
+}
+
+static BOOLEAN
+HdmiAlreadyActive(_In_ PHDMI_ENV Env)
+{
+    ULONG Out = VpuRead(Env, VPP_OUT_H_V_SIZE);
+
+    return (VpuRead(Env, VPU_HDMI_SETTING) & VPU_HDMI_ENCP_TO_HDMI) != 0 &&
+           (Out >> 16) >= 1280 && (Out & 0xffff) >= 720;
+}
+
+static VOID
+HdmiPowerClocks(_In_ PHDMI_ENV Env)
+{
+    HhiUpdate(Env, HHI_GCLK_MPEG2, GCLK_MPEG2_HTX_PCLK | GCLK_MPEG2_VPU_INTR,
+              GCLK_MPEG2_HTX_PCLK | GCLK_MPEG2_VPU_INTR);
+    HhiUpdate(Env, HHI_HDMI_CLK_CNTL, 0xffff, HDMI_CLK_CNTL_ENABLE);
+    HhiUpdate(Env, HHI_MEM_PD_REG0, 0xffUL << 8, 0);
+}
+
+static NTSTATUS
+HdmiPllStart(_In_ PHDMI_ENV Env)
+{
+    ULONG Try, Waited;
+
+    HhiWrite(Env, HHI_HDMI_PLL_CNTL, HDMI_PLL_BASE | HDMI_PLL_M);
+    HhiUpdate(Env, HHI_HDMI_PLL_CNTL, HDMI_PLL_ENABLE_RESET, HDMI_PLL_ENABLE_RESET);
+    HhiWrite(Env, HHI_HDMI_PLL_CNTL2, HDMI_PLL_FRAC);
+    HhiWrite(Env, HHI_HDMI_PLL_CNTL3, 0);
+    HhiWrite(Env, HHI_HDMI_PLL_CNTL4, 0x0a691c00);
+    HhiWrite(Env, HHI_HDMI_PLL_CNTL5, 0x33771290);
+    HhiWrite(Env, HHI_HDMI_PLL_CNTL6, 0x39270000);
+    HhiWrite(Env, HHI_HDMI_PLL_CNTL7, 0x50540000);
+
+    for (Try = 0; Try < HDMI_PLL_LOCK_TRIES; ++Try)
+    {
+        HhiUpdate(Env, HHI_HDMI_PLL_CNTL, HDMI_PLL_RESET, HDMI_PLL_RESET);
+        HhiUpdate(Env, HHI_HDMI_PLL_CNTL, HDMI_PLL_RESET, 0);
+        for (Waited = 0; Waited < HDMI_PLL_LOCK_US; Waited += 10)
+        {
+            if ((HhiRead(Env, HHI_HDMI_PLL_CNTL) & HDMI_PLL_LOCK) == HDMI_PLL_LOCK)
+                goto Locked;
+            KeStallExecutionProcessor(10);
+        }
+    }
+    return STATUS_IO_TIMEOUT;
+
+Locked:
+    HhiUpdate(Env, HHI_HDMI_PLL_CNTL, HDMI_PLL_OD_MASK << HDMI_PLL_OD1_SHIFT,
+              (ULONG)HDMI_PLL_OD1_REG << HDMI_PLL_OD1_SHIFT);
+    HhiUpdate(Env, HHI_HDMI_PLL_CNTL, HDMI_PLL_OD_MASK << HDMI_PLL_OD2_SHIFT,
+              (ULONG)HDMI_PLL_OD2_REG << HDMI_PLL_OD2_SHIFT);
+    HhiUpdate(Env, HHI_HDMI_PLL_CNTL, HDMI_PLL_OD_MASK << HDMI_PLL_OD3_SHIFT,
+              (ULONG)HDMI_PLL_OD3_REG << HDMI_PLL_OD3_SHIFT);
+    return STATUS_SUCCESS;
+}
+
+static VOID
+HdmiVideoClocks(_In_ PHDMI_ENV Env)
+{
+    HhiUpdate(Env, HHI_HDMI_CLK_CNTL, HDMI_CLK_SYS_SEL, 0);
+    HhiUpdate(Env, HHI_HDMI_CLK_CNTL, HDMI_CLK_SYS_DIV, 0);
+    HhiUpdate(Env, HHI_HDMI_CLK_CNTL, HDMI_CLK_SYS_EN, HDMI_CLK_SYS_EN);
+}
+
+static VOID
+HdmiVidPllDivider(_In_ PHDMI_ENV Env)
+{
+    HhiUpdate(Env, HHI_VID_PLL_CLK_DIV, VID_PLL_EN, 0);
+    HhiUpdate(Env, HHI_VID_PLL_CLK_DIV, VID_PLL_PRESET, 0);
+    HhiUpdate(Env, HHI_VID_PLL_CLK_DIV, VID_PLL_BYPASS, 0);
+    HhiUpdate(Env, HHI_VID_PLL_CLK_DIV, VID_PLL_SEL_MASK, 0);
+    HhiUpdate(Env, HHI_VID_PLL_CLK_DIV, VID_PLL_PRESET, 0);
+    HhiUpdate(Env, HHI_VID_PLL_CLK_DIV, VID_PLL_SHIFT_MASK, 0);
+    HhiUpdate(Env, HHI_VID_PLL_CLK_DIV, VID_PLL_SEL_MASK, VID_PLL_DIV5_SEL << 16);
+    HhiUpdate(Env, HHI_VID_PLL_CLK_DIV, VID_PLL_PRESET, VID_PLL_PRESET);
+    HhiUpdate(Env, HHI_VID_PLL_CLK_DIV, VID_PLL_SHIFT_MASK, VID_PLL_DIV5_SHIFT_VAL);
+    HhiUpdate(Env, HHI_VID_PLL_CLK_DIV, VID_PLL_PRESET, 0);
+    HhiUpdate(Env, HHI_VID_PLL_CLK_DIV, VID_PLL_EN, VID_PLL_EN);
+}
+
+static VOID
+HdmiVclkRoute(_In_ PHDMI_ENV Env)
+{
+    HhiUpdate(Env, HHI_VID_CLK_CNTL, VID_CLK_SEL_MASK, 0);
+    HhiUpdate(Env, HHI_VID_CLK_DIV, VID_CLK_DIV_MASK, 0);
+    HhiUpdate(Env, HHI_VID_CLK_CNTL, VID_CLK_DIV1_EN, VID_CLK_DIV1_EN);
+    HhiUpdate(Env, HHI_HDMI_CLK_CNTL, HDMI_CLK_PIXEL_SEL, 0);
+    HhiUpdate(Env, HHI_VID_CLK_CNTL2, VID_CLK2_HDMI_TX_EN, VID_CLK2_HDMI_TX_EN);
+    HhiUpdate(Env, HHI_VID_CLK_CNTL, VID_CLK_DIV1_EN, VID_CLK_DIV1_EN);
+    HhiUpdate(Env, HHI_VID_CLK_DIV, VID_CLK_ENCP_SEL_MASK, 0);
+    HhiUpdate(Env, HHI_VID_CLK_CNTL2, VID_CLK2_ENCP_EN, VID_CLK2_ENCP_EN);
+    HhiUpdate(Env, HHI_VID_CLK_CNTL, VID_CLK_EN, VID_CLK_EN);
+}
+
+static VOID
+HdmiEncpProgram(_In_ PHDMI_ENV Env)
+{
+    ULONG DeHBegin, DeHEnd, DeVBegin, DeVEnd, HsBegin, HsEnd;
+    ULONG VsBline, VsEline, VsAdjust, Reg;
+    ULONG FrontPorch = MODE_HSYNC_START - MODE_WIDTH;
+    ULONG HsyncPixels = MODE_HSYNC_END - MODE_HSYNC_START;
+    ULONG SofLines = MODE_VTOTAL - MODE_VSYNC_END;
+    ULONG VsyncLines = MODE_VSYNC_END - MODE_VSYNC_START;
+
+    VpuUpdate(Env, VENC_VDAC_SETTING, 0xff, 0xff);
+    VpuWrite(Env, ENCI_VIDEO_EN, 0);
+    VpuWrite(Env, ENCP_VIDEO_EN, 0);
+
+    VpuWrite(Env, VENC_DVI_SETTING, 0x1);
+    VpuWrite(Env, ENCP_VIDEO_MODE, 0x4040);
+    VpuWrite(Env, ENCP_VIDEO_MODE_ADV, 0x18);
+    VpuWrite(Env, VENC_VIDEO_PROG_MODE, 0x100);
+    VpuWrite(Env, ENCP_VIDEO_FILT_CTRL, 0x1052);
+    VpuWrite(Env, ENCP_VIDEO_YFP1_HTIME, 140);
+    VpuWrite(Env, ENCP_VIDEO_YFP2_HTIME, 2060);
+    VpuWrite(Env, ENCP_VIDEO_MAX_PXCNT, 2199);
+    VpuWrite(Env, ENCP_VIDEO_HSPULS_BEGIN, 2156);
+    VpuWrite(Env, ENCP_VIDEO_HSPULS_END, 44);
+    VpuWrite(Env, ENCP_VIDEO_HSPULS_SWITCH, 44);
+    VpuWrite(Env, ENCP_VIDEO_VSPULS_BEGIN, 140);
+    VpuWrite(Env, ENCP_VIDEO_VSPULS_END, 2059);
+    VpuWrite(Env, ENCP_VIDEO_VSPULS_BLINE, 0);
+    VpuWrite(Env, ENCP_VIDEO_VSPULS_ELINE, 4);
+    VpuWrite(Env, ENCP_VIDEO_HAVON_BEGIN, 148);
+    VpuWrite(Env, ENCP_VIDEO_HAVON_END, 2067);
+    VpuWrite(Env, ENCP_VIDEO_VAVON_BLINE, 41);
+    VpuWrite(Env, ENCP_VIDEO_VAVON_ELINE, 1120);
+    VpuWrite(Env, ENCP_VIDEO_HSO_BEGIN, 44);
+    VpuWrite(Env, ENCP_VIDEO_HSO_END, 2156);
+    VpuWrite(Env, ENCP_VIDEO_VSO_BEGIN, 2100);
+    VpuWrite(Env, ENCP_VIDEO_VSO_END, 2164);
+    VpuWrite(Env, ENCP_VIDEO_VSO_BLINE, 0);
+    VpuWrite(Env, ENCP_VIDEO_VSO_ELINE, 5);
+    VpuWrite(Env, ENCP_VIDEO_MAX_LNCNT, 1124);
+
+    VpuWrite(Env, ENCP_VIDEO_EN, 1);
+    VpuUpdate(Env, ENCP_VIDEO_MODE, ENCP_VIDEO_MODE_DE_V_HIGH, ENCP_VIDEO_MODE_DE_V_HIGH);
+
+    DeHBegin = (VpuRead(Env, ENCP_VIDEO_HAVON_BEGIN) + MODE_VENC_LATENCY) % MODE_HTOTAL;
+    DeHEnd = (DeHBegin + MODE_WIDTH) % MODE_HTOTAL;
+    VpuWrite(Env, ENCP_DE_H_BEGIN, DeHBegin);
+    VpuWrite(Env, ENCP_DE_H_END, DeHEnd);
+
+    DeVBegin = VpuRead(Env, ENCP_VIDEO_VAVON_BLINE);
+    DeVEnd = DeVBegin + MODE_HEIGHT;
+    VpuWrite(Env, ENCP_DE_V_BEGIN_EVEN, DeVBegin);
+    VpuWrite(Env, ENCP_DE_V_END_EVEN, DeVEnd);
+
+    if (DeHEnd + FrontPorch >= MODE_HTOTAL)
+    {
+        HsBegin = DeHEnd + FrontPorch - MODE_HTOTAL;
+        VsAdjust = 1;
+    }
+    else
+    {
+        HsBegin = DeHEnd + FrontPorch;
+        VsAdjust = 0;
+    }
+    HsEnd = (HsBegin + HsyncPixels) % MODE_HTOTAL;
+    VpuWrite(Env, ENCP_DVI_HSO_BEGIN, HsBegin);
+    VpuWrite(Env, ENCP_DVI_HSO_END, HsEnd);
+
+    if (DeVBegin >= SofLines + VsyncLines + (1 - VsAdjust))
+        VsBline = DeVBegin - SofLines - VsyncLines - (1 - VsAdjust);
+    else
+        VsBline = MODE_VTOTAL + DeVBegin - SofLines - VsyncLines - (1 - VsAdjust);
+    VsEline = (VsBline + VsyncLines) % MODE_VTOTAL;
+    VpuWrite(Env, ENCP_DVI_VSO_BLINE_EVN, VsBline);
+    VpuWrite(Env, ENCP_DVI_VSO_ELINE_EVN, VsEline);
+    VpuWrite(Env, ENCP_DVI_VSO_BEGIN_EVN, HsBegin);
+    VpuWrite(Env, ENCP_DVI_VSO_END_EVN, HsBegin);
+
+    VpuWrite(Env, VPU_VIU_VENC_MUX_CTRL, VPU_VIU_VENC_MUX_ENCP);
+
+    Reg = VPU_HDMI_ENCP_TO_HDMI | VPU_HDMI_INV_HSYNC | VPU_HDMI_INV_VSYNC | VPU_HDMI_OUT_CBYCR;
+    VpuWrite(Env, VPU_HDMI_SETTING, Reg);
+    VpuWrite(Env, VPU_HDMI_FMT_CTRL, 0);
+    VpuWrite(Env, ENCP_VIDEO_EN, 1);
+}
+
+static VOID
+HdmiVppProgram(_In_ PHDMI_ENV Env)
+{
+    ULONG Index;
+
+    VpuWrite(Env, VPP_POSTBLEND_H_SIZE, MODE_WIDTH | (MODE_HEIGHT << 16));
+    VpuWrite(Env, VPP_OSD1_BLD_H_SCOPE, MODE_WIDTH - 1);
+    VpuWrite(Env, VPP_OSD1_BLD_V_SCOPE, MODE_HEIGHT - 1);
+    VpuWrite(Env, VPP_OUT_H_V_SIZE, (MODE_WIDTH << 16) | MODE_HEIGHT);
+
+    VpuWrite(Env, VPP_WRAP_OSD1_MATRIX_PRE_OFFSET0_1, 0);
+    VpuWrite(Env, VPP_WRAP_OSD1_MATRIX_PRE_OFFSET2, 0);
+    for (Index = 0; Index < 4; ++Index)
+    {
+        ULONG First = (ULONG)HdmiOsd1MatrixRgbToYuv709[Index * 2] & 0x1fff;
+        ULONG Second = (ULONG)HdmiOsd1MatrixRgbToYuv709[Index * 2 + 1] & 0x1fff;
+
+        VpuWrite(Env, VPP_WRAP_OSD1_MATRIX_COEF00_01 + Index, (First << 16) | Second);
+    }
+    VpuWrite(Env, VPP_WRAP_OSD1_MATRIX_COEF22, (ULONG)HdmiOsd1MatrixRgbToYuv709[8] & 0x1fff);
+    VpuWrite(Env, VPP_WRAP_OSD1_MATRIX_OFFSET0_1, (64UL << 16) | 512);
+    VpuWrite(Env, VPP_WRAP_OSD1_MATRIX_OFFSET2, 512);
+    VpuUpdate(Env, VPP_WRAP_OSD1_MATRIX_EN_CTRL, 1, 1);
+    VpuUpdate(Env, OSD1_HDR2_CTRL, OSD1_HDR2_CTRL_CLEAR, 0);
+}
+
+static VOID
+HdmiTxWrapperInit(_In_ PHDMI_ENV Env)
+{
+    HdmiResetPulse(Env, RESET_APB_ID);
+    HdmiResetPulse(Env, RESET_TX_ID);
+    HdmiResetPulse(Env, RESET_PHY_ID);
+
+    TopWrite(Env, TOP_SW_RESET, 0);
+    HdmiDelayMs(20);
+    TopWrite(Env, TOP_CLK_CNTL, 0xff);
+    TopWrite(Env, TOP_BIST_CNTL, 1UL << 12);
+    HhiWrite(Env, HHI_HDMI_PHY_CNTL1, PHY_CNTL1_INIT);
+    HhiWrite(Env, HHI_HDMI_PHY_CNTL0, PHY_CNTL0_INIT);
+    TopWrite(Env, TOP_INTR_MASKN, 0);
+}
+
+typedef struct _HDMI_EDID_INFO
+{
+    BOOLEAN Valid;
+    BOOLEAN HdmiSink;
+    BOOLEAN Supports1080p60;
+    ULONG Blocks;
+    ULONG PreferredWidth;
+    ULONG PreferredHeight;
+    ULONG PreferredHz;
+} HDMI_EDID_INFO, *PHDMI_EDID_INFO;
+
+/* Sequence from the Synopsys dw-hdmi I2C master as used by the Linux DRM core. */
+static VOID
+HdmiI2cInit(_In_ PHDMI_ENV Env)
+{
+    DwWrite(Env, DW_I2CM_SOFTRSTZ, 0);
+    DwWrite(Env, DW_I2CM_DIV, 0);
+    DwWrite(Env, DW_I2CM_INT, I2CM_INT_DONE_POL);
+    DwWrite(Env, DW_I2CM_CTLINT, I2CM_CTLINT_NAC_POL | I2CM_CTLINT_ARB_POL);
+    DwWrite(Env, DW_IH_I2CM_STAT0, I2CM_STAT_ERROR | I2CM_STAT_DONE);
+    DwWrite(Env, DW_IH_MUTE_I2CM_STAT0, I2CM_STAT_ERROR | I2CM_STAT_DONE);
+}
+
+static BOOLEAN
+HdmiI2cReadByte(_In_ PHDMI_ENV Env, _In_ ULONG Segment, _In_ ULONG Offset, _Out_ PUCHAR Value)
+{
+    ULONG Try;
+
+    DwWrite(Env, DW_IH_I2CM_STAT0, I2CM_STAT_ERROR | I2CM_STAT_DONE);
+    DwWrite(Env, DW_I2CM_ADDRESS, Offset);
+    if (Segment != 0)
+    {
+        DwWrite(Env, DW_I2CM_SEGADDR, EDID_SEGMENT_ADDRESS);
+        DwWrite(Env, DW_I2CM_SEGPTR, Segment);
+        DwWrite(Env, DW_I2CM_OPERATION, I2CM_OP_READ_EXT);
+    }
+    else
+    {
+        DwWrite(Env, DW_I2CM_OPERATION, I2CM_OP_READ);
+    }
+
+    for (Try = 0; Try < EDID_I2C_POLL_TRIES; ++Try)
+    {
+        UCHAR Stat = DwRead(Env, DW_IH_I2CM_STAT0);
+
+        if (Stat & I2CM_STAT_ERROR)
+        {
+            DwWrite(Env, DW_IH_I2CM_STAT0, I2CM_STAT_ERROR);
+            return FALSE;
+        }
+        if (Stat & I2CM_STAT_DONE)
+        {
+            DwWrite(Env, DW_IH_I2CM_STAT0, I2CM_STAT_DONE);
+            *Value = DwRead(Env, DW_I2CM_DATAI);
+            return TRUE;
+        }
+        KeStallExecutionProcessor(EDID_I2C_POLL_US);
+    }
+    return FALSE;
+}
+
+static BOOLEAN
+HdmiEdidBlockValid(_In_reads_bytes_(EDID_BLOCK_SIZE) const UCHAR *Block)
+{
+    ULONG Index;
+    UCHAR Sum = 0;
+
+    for (Index = 0; Index < EDID_BLOCK_SIZE; ++Index)
+        Sum = (UCHAR)(Sum + Block[Index]);
+    return Sum == 0;
+}
+
+static VOID
+HdmiEdidNoteTiming(_In_reads_bytes_(18) const UCHAR *Dtd, _Inout_ PHDMI_EDID_INFO Info, _In_ BOOLEAN First)
+{
+    ULONG Clock10k = Dtd[0] | ((ULONG)Dtd[1] << 8);
+    ULONG HActive = Dtd[2] | ((ULONG)(Dtd[4] & 0xf0) << 4);
+    ULONG HBlank = Dtd[3] | ((ULONG)(Dtd[4] & 0x0f) << 8);
+    ULONG VActive = Dtd[5] | ((ULONG)(Dtd[7] & 0xf0) << 4);
+    ULONG VBlank = Dtd[6] | ((ULONG)(Dtd[7] & 0x0f) << 8);
+    ULONG Total = (HActive + HBlank) * (VActive + VBlank);
+    ULONG Hz;
+
+    if (Clock10k == 0 || Total == 0)
+        return;
+    Hz = (ULONG)(((ULONGLONG)Clock10k * 10000 + Total / 2) / Total);
+    if (First && Info->PreferredWidth == 0)
+    {
+        Info->PreferredWidth = HActive;
+        Info->PreferredHeight = VActive;
+        Info->PreferredHz = Hz;
+    }
+    if (HActive == MODE_WIDTH && VActive == MODE_HEIGHT && Hz >= 59 && Hz <= 61)
+        Info->Supports1080p60 = TRUE;
+}
+
+static VOID
+HdmiEdidParse(_In_reads_bytes_(Blocks * EDID_BLOCK_SIZE) const UCHAR *Edid, _In_ ULONG Blocks, _Out_ PHDMI_EDID_INFO Info)
+{
+    static const UCHAR Header[8] = { 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0 };
+    ULONG Block, Index;
+
+    RtlZeroMemory(Info, sizeof(*Info));
+    if (Blocks == 0 || RtlCompareMemory(Edid, Header, sizeof(Header)) != sizeof(Header) ||
+        !HdmiEdidBlockValid(Edid))
+        return;
+
+    Info->Valid = TRUE;
+    Info->Blocks = Blocks;
+    for (Index = 0; Index < 4; ++Index)
+        HdmiEdidNoteTiming(Edid + 54 + Index * 18, Info, Index == 0);
+
+    for (Block = 1; Block < Blocks; ++Block)
+    {
+        const UCHAR *Ext = Edid + Block * EDID_BLOCK_SIZE;
+        ULONG DtdOffset, Pos;
+
+        if (Ext[0] != 0x02 || !HdmiEdidBlockValid(Ext))
+            continue;
+        DtdOffset = Ext[2];
+        if (DtdOffset < 4 || DtdOffset > EDID_BLOCK_SIZE - 1)
+            continue;
+
+        for (Pos = 4; Pos < DtdOffset;)
+        {
+            ULONG Tag = Ext[Pos] >> 5;
+            ULONG Len = Ext[Pos] & 0x1f;
+
+            if (Pos + 1 + Len > DtdOffset)
+                break;
+            if (Tag == 2)
+            {
+                for (Index = 0; Index < Len; ++Index)
+                {
+                    ULONG Vic = Ext[Pos + 1 + Index];
+
+                    if (Vic <= 64 || Vic >= 129)
+                        Vic &= 0x7f;
+                    if (Vic == CEA_VIC_1080P60)
+                        Info->Supports1080p60 = TRUE;
+                }
+            }
+            else if (Tag == 3 && Len >= 3 && Ext[Pos + 1] == 0x03 && Ext[Pos + 2] == 0x0c &&
+                     Ext[Pos + 3] == 0x00)
+            {
+                Info->HdmiSink = TRUE;
+            }
+            Pos += 1 + Len;
+        }
+        for (Pos = DtdOffset; Pos + 18 <= EDID_BLOCK_SIZE - 1; Pos += 18)
+            HdmiEdidNoteTiming(Ext + Pos, Info, FALSE);
+    }
+}
+
+/*
+ * Reads the sink EDID through the DW HDMI DDC master. Read-only: it changes no
+ * video state, and any failure just means "unknown sink".
+ */
+static VOID
+HdmiProbeEdid(_In_ PHDMI_ENV Env)
+{
+    UCHAR Edid[EDID_MAX_BLOCKS * EDID_BLOCK_SIZE];
+    HDMI_EDID_INFO Info;
+    ULONG Blocks = 1, Block, Index;
+
+    RtlZeroMemory(Edid, sizeof(Edid));
+    HdmiI2cInit(Env);
+    DwWrite(Env, DW_I2CM_SLAVE, EDID_DDC_ADDRESS);
+
+    for (Block = 0; Block < Blocks; ++Block)
+    {
+        for (Index = 0; Index < EDID_BLOCK_SIZE; ++Index)
+        {
+            ULONG Offset = (Block & 1) * EDID_BLOCK_SIZE + Index;
+
+            if (!HdmiI2cReadByte(Env, Block / 2, Offset, &Edid[Block * EDID_BLOCK_SIZE + Index]))
+            {
+                DbgPrintEx(101, 0, "MESONSM1VPU: EDID read failed at block %lu byte %lu\n", Block, Index);
+                return;
+            }
+        }
+        if (Block == 0)
+            Blocks = min(1UL + Edid[126], (ULONG)EDID_MAX_BLOCKS);
+    }
+
+    HdmiEdidParse(Edid, Blocks, &Info);
+    if (!Info.Valid)
+    {
+        DbgPrintEx(101, 0, "MESONSM1VPU: EDID invalid\n");
+        return;
+    }
+    DbgPrintEx(101, 0, "MESONSM1VPU: EDID %lu block(s), preferred %lux%lu@%luHz, %s sink, 1080p60 %s\n",
+               Info.Blocks, Info.PreferredWidth, Info.PreferredHeight, Info.PreferredHz,
+               Info.HdmiSink ? "HDMI" : "DVI/unknown",
+               Info.Supports1080p60 ? "supported" : "NOT advertised");
+}
+
+static VOID
+HdmiPhyReset(_In_ PHDMI_ENV Env)
+{
+    HhiUpdate(Env, HHI_HDMI_PHY_CNTL1, 0xf, 0xf);
+    HdmiDelayMs(2);
+    HhiUpdate(Env, HHI_HDMI_PHY_CNTL1, 0xf, 0xe);
+    HdmiDelayMs(2);
+}
+
+static VOID
+HdmiPhyStart(_In_ PHDMI_ENV Env)
+{
+    ULONG WrClk = VpuRead(Env, VPU_HDMI_SETTING);
+    ULONG Pass;
+
+    TopWrite(Env, TOP_TMDS_CLK_PTTN_01, 0x001f001f);
+    TopWrite(Env, TOP_TMDS_CLK_PTTN_23, 0x001f001f);
+    TopWrite(Env, TOP_TMDS_CLK_PTTN_CNTL, 0x1);
+    HdmiDelayMs(20);
+    TopWrite(Env, TOP_TMDS_CLK_PTTN_CNTL, 0x2);
+
+    HhiWrite(Env, HHI_HDMI_PHY_CNTL0, PHY_CNTL0_1485);
+    HhiWrite(Env, HHI_HDMI_PHY_CNTL3, PHY_CNTL3_1485);
+    HhiWrite(Env, HHI_HDMI_PHY_CNTL5, PHY_CNTL5_1485);
+    HhiUpdate(Env, HHI_HDMI_PHY_CNTL1, 0xf, 0);
+    HdmiDelayMs(100);
+    for (Pass = 0; Pass < 3; ++Pass)
+        HdmiPhyReset(Env);
+
+    VpuWrite(Env, ENCP_VIDEO_EN, 0);
+    VpuUpdate(Env, VPU_HDMI_SETTING, 0x3, 0);
+    VpuUpdate(Env, VPU_HDMI_SETTING, VPU_HDMI_WR_CLK_MASK, 0);
+    VpuWrite(Env, ENCP_VIDEO_EN, 1);
+    VpuUpdate(Env, VPU_HDMI_SETTING, VPU_HDMI_WR_CLK_MASK, WrClk & VPU_HDMI_WR_CLK_MASK);
+    VpuUpdate(Env, VPU_HDMI_SETTING, 0x3, 2);
+}
+
+static VOID
+HdmiDwFrameComposer(_In_ PHDMI_ENV Env)
+{
+    ULONG HBlank = MODE_HTOTAL - MODE_WIDTH;
+    ULONG VBlank = MODE_VTOTAL - MODE_HEIGHT;
+    ULONG HDeHs = MODE_HSYNC_START - MODE_WIDTH;
+    ULONG HsyncLen = MODE_HSYNC_END - MODE_HSYNC_START;
+    ULONG VDeVs = MODE_VSYNC_START - MODE_HEIGHT;
+    ULONG VsyncLen = MODE_VSYNC_END - MODE_VSYNC_START;
+
+    DwWrite(Env, DW_IH_MUTE_FC_STAT2, 0x03);
+
+    DwWrite(Env, DW_FC_INVIDCONF, 0x40 | 0x20 | 0x10 | 0x08);
+    DwWrite(Env, DW_FC_INHACTV0, MODE_WIDTH);
+    DwWrite(Env, DW_FC_INHACTV0 + 1, MODE_WIDTH >> 8);
+    DwWrite(Env, DW_FC_INVACTV0, MODE_HEIGHT);
+    DwWrite(Env, DW_FC_INVACTV0 + 1, MODE_HEIGHT >> 8);
+    DwWrite(Env, DW_FC_INHBLANK0, HBlank);
+    DwWrite(Env, DW_FC_INHBLANK0 + 1, HBlank >> 8);
+    DwWrite(Env, DW_FC_INVBLANK, VBlank);
+    DwWrite(Env, DW_FC_HSYNCINDELAY0, HDeHs);
+    DwWrite(Env, DW_FC_HSYNCINDELAY0 + 1, HDeHs >> 8);
+    DwWrite(Env, DW_FC_VSYNCINDELAY, VDeVs);
+    DwWrite(Env, DW_FC_HSYNCINWIDTH0, HsyncLen);
+    DwWrite(Env, DW_FC_HSYNCINWIDTH0 + 1, HsyncLen >> 8);
+    DwWrite(Env, DW_FC_VSYNCINWIDTH, VsyncLen);
+}
+
+static VOID
+HdmiDwVideoPath(_In_ PHDMI_ENV Env)
+{
+    ULONG Row, Column;
+    ULONG ClkDis = MC_CLKDIS_ALL;
+
+    DwWrite(Env, DW_FC_CTRLDUR, 12);
+    DwWrite(Env, DW_FC_EXCTRLDUR, 32);
+    DwWrite(Env, DW_FC_EXCTRLSPAC, 1);
+    DwWrite(Env, DW_FC_CH0PREAM, 0x0b);
+    DwWrite(Env, DW_FC_CH1PREAM, 0x16);
+    DwWrite(Env, DW_FC_CH2PREAM, 0x21);
+
+    ClkDis &= ~MC_CLKDIS_PIXEL;
+    DwWrite(Env, DW_MC_CLKDIS, ClkDis);
+    ClkDis &= ~MC_CLKDIS_TMDS;
+    DwWrite(Env, DW_MC_CLKDIS, ClkDis);
+    ClkDis &= ~MC_CLKDIS_CSC;
+    DwWrite(Env, DW_MC_CLKDIS, ClkDis);
+    DwWrite(Env, DW_MC_FLOWCTRL, 1);
+
+    DwWrite(Env, DW_FC_AVICONF0, 0x40);
+    DwWrite(Env, DW_FC_AVICONF1, 0x28);
+    DwWrite(Env, DW_FC_AVICONF2, 0x04);
+    DwWrite(Env, DW_FC_AVIVID, MODE_VIC);
+    DwWrite(Env, DW_FC_PRCONF, 0x10);
+    DwWrite(Env, DW_FC_AVICONF3, 0);
+    for (Row = 0; Row < 8; ++Row)
+        DwWrite(Env, DW_FC_AVIETB0 + Row, 0);
+
+    DwWrite(Env, DW_VP_PR_CD, 4UL << 4);
+    DwUpdate(Env, DW_FC_DATAUTO3, DATAUTO3_GCP_AUTO, 0);
+    DwUpdate(Env, DW_VP_STUFF, 0x1, 0x1);
+    DwUpdate(Env, DW_VP_CONF, 0x10 | 0x4, 0x4);
+    DwUpdate(Env, DW_VP_STUFF, 0x20, 0x20);
+    DwWrite(Env, DW_VP_REMAP, 0);
+    DwUpdate(Env, DW_VP_CONF, 0x40 | 0x20 | 0x8, 0x40);
+    DwUpdate(Env, DW_VP_STUFF, 0x2 | 0x4, 0x2 | 0x4);
+    DwUpdate(Env, DW_VP_CONF, 0x3, 0x3);
+
+    DwWrite(Env, DW_CSC_CFG, 0);
+    DwUpdate(Env, DW_CSC_SCALE, 0xf0, 0);
+    for (Column = 0; Column < 4; ++Column)
+    {
+        USHORT A = HdmiCscYuvToRgb709[0].Value[Column];
+        USHORT B = HdmiCscYuvToRgb709[1].Value[Column];
+        USHORT C = HdmiCscYuvToRgb709[2].Value[Column];
+
+        DwWrite(Env, DW_CSC_COEF_A1_MSB + 1 + Column * 2, A & 0xff);
+        DwWrite(Env, DW_CSC_COEF_A1_MSB + Column * 2, A >> 8);
+        DwWrite(Env, DW_CSC_COEF_A1_MSB + 8 + 1 + Column * 2, B & 0xff);
+        DwWrite(Env, DW_CSC_COEF_A1_MSB + 8 + Column * 2, B >> 8);
+        DwWrite(Env, DW_CSC_COEF_A1_MSB + 16 + 1 + Column * 2, C & 0xff);
+        DwWrite(Env, DW_CSC_COEF_A1_MSB + 16 + Column * 2, C >> 8);
+    }
+    DwUpdate(Env, DW_CSC_SCALE, 0x3, 1);
+
+    DwWrite(Env, DW_TX_INVID0, 0x09);
+    DwWrite(Env, DW_TX_INSTUFFING, 0x7);
+    for (Row = 0; Row < 6; ++Row)
+        DwWrite(Env, DW_TX_GYDATA0 + Row, 0);
+
+    DwUpdate(Env, DW_A_HDCPCFG0, 0x4, 0);
+    DwUpdate(Env, DW_A_VIDPOLCFG, 0x10, 0x10);
+    DwUpdate(Env, DW_A_HDCPCFG1, 0x2, 0x2);
+
+    DwWrite(Env, DW_MC_SWRSTZ, (UCHAR)~MC_SWRSTZ_TMDS_REQ);
+    DwWrite(Env, DW_FC_INVIDCONF, DwRead(Env, DW_FC_INVIDCONF));
+}
+
+NTSTATUS
+Msm1HdmiColdStart(
+    _In_ PFDT_DRIVER_TREE VpuTree,
+    _In_ PUCHAR Vpu,
+    _In_ ULONG VpuSize,
+    _Out_ PULONG Width,
+    _Out_ PULONG Height)
+{
+    HDMI_ENV Env;
+    ULONG64 Found = 0;
+    ULONG Id0;
+    NTSTATUS Status;
+
+    *Width = 0;
+    *Height = 0;
+    if (VpuTree == NULL || Vpu == NULL || VpuSize < HDMI_REG(OSD1_HDR2_CTRL) + sizeof(ULONG) ||
+        VpuSize < HDMI_REG(VPP_WRAP_OSD1_MATRIX_EN_CTRL) + sizeof(ULONG))
+        return STATUS_INVALID_PARAMETER;
+
+    RtlZeroMemory(&Env, sizeof(Env));
+    Env.VpuTree = VpuTree;
+    Env.Vpu = Vpu;
+    Env.VpuSize = VpuSize;
+
+    if (HdmiAlreadyActive(&Env))
+    {
+        ULONG Out = VpuRead(&Env, VPP_OUT_H_V_SIZE);
+
+        *Width = Out >> 16;
+        *Height = Out & 0xffff;
+        DbgPrintEx(101, 0, "MESONSM1VPU: loader already drives HDMI at %lux%lu\n", *Width, *Height);
+        return STATUS_SUCCESS;
+    }
+
+    Env.Hhi = FdtDriverMapReg(VpuTree, VpuTree->Node, 1, &Found, &Env.HhiSize);
+    if (Env.Hhi == NULL || Env.HhiSize < HHI_MIN_SIZE)
+    {
+        Env.Hhi = NULL;
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+
+    Status = HdmiMapBlock(&Env.TxTree, &Env.TxOpen, &Env.Tx, &Env.TxSize,
+                          "amlogic,meson-g12a-dw-hdmi", HDMI_TX_PHYS, HDMI_TX_MIN_SIZE);
+    if (!NT_SUCCESS(Status))
+        goto Done;
+    Status = HdmiMapBlock(&Env.ResetTree, &Env.ResetOpen, &Env.Reset, &Env.ResetSize,
+                          "amlogic,meson-axg-reset", HDMI_RESET_PHYS, RESET_MIN_SIZE);
+    if (!NT_SUCCESS(Status))
+        goto Done;
+
+    HdmiPowerClocks(&Env);
+    HdmiTxWrapperInit(&Env);
+
+    Id0 = DwRead(&Env, DW_DESIGN_ID);
+    DbgPrintEx(101, 0, "MESONSM1VPU: HDMI TX design 0x%02lx revision 0x%02lx, HPD %s\n", Id0,
+               (ULONG)DwRead(&Env, DW_REVISION_ID), TopRead(&Env, TOP_STAT0) ? "high" : "low");
+    if (Id0 == 0 || Id0 == 0xff)
+    {
+        Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+        goto Done;
+    }
+
+    if (TopRead(&Env, TOP_STAT0))
+        HdmiProbeEdid(&Env);
+
+    HdmiVideoClocks(&Env);
+    Status = HdmiPllStart(&Env);
+    if (!NT_SUCCESS(Status))
+    {
+        DbgPrintEx(101, 0, "MESONSM1VPU: HDMI PLL did not lock\n");
+        goto Done;
+    }
+    HdmiVidPllDivider(&Env);
+    HdmiVclkRoute(&Env);
+    HdmiEncpProgram(&Env);
+    HdmiVppProgram(&Env);
+
+    HdmiDwFrameComposer(&Env);
+    HdmiPhyStart(&Env);
+    HdmiDwVideoPath(&Env);
+
+    *Width = MODE_WIDTH;
+    *Height = MODE_HEIGHT;
+    DbgPrintEx(101, 0, "MESONSM1VPU: HDMI started at %dx%d\n", MODE_WIDTH, MODE_HEIGHT);
+    Status = STATUS_SUCCESS;
+
+Done:
+    HdmiReleaseEnv(&Env);
+    return Status;
+}

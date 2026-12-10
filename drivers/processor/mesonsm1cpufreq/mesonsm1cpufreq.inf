@@ -1,0 +1,49 @@
+; PROJECT:     LiberNT Amlogic S905X3 CPU frequency driver
+; LICENSE:     GPL-3.0-or-later
+;
+; Binds to the CPU temperature sensor node. Only built with
+; -DMESON_SM1_CPUFREQ_SUPPORT=ON; the default Vontar X3 image does not include it.
+
+[Version]
+Signature="$Windows NT$"
+Class=System
+ClassGUID={4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider=%ProviderName%
+CatalogFile=mesonsm1cpufreq.cat
+DriverVer=12/03/2026,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir=12
+
+[Manufacturer]
+%ManufacturerName%=AmlogicMfg,NTARM64
+
+[AmlogicMfg.NTARM64]
+%MESONSM1CPUFREQ.DeviceDesc%=MESONSM1CPUFREQ_Inst,FDT\amlogic_g12a-cpu-thermal
+
+[MESONSM1CPUFREQ_Inst.NT]
+CopyFiles=MESONSM1CPUFREQ_CopyFiles
+
+[MESONSM1CPUFREQ_CopyFiles]
+mesonsm1cpufreq.sys
+
+[MESONSM1CPUFREQ_Inst.NT.Services]
+AddService=mesonsm1cpufreq,0x00000002,MESONSM1CPUFREQ_Service
+
+[MESONSM1CPUFREQ_Service]
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\mesonsm1cpufreq.sys
+
+[SourceDisksNames]
+1=%DiskName%,,,
+
+[SourceDisksFiles]
+mesonsm1cpufreq.sys=1
+
+[Strings]
+ProviderName="LiberNT Project"
+ManufacturerName="Amlogic"
+DiskName="LiberNT Amlogic S905X3 CPU Frequency Driver Disk"
+MESONSM1CPUFREQ.DeviceDesc="Amlogic S905X3 CPU frequency scaling"

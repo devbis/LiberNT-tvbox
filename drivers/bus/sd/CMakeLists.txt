@@ -28,6 +28,9 @@ list(APPEND SOURCE
     sdbus.h)
 
 add_library(sdbus MODULE ${SOURCE} sdbus.rc)
+if(VONTAR_X3_SUPPORT AND NOT VONTAR_X3_ALLOW_EMMC)
+    target_compile_definitions(sdbus PRIVATE VONTAR_PROTECT_EMMC)
+endif()
 if(H96_MAX_V11_SUPPORT)
     target_compile_definitions(sdbus PRIVATE H96_PROTECT_EMMC H96_ACTIVITY_LED)
 endif()

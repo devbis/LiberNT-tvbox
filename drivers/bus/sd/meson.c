@@ -20,6 +20,9 @@
 #define MESON_CLOCK_RX_PHASE_MASK       0x00003000UL
 #define MESON_CLOCK_ALWAYS_ON           (1UL << 28)
 #define MESON_CLOCK_SOURCE_CLKIN0       0UL
+#define MESON_CLOCK_SOURCE_CLKIN1       1UL
+#define MESON_FCLK_DIV2_HZ              1000000000UL
+#define MESON_HIGH_SPEED_MIN_HZ         50000000UL
 #define MESON_CLOCK_PHASE_180           2UL
 #define MESON_HHI_GCLK_MPEG0            0x140
 #define MESON_HHI_SD_EMMC_CLK_CNTL      0x264
@@ -42,6 +45,8 @@
 #define MESON_CONFIG_BUS_WIDTH_4        1UL
 #define MESON_CONFIG_BUS_WIDTH_8        2UL
 #define MESON_CONFIG_BLOCK_LENGTH_MASK  0x000000F0UL
+#define MESON_WIFI_CLOCK_SETTLE_MS      10UL
+#define MESON_WIFI_RESET_RELEASE_MS     20UL
 #define MESON_CONFIG_RESPONSE_TIMEOUT   0x00000F00UL
 #define MESON_CONFIG_COMMAND_GAP        0x0000F000UL
 #define MESON_CONFIG_STOP_CLOCK         (1UL << 22)
@@ -90,12 +95,24 @@
 #define MESON_CMD_CFG_OWNER             (1UL << 31)
 
 #define MESON_XTAL_CLOCK_HZ             24000000UL
-#define MESON_BOUNCE_BUFFER_SIZE        (256UL * 1024)
+#define MESON_BOUNCE_BUFFER_SIZE        (1024UL * 1024)
+#define MESON_DESCRIPTOR_BUFFER_SIZE    PAGE_SIZE
+#define MESON_CMD_CFG_NO_CMD            (1UL << 17)
+#define MESON_START_DESC_ADDRESS_MASK   0xFFFFFFFCUL
+
+typedef struct _MESON_DESCRIPTOR
+{
+    ULONG CommandConfig;
+    ULONG CommandArgument;
+    ULONG CommandData;
+    ULONG CommandResponse;
+} MESON_DESCRIPTOR, *PMESON_DESCRIPTOR;
 #define MESON_MAX_BLOCKS_PER_COMMAND    511UL
 #define MESON_COMMAND_TIMEOUT_MS        1024UL
 #define MESON_DATA_TIMEOUT_MS           4096UL
 #define MESON_POLL_INTERVAL_US          10UL
 
+#define MESON_CARD_DETECT_POLL_MS       250L
 #define MESON_PWM_A                     0x00
 #define MESON_PWM_MISC_AB               0x08
 #define MESON_PWM_COUNT_MASK            0x0000FFFFUL
@@ -121,6 +138,8 @@ typedef struct _SDBUS_MESON_EXTENSION
     SDBUS_HARDWARE_EXTENSION Header;
     ULONG BusWidth;
     ULONG ClockHz;
+    ULONG MaxFrequencyHz;
+    BOOLEAN HighSpeedCapable;
     ULONG CurrentClockSource;
     ULONG CurrentDivider;
     PDMA_ADAPTER DmaAdapter;
@@ -128,6 +147,8 @@ typedef struct _SDBUS_MESON_EXTENSION
     PVOID BounceBuffer;
     PHYSICAL_ADDRESS BounceLogical;
     ULONG BounceBufferLength;
+    PMESON_DESCRIPTOR Descriptors;
+    PHYSICAL_ADDRESS DescriptorsLogical;
     PVOID ClockRegisters;
     ULONG ClockRegisterLength;
     ULONG CoreClockGateOffset;
@@ -164,6 +185,15 @@ typedef struct _SDBUS_MESON_EXTENSION
     ULONG DriveStrengthRegisterLength;
     PVOID WifiPwmRegisters;
     ULONG WifiPwmRegisterLength;
+    PFDO_EXTENSION Fdo;
+    BOOLEAN CardDetectPresent;
+    BOOLEAN CardDetectActiveLow;
+    ULONG CardDetectPin;
+    BOOLEAN CardDetectPollRunning;
+    BOOLEAN CardDetectLastPresent;
+    BOOLEAN CardDetectCandidate;
+    KTIMER CardDetectTimer;
+    KDPC CardDetectPollDpc;
 } SDBUS_MESON_EXTENSION, *PSDBUS_MESON_EXTENSION;
 
 static ULONG
@@ -1236,18 +1266,49 @@ MesonRunEmmcResetSequence(_In_ PSDBUS_MESON_EXTENSION Extension)
     return STATUS_SUCCESS;
 }
 
+static VOID
+MesonDelayMilliseconds(_In_ ULONG Milliseconds)
+{
+    LARGE_INTEGER Interval;
+
+    if (KeGetCurrentIrql() >= DISPATCH_LEVEL)
+    {
+        while (Milliseconds--)
+        {
+            KeStallExecutionProcessor(1000);
+        }
+        return;
+    }
+
+    Interval.QuadPart = -(LONGLONG)Milliseconds * 10000;
+    KeDelayExecutionThread(KernelMode, FALSE, &Interval);
+}
+
 static NTSTATUS
 MesonCompleteWifiPowerSequence(_In_ PSDBUS_MESON_EXTENSION Extension)
 {
+    NTSTATUS Status;
+
     if (!Extension->WifiPowerSequencePresent || !Extension->WifiPowerSequenceStarted)
     {
         return STATUS_SUCCESS;
     }
 
-    return MesonG12aSetPinOutput(Extension,
-                                 Extension->WifiResetPin,
-                                 Extension->WifiResetActiveLow ? TRUE : FALSE);
+    MesonDelayMilliseconds(MESON_WIFI_CLOCK_SETTLE_MS);
+    Status = MesonG12aSetPinOutput(Extension,
+                                   Extension->WifiResetPin,
+                                   Extension->WifiResetActiveLow ? TRUE : FALSE);
+    if (NT_SUCCESS(Status))
+    {
+        MesonDelayMilliseconds(MESON_WIFI_RESET_RELEASE_MS);
+    }
+    return Status;
 }
+
+static NTSTATUS
+MesonMapCardDetect(
+    _In_ PFDT_DRIVER_TREE Tree,
+    _In_ PSDBUS_MESON_EXTENSION Extension);
 
 static NTSTATUS
 MesonMapPlatformControls(
@@ -1295,10 +1356,220 @@ MesonMapPlatformControls(
     {
         Status = MesonMapPowerSequence(&Tree, Extension);
     }
+    if (NT_SUCCESS(Status))
+    {
+        Status = MesonMapCardDetect(&Tree, Extension);
+    }
 
 Exit:
     FdtDriverClose(&Tree);
     return Status;
+}
+
+static NTSTATUS
+MesonMapCardDetect(
+    _In_ PFDT_DRIVER_TREE Tree,
+    _In_ PSDBUS_MESON_EXTENSION Extension)
+{
+    const UCHAR *CdGpios;
+    const VOID *Compatible;
+    ULONG Length, GpioProvider, GpioCellCount, Pin, Flags, PinController;
+    NTSTATUS Status;
+
+    CdGpios = FdtGetProperty(&Tree->Fdt, Tree->Node, "cd-gpios", &Length);
+    if (CdGpios == NULL)
+    {
+        return STATUS_SUCCESS;
+    }
+    if (Length < sizeof(ULONG))
+    {
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+
+    GpioProvider = FdtDriverFindPhandle(Tree, FdtReadBigEndian32(CdGpios));
+    if (GpioProvider == FDT_NO_NODE ||
+        !FdtReadU32(&Tree->Fdt, GpioProvider, "#gpio-cells", &GpioCellCount) ||
+        GpioCellCount != 2 || Length != (GpioCellCount + 1) * sizeof(ULONG))
+    {
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+
+    Pin = FdtReadBigEndian32(CdGpios + sizeof(ULONG));
+    Flags = FdtReadBigEndian32(CdGpios + 2 * sizeof(ULONG));
+    if (MesonFindG12aGpioBank(Pin) == NULL || (Flags & ~1UL) != 0)
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+
+    PinController = FdtDriverFindParentNode(Tree, GpioProvider);
+    Compatible = PinController == FDT_NO_NODE ? NULL :
+                 FdtGetProperty(&Tree->Fdt, PinController, "compatible", &Length);
+    if (Compatible == NULL ||
+        !FdtStringListContains(Compatible, Length, "amlogic,meson-g12a-periphs-pinctrl"))
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+
+    if (Extension->GpioRegisters == NULL)
+    {
+        Status = MesonMapNamedRegister(Tree, GpioProvider, "gpio",
+                                       &Extension->GpioRegisters,
+                                       &Extension->GpioRegisterLength);
+        if (!NT_SUCCESS(Status)) goto Failure;
+    }
+    if (Extension->MuxRegisters == NULL)
+    {
+        Status = MesonMapNamedRegister(Tree, GpioProvider, "mux",
+                                       &Extension->MuxRegisters,
+                                       &Extension->MuxRegisterLength);
+        if (!NT_SUCCESS(Status)) goto Failure;
+    }
+
+    Extension->CardDetectPin = Pin;
+    Extension->CardDetectActiveLow = (Flags & 1) != 0;
+    Extension->CardDetectPresent = TRUE;
+    return STATUS_SUCCESS;
+
+Failure:
+    MesonUnmapGpioRegisters(Extension);
+    return Status;
+}
+
+static NTSTATUS
+MesonConfigureCardDetect(_In_ PSDBUS_MESON_EXTENSION Extension)
+{
+    const MESON_G12A_GPIO_BANK *Bank;
+    ULONG RelativePin, Mask;
+    NTSTATUS Status;
+
+    if (!Extension->CardDetectPresent)
+    {
+        return STATUS_SUCCESS;
+    }
+    Bank = MesonFindG12aGpioBank(Extension->CardDetectPin);
+    if (Bank == NULL)
+    {
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+    RelativePin = Extension->CardDetectPin - Bank->FirstPin;
+    Mask = 1UL << (RelativePin % 32);
+
+    Status = MesonG12aSetPinMux(Extension, Extension->CardDetectPin, MESON_G12A_GPIO_FUNCTION);
+    if (!NT_SUCCESS(Status))
+    {
+        return Status;
+    }
+    /* Direction bit set = input on the G12A peripheral GPIO banks. */
+    return MesonUpdateRegisterField(Extension->GpioRegisters,
+                                    Extension->GpioRegisterLength,
+                                    (Bank->DirectionRegister + RelativePin / 32) * sizeof(ULONG),
+                                    Mask,
+                                    Mask);
+}
+
+/*
+ * Samples the card-detect GPIO. A slot with no cd-gpios (or a non-removable
+ * host) reports a card as present, matching the previous behavior.
+ */
+BOOLEAN
+MesonMmcCardPresent(_In_ PFDO_EXTENSION FdoExtension)
+{
+    PSDBUS_MESON_EXTENSION Extension = MesonGetExtension(FdoExtension);
+    const MESON_G12A_GPIO_BANK *Bank;
+    ULONG RelativePin, Level;
+
+    if (Extension == NULL || !Extension->CardDetectPresent)
+    {
+        return TRUE;
+    }
+    Bank = MesonFindG12aGpioBank(Extension->CardDetectPin);
+    if (Bank == NULL)
+    {
+        return FALSE;
+    }
+    RelativePin = Extension->CardDetectPin - Bank->FirstPin;
+    /* In G12A each bank's input register directly follows its output register. */
+    Level = READ_REGISTER_ULONG((PULONG)((PUCHAR)Extension->GpioRegisters +
+                                         (Bank->OutputRegister + 1 + RelativePin / 32) * sizeof(ULONG)));
+    Level = (Level >> (RelativePin % 32)) & 1;
+    return (BOOLEAN)((Level != 0) != Extension->CardDetectActiveLow);
+}
+
+static VOID
+NTAPI
+MesonCardDetectPollDpc(
+    _In_ PKDPC Dpc,
+    _In_opt_ PVOID DeferredContext,
+    _In_opt_ PVOID SystemArgument1,
+    _In_opt_ PVOID SystemArgument2)
+{
+    PFDO_EXTENSION FdoExtension = (PFDO_EXTENSION)DeferredContext;
+    PSDBUS_MESON_EXTENSION Extension;
+    BOOLEAN Present;
+
+    UNREFERENCED_PARAMETER(Dpc);
+    UNREFERENCED_PARAMETER(SystemArgument1);
+    UNREFERENCED_PARAMETER(SystemArgument2);
+
+    if (FdoExtension == NULL || (Extension = MesonGetExtension(FdoExtension)) == NULL ||
+        !Extension->CardDetectPollRunning)
+    {
+        return;
+    }
+
+    Present = MesonMmcCardPresent(FdoExtension);
+    if (Present == Extension->CardDetectLastPresent)
+    {
+        Extension->CardDetectCandidate = Present;
+        return;
+    }
+    /* Debounce: act only when two consecutive samples agree on the new state. */
+    if (Extension->CardDetectCandidate != Present)
+    {
+        Extension->CardDetectCandidate = Present;
+        return;
+    }
+
+    Extension->CardDetectLastPresent = Present;
+    InterlockedOr((volatile LONG *)&FdoExtension->PendingInterruptStatus,
+                  Present ? SDHCI_INT_CARD_INSERTION : SDHCI_INT_CARD_REMOVAL);
+    KeInsertQueueDpc(&FdoExtension->CardDetectDpc, NULL, NULL);
+}
+
+VOID
+MesonMmcStartCardDetectPolling(_In_ PFDO_EXTENSION FdoExtension)
+{
+    PSDBUS_MESON_EXTENSION Extension = MesonGetExtension(FdoExtension);
+    LARGE_INTEGER DueTime;
+
+    if (Extension == NULL || !Extension->CardDetectPresent || Extension->CardDetectPollRunning)
+    {
+        return;
+    }
+    Extension->CardDetectLastPresent = MesonMmcCardPresent(FdoExtension);
+    Extension->CardDetectCandidate = Extension->CardDetectLastPresent;
+    KeInitializeDpc(&Extension->CardDetectPollDpc, MesonCardDetectPollDpc, FdoExtension);
+    KeInitializeTimerEx(&Extension->CardDetectTimer, SynchronizationTimer);
+    Extension->CardDetectPollRunning = TRUE;
+    DueTime.QuadPart = -(MESON_CARD_DETECT_POLL_MS * 10000LL);
+    KeSetTimerEx(&Extension->CardDetectTimer,
+                 DueTime,
+                 MESON_CARD_DETECT_POLL_MS,
+                 &Extension->CardDetectPollDpc);
+}
+
+VOID
+MesonMmcStopCardDetectPolling(_In_ PFDO_EXTENSION FdoExtension)
+{
+    PSDBUS_MESON_EXTENSION Extension = MesonGetExtension(FdoExtension);
+
+    if (Extension == NULL || !Extension->CardDetectPollRunning)
+    {
+        return;
+    }
+    Extension->CardDetectPollRunning = FALSE;
+    KeCancelTimer(&Extension->CardDetectTimer);
+    KeRemoveQueueDpc(&Extension->CardDetectPollDpc);
 }
 
 static NTSTATUS
@@ -1354,6 +1625,18 @@ MesonRelease(_In_ PFDO_EXTENSION FdoExtension)
     if (Extension == NULL)
     {
         return;
+    }
+
+    MesonMmcStopCardDetectPolling(FdoExtension);
+
+    if (Extension->Descriptors != NULL && Extension->DmaAdapter != NULL)
+    {
+        Extension->DmaAdapter->DmaOperations->FreeCommonBuffer(Extension->DmaAdapter,
+                                                                MESON_DESCRIPTOR_BUFFER_SIZE,
+                                                                Extension->DescriptorsLogical,
+                                                                Extension->Descriptors,
+                                                                FALSE);
+        Extension->Descriptors = NULL;
     }
 
     if (Extension->BounceBuffer != NULL && Extension->DmaAdapter != NULL)
@@ -1422,6 +1705,7 @@ SdBusMesonAttach(_In_ PFDO_EXTENSION FdoExtension)
     }
     RtlZeroMemory(Extension, sizeof(*Extension));
     Extension->Header.Ops = &MesonHardwareOps;
+    Extension->Fdo = FdoExtension;
     Extension->BusWidth = 4;
     Extension->ClockHz = MESON_XTAL_CLOCK_HZ;
     FdoExtension->HardwareExtension = Extension;
@@ -1455,6 +1739,19 @@ SdBusMesonAttach(_In_ PFDO_EXTENSION FdoExtension)
         }
     }
 
+    if (MesonQueryProperty(Key, L"max-frequency", Value, sizeof(Value), &Length) && Length >= 4)
+    {
+        Extension->MaxFrequencyHz = MesonReadBe32(Value);
+    }
+    /*
+     * 50/52 MHz timing needs the 1 GHz fclk_div2 parent and a board that
+     * allows it: the DT must advertise high-speed support and a max-frequency
+     * of at least 50 MHz (the Vontar SD slot is capped at 25 MHz).
+     */
+    Extension->HighSpeedCapable =
+        (MesonQueryProperty(Key, L"cap-sd-highspeed", Value, sizeof(Value), &Length) ||
+         MesonQueryProperty(Key, L"cap-mmc-highspeed", Value, sizeof(Value), &Length)) &&
+        Extension->MaxFrequencyHz >= MESON_HIGH_SPEED_MIN_HZ;
     FdoExtension->NonRemovable = MesonQueryProperty(Key, L"non-removable", Value, sizeof(Value), &Length);
     FdoExtension->DisableWriteProtect = MesonQueryProperty(Key, L"disable-wp", Value, sizeof(Value), &Length);
     ZwClose(Key);
@@ -1465,6 +1762,15 @@ SdBusMesonAttach(_In_ PFDO_EXTENSION FdoExtension)
         DPRINT1("[MESON] clock/reset provider setup failed (0x%08lx)\n", Status);
         return Status;
     }
+
+#ifdef VONTAR_PROTECT_EMMC
+    if (Extension->EmmcResetSequencePresent ||
+        (Extension->BusWidth == 8 && FdoExtension->NonRemovable))
+    {
+        DPRINT1("[MESON] eMMC host disabled to protect the installed system\n");
+        return STATUS_ACCESS_DENIED;
+    }
+#endif
 
     DPRINT1("[MESON] AXG host, %lu-bit bus, %lu Hz input clock, %s slot\n",
             Extension->BusWidth,
@@ -1541,6 +1847,24 @@ MesonInitializeDma(_In_ PFDO_EXTENSION FdoExtension)
     }
 
     RtlZeroMemory(Extension->BounceBuffer, Extension->BounceBufferLength);
+
+    Extension->Descriptors = Extension->DmaAdapter->DmaOperations->AllocateCommonBuffer(
+        Extension->DmaAdapter,
+        MESON_DESCRIPTOR_BUFFER_SIZE,
+        &Extension->DescriptorsLogical,
+        FALSE);
+    if (Extension->Descriptors == NULL)
+    {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    if ((Extension->DescriptorsLogical.QuadPart & 3) != 0 ||
+        (ULONGLONG)Extension->DescriptorsLogical.QuadPart + MESON_DESCRIPTOR_BUFFER_SIZE - 1 > MAXULONG)
+    {
+        DPRINT1("[MESON] descriptor buffer address 0x%I64x is not usable\n",
+                Extension->DescriptorsLogical.QuadPart);
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+    RtlZeroMemory(Extension->Descriptors, MESON_DESCRIPTOR_BUFFER_SIZE);
     return STATUS_SUCCESS;
 }
 
@@ -1572,6 +1896,8 @@ MesonMmcSetClock(_In_ PFDO_EXTENSION FdoExtension, _In_ ULONG TargetClockKhz)
     ULONG Clock;
     ULONG Divider;
     ULONG ActualClockKhz;
+    ULONG Source;
+    ULONG SourceHz;
 
     if (Extension == NULL || FdoExtension->RegisterBase == NULL || Extension->ClockHz == 0)
     {
@@ -1586,14 +1912,32 @@ MesonMmcSetClock(_In_ PFDO_EXTENSION FdoExtension, _In_ ULONG TargetClockKhz)
         return STATUS_SUCCESS;
     }
 
-    Divider = MesonClockDivider(Extension->ClockHz, TargetClockKhz);
+    /*
+     * The crystal-derived input covers identification and 25 MHz default
+     * speed. Anything faster than it can deliver at divider 1 switches the
+     * controller's own mux to fclk_div2; the source changes while the clock
+     * is stopped.
+     */
+    if (Extension->HighSpeedCapable &&
+        (ULONGLONG)TargetClockKhz * 1000 > Extension->ClockHz)
+    {
+        Source = MESON_CLOCK_SOURCE_CLKIN1;
+        SourceHz = MESON_FCLK_DIV2_HZ;
+    }
+    else
+    {
+        Source = MESON_CLOCK_SOURCE_CLKIN0;
+        SourceHz = Extension->ClockHz;
+    }
+
+    Divider = MesonClockDivider(SourceHz, TargetClockKhz);
     if (Divider == 0)
     {
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     }
 
     Clock = MESON_CLOCK_ALWAYS_ON |
-            (MESON_CLOCK_SOURCE_CLKIN0 << 6) |
+            (Source << 6) |
             Divider |
             (MESON_CLOCK_PHASE_180 << 8);
     MesonWrite(FdoExtension, MESON_CLOCK, Clock);
@@ -1601,8 +1945,8 @@ MesonMmcSetClock(_In_ PFDO_EXTENSION FdoExtension, _In_ ULONG TargetClockKhz)
     Config &= ~MESON_CONFIG_STOP_CLOCK;
     MesonWrite(FdoExtension, MESON_CONFIG, Config);
 
-    ActualClockKhz = Extension->ClockHz / Divider / 1000;
-    Extension->CurrentClockSource = MESON_CLOCK_SOURCE_CLKIN0;
+    ActualClockKhz = SourceHz / Divider / 1000;
+    Extension->CurrentClockSource = Source;
     Extension->CurrentDivider = Divider;
     InterlockedExchange(&FdoExtension->CurrentClockKhz, (LONG)ActualClockKhz);
     return STATUS_SUCCESS;
@@ -1651,6 +1995,13 @@ MesonMmcInitializeController(_In_ PFDO_EXTENSION FdoExtension)
         return Status;
     }
 
+    Status = MesonConfigureCardDetect(Extension);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("[MESON] card-detect GPIO setup failed (0x%08lx)\n", Status);
+        return Status;
+    }
+
     Status = MesonEnableWifiPowerSequence(Extension);
     if (!NT_SUCCESS(Status))
     {
@@ -1681,6 +2032,11 @@ MesonMmcInitializeController(_In_ PFDO_EXTENSION FdoExtension)
     }
     FdoExtension->HostCapabilities2 = 0;
     FdoExtension->MaxClockFrequency = Extension->ClockHz / 1000;
+    if (Extension->HighSpeedCapable)
+    {
+        FdoExtension->HostCapabilities |= SDHCI_CAP_HIGH_SPEED;
+        FdoExtension->MaxClockFrequency = min(Extension->MaxFrequencyHz, 52000000UL) / 1000;
+    }
     FdoExtension->UseAdma2 = FALSE;
     FdoExtension->UseSdma = FALSE;
     FdoExtension->CurrentBusWidth = 1;
@@ -1913,10 +2269,53 @@ MesonIssueCommand(
         MesonWrite(FdoExtension, MESON_CMD_DATA, 0);
     }
 
-    MesonWrite(FdoExtension, MESON_CMD_CONFIG, Config);
-    MesonWrite(FdoExtension, MESON_CMD_RESPONSE, 0);
-    KeMemoryBarrier();
-    MesonWrite(FdoExtension, MESON_CMD_ARGUMENT, Argument);
+    if (HasData && BlockCount > MESON_MAX_BLOCKS_PER_COMMAND)
+    {
+        /*
+         * One command can carry at most 511 blocks, so longer transfers run
+         * as a descriptor chain: the first descriptor issues the command and
+         * every later one only continues the data phase.
+         */
+        PSDBUS_MESON_EXTENSION Extension = MesonGetExtension(FdoExtension);
+        ULONG Remaining = BlockCount;
+        ULONG Index = 0;
+        ULONG Address = DataPhysicalAddress;
+
+        if (Extension == NULL || Extension->Descriptors == NULL ||
+            (BlockCount + MESON_MAX_BLOCKS_PER_COMMAND - 1) / MESON_MAX_BLOCKS_PER_COMMAND >
+                MESON_DESCRIPTOR_BUFFER_SIZE / sizeof(MESON_DESCRIPTOR))
+        {
+            return STATUS_INVALID_BUFFER_SIZE;
+        }
+
+        Config &= ~(MESON_CMD_CFG_LENGTH_MASK | MESON_CMD_CFG_END_OF_CHAIN);
+        while (Remaining != 0)
+        {
+            ULONG Blocks = min(Remaining, MESON_MAX_BLOCKS_PER_COMMAND);
+            PMESON_DESCRIPTOR Descriptor = &Extension->Descriptors[Index];
+
+            Descriptor->CommandConfig = Config | Blocks | (Index != 0 ? MESON_CMD_CFG_NO_CMD : 0);
+            Descriptor->CommandArgument = Argument;
+            Descriptor->CommandData = Address & MESON_CMD_DATA_ADDRESS_MASK;
+            Descriptor->CommandResponse = 0;
+            Address += Blocks * BlockSize;
+            Remaining -= Blocks;
+            Index++;
+        }
+        Extension->Descriptors[Index - 1].CommandConfig |= MESON_CMD_CFG_END_OF_CHAIN;
+        KeMemoryBarrier();
+        MesonWrite(FdoExtension,
+                   MESON_START,
+                   ((ULONG)Extension->DescriptorsLogical.QuadPart & MESON_START_DESC_ADDRESS_MASK) |
+                       MESON_START_DESC_BUSY);
+    }
+    else
+    {
+        MesonWrite(FdoExtension, MESON_CMD_CONFIG, Config);
+        MesonWrite(FdoExtension, MESON_CMD_RESPONSE, 0);
+        KeMemoryBarrier();
+        MesonWrite(FdoExtension, MESON_CMD_ARGUMENT, Argument);
+    }
 
     Result = MesonWaitForCompletion(FdoExtension,
                                     HasData ? MESON_IRQ_END_OF_CHAIN :
@@ -2060,13 +2459,17 @@ MesonMmcExecuteRequest(
 
     if (BlockSize == 0 || DataLength % BlockSize != 0 ||
         DataLength > Extension->BounceBufferLength ||
-        (DataLength > MmGetMdlByteCount(Mdl)) ||
-        (BlockSize & (BlockSize - 1)) != 0)
+        (DataLength > MmGetMdlByteCount(Mdl)))
     {
         return STATUS_INVALID_BUFFER_SIZE;
     }
     BlockCount = DataLength / BlockSize;
-    if (BlockCount == 0 || BlockCount > MESON_MAX_BLOCKS_PER_COMMAND)
+    if ((BlockSize & (BlockSize - 1)) != 0 &&
+        (BlockCount != 1 || DataLength > MESON_CMD_CFG_LENGTH_MASK))
+    {
+        return STATUS_INVALID_BUFFER_SIZE;
+    }
+    if (BlockCount == 0)
     {
         return STATUS_INVALID_BUFFER_SIZE;
     }
