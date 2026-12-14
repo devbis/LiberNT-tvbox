@@ -651,8 +651,12 @@ if(VONTAR_X3_SUPPORT)
     list(APPEND _preinstall_partition_deps
         ${VONTAR_X3_BOOT_SCRIPT} ${VONTAR_X3_BOOT_SCRIPT_SOURCE} ${VONTAR_X3_DTB})
     if(VONTAR_X3_UBOOT_EXT)
-        list(APPEND _preinstall_boot_partition_files -add ${VONTAR_X3_UBOOT_EXT} u-boot.ext)
-        list(APPEND _preinstall_partition_deps ${VONTAR_X3_UBOOT_EXT})
+        list(APPEND _preinstall_boot_partition_files
+            -add ${VONTAR_X3_UBOOT_EXT} u-boot.ext
+            -add ${VONTAR_X3_CHAIN_SCRIPT} aml_autoscript
+            -add ${VONTAR_X3_CHAIN_SCRIPT_SOURCE} aml_autoscript.cmd)
+        list(APPEND _preinstall_partition_deps
+            ${VONTAR_X3_UBOOT_EXT} ${VONTAR_X3_CHAIN_SCRIPT} ${VONTAR_X3_CHAIN_SCRIPT_SOURCE})
     endif()
 endif()
 if(VONTAR_X4_SUPPORT)
