@@ -134,11 +134,16 @@ if(ARCH STREQUAL "arm64")
         set(VONTAR_X3_BOOT_DIR "${_ARM64_BOOT_MEDIA_DIR}/amlogic/vontar-x3")
         set(VONTAR_X3_BOOT_SCRIPT "${VONTAR_X3_BOOT_DIR}/boot.scr")
         set(VONTAR_X3_BOOT_SCRIPT_SOURCE "${VONTAR_X3_BOOT_DIR}/boot.cmd")
+        # Vendor U-Boot (2015.01) hook: "update" runs aml_autoscript from the USB stick
+        # and it chain-loads u-boot.ext. Only useful together with u-boot.ext.
+        set(VONTAR_X3_CHAIN_SCRIPT "${VONTAR_X3_BOOT_DIR}/aml_autoscript")
+        set(VONTAR_X3_CHAIN_SCRIPT_SOURCE "${VONTAR_X3_BOOT_DIR}/aml_autoscript.cmd")
         set(VONTAR_X3_UBOOT_EXT "" CACHE FILEPATH "Optional Vontar X3 second-stage U-Boot image (u-boot.ext)")
         if(NOT EXISTS "${VONTAR_X3_DTB}")
             message(FATAL_ERROR "Vontar X3: required DTB is missing: ${VONTAR_X3_DTB}")
         endif()
-        foreach(_vontar_file "${VONTAR_X3_BOOT_SCRIPT}" "${VONTAR_X3_BOOT_SCRIPT_SOURCE}")
+        foreach(_vontar_file "${VONTAR_X3_BOOT_SCRIPT}" "${VONTAR_X3_BOOT_SCRIPT_SOURCE}"
+                         "${VONTAR_X3_CHAIN_SCRIPT}" "${VONTAR_X3_CHAIN_SCRIPT_SOURCE}")
             if(NOT EXISTS "${_vontar_file}")
                 message(FATAL_ERROR "Vontar X3: required boot file is missing: ${_vontar_file}")
             endif()
