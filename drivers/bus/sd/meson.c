@@ -1578,9 +1578,6 @@ MesonEnablePlatformControls(
     _In_ PSDBUS_MESON_EXTENSION Extension)
 {
     PUCHAR ClockRegisters = Extension->ClockRegisters;
-    PUCHAR ResetRegisters = Extension->ResetRegisters;
-    ULONG ResetOffset = MESON_RESET_LEVEL_OFFSET + (Extension->ResetId / 32) * sizeof(ULONG);
-    ULONG ResetMask = 1UL << (Extension->ResetId % 32);
     ULONG Value;
 
     if (ClockRegisters == NULL)
@@ -1588,15 +1585,12 @@ MesonEnablePlatformControls(
         return STATUS_INVALID_DEVICE_STATE;
     }
 
-    if (ResetRegisters != NULL)
-    {
-        Value = READ_REGISTER_ULONG((PULONG)(ResetRegisters + ResetOffset));
-        WRITE_REGISTER_ULONG((PULONG)(ResetRegisters + ResetOffset), Value & ~ResetMask);
-        KeStallExecutionProcessor(10);
-        Value = READ_REGISTER_ULONG((PULONG)(ResetRegisters + ResetOffset));
-        WRITE_REGISTER_ULONG((PULONG)(ResetRegisters + ResetOffset), Value | ResetMask);
-    }
-
+    /*
+     * Do not pulse the controller reset line here.  The firmware already leaves
+     * every reset deasserted, and Linux's meson-gx-mmc does not pulse it either:
+     * clearing then setting the SD_EMMC_A bit of RESET1_LEVEL (reset id 0x2c)
+     * hangs the S905X3 (SM1) SoC the moment the write lands.
+     */
     Value = READ_REGISTER_ULONG((PULONG)(ClockRegisters + Extension->CoreClockGateOffset));
     WRITE_REGISTER_ULONG((PULONG)(ClockRegisters + Extension->CoreClockGateOffset),
                          Value | Extension->CoreClockGateMask);
@@ -1612,7 +1606,7 @@ MesonEnablePlatformControls(
     WRITE_REGISTER_ULONG((PULONG)(ClockRegisters + Extension->InputClockGateOffset),
                          Value);
     KeStallExecutionProcessor(10);
-    DPRINT1("[MESON] enabled G12A/SM1 core/input clocks and deasserted reset for host at %p\n",
+    DPRINT1("[MESON] enabled G12A/SM1 core/input clocks for host at %p\n",
             FdoExtension->RegisterBase);
     return STATUS_SUCCESS;
 }
