@@ -305,6 +305,25 @@ Msm1SetMode(
     return STATUS_SUCCESS;
 }
 
+/*
+ * The FDT bus publishes FdtPath into the device key on START_DEVICE and on the resource requirement
+ * query.  dxgkrnl calls AddDevice before either has happened for a freshly installed display adapter,
+ * which left the device without FdtPath and made AddDevice fail forever (the failed device is never
+ * started, so the value never appeared).  The VPU is a singleton node, so fall back to its compatible.
+ */
+static NTSTATUS
+Msm1OpenTree(
+    _In_ PDEVICE_OBJECT PhysicalDeviceObject,
+    _Out_ PFDT_DRIVER_TREE Tree)
+{
+    NTSTATUS Status;
+
+    Status = FdtDriverOpen(PhysicalDeviceObject, Tree);
+    if (NT_SUCCESS(Status))
+        return Status;
+    return FdtDriverOpenByCompatible("amlogic,meson-g12a-vpu", Tree);
+}
+
 NTSTATUS
 SoftGpuPlatformValidatePdo(
     _In_ PDEVICE_OBJECT PhysicalDeviceObject)
@@ -317,7 +336,7 @@ SoftGpuPlatformValidatePdo(
 
     if (PhysicalDeviceObject == NULL)
         return STATUS_INVALID_PARAMETER;
-    Status = FdtDriverOpen(PhysicalDeviceObject, &Tree);
+    Status = Msm1OpenTree(PhysicalDeviceObject, &Tree);
     if (!NT_SUCCESS(Status))
         return Status;
     Compatible = FdtGetProperty(&Tree.Fdt, Tree.Node, "compatible", &Length);
@@ -357,7 +376,7 @@ SoftGpuPlatformQueryStart(
         return STATUS_INSUFFICIENT_RESOURCES;
     KeInitializeSpinLock(&Context->Lock);
     Context->DisplayPowerOn = TRUE;
-    Status = FdtDriverOpen(Information.PhysicalDeviceObject, &Context->Tree);
+    Status = Msm1OpenTree(Information.PhysicalDeviceObject, &Context->Tree);
     if (!NT_SUCCESS(Status))
         goto Failure;
 
