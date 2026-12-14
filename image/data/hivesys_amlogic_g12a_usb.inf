@@ -1,0 +1,10 @@
+; PROJECT:     LiberNT Amlogic G12A/SM1 USB DWC3 glue boot-start service
+; LICENSE:     GPL-3.0-or-later
+
+[AddReg]
+
+HKLM,"SYSTEM\CurrentControlSet\Services\arm64dwc3","ErrorControl",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\arm64dwc3","Group",0x00000000,"Boot Bus Extender"
+HKLM,"SYSTEM\CurrentControlSet\Services\arm64dwc3","ImagePath",0x00020000,"system32\drivers\arm64dwc3.sys"
+HKLM,"SYSTEM\CurrentControlSet\Services\arm64dwc3","Start",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Services\arm64dwc3","Type",0x00010001,0x00000001
