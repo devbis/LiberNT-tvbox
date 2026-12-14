@@ -196,6 +196,13 @@
 #define MALI_SOC_FCLK_DIV5_GATE         (1UL << 22)
 #define MALI_SOC_FCLK_DIV7_GATE         (1UL << 23)
 
+#define MALI_SOC_AO_BASE                0xFF800000ULL
+#define MALI_SOC_AO_LENGTH              0x400
+#define MALI_SOC_AO_PWR_SLEEP0          0x0E8
+#define MALI_SOC_AO_PWR_ISO0            0x0EC
+#define MALI_SOC_AO_GPU_BIT             (1UL << 18)
+#define MALI_SOC_HHI_MEM_PD_REG0        0x100
+#define MALI_SOC_GPU_MEM_PD_MASK        (0xFUL << 26)
 #define MALI_SOC_RESET_BASE             0xFFD01000ULL
 #define MALI_SOC_RESET_LENGTH           0x100
 #define MALI_SOC_RESET_LEVEL0           0x80
