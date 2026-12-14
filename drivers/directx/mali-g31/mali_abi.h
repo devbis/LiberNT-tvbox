@@ -30,7 +30,7 @@
 #define MALI_SHARE_MAGIC            0x534C414DUL    /* 'MALS' */
 
 #define MALI_MAX_MAPPINGS           128UL
-#define MALI_GPU_VA_BITS            39
+#define MALI_GPU_VA_BITS            33 /* Mali-G31 (MMU_FEATURES 0x2821) has a 33-bit GPU VA space */
 #define MALI_GPU_VA_LIMIT           (1ULL << MALI_GPU_VA_BITS)
 #define MALI_JOB_SLOT_COUNT         3UL
 

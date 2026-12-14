@@ -289,6 +289,26 @@ MaliSocSetClock(_Inout_ PMALI_HW Hw, _In_ ULONG Level)
         DivShift = MALI_SOC_CLK1_DIV_SHIFT;
         Gate = MALI_SOC_CLK1_GATE;
     }
+    /*
+     * The branch switch is glitch free only while the branch being left is clocked: its edges complete the
+     * hand-over.  At power-up the active branch (0) is gated off, so switching away from it leaves the GPU without
+     * a clock and its registers never answer.  Program the active branch in place in that case.
+     */
+    if (!(Clk & (FromSecond ? MALI_SOC_CLK1_GATE : MALI_SOC_CLK0_GATE)))
+    {
+        ULONG ActiveSel = FromSecond ? MALI_SOC_CLK1_SEL_SHIFT : MALI_SOC_CLK0_SEL_SHIFT;
+        ULONG ActiveDiv = FromSecond ? MALI_SOC_CLK1_DIV_SHIFT : MALI_SOC_CLK0_DIV_SHIFT;
+        ULONG ActiveGate = FromSecond ? MALI_SOC_CLK1_GATE : MALI_SOC_CLK0_GATE;
+
+        Clk &= ~((MALI_SOC_CLK_SEL_MASK << ActiveSel) | (MALI_SOC_CLK_DIV_MASK << ActiveDiv) | ActiveGate);
+        Clk |= (MaliOpp[Level].Parent << ActiveSel) | (MaliOpp[Level].Divider << ActiveDiv);
+        MaliSocWrite(Hw->Hhi, MALI_SOC_HHI_MALI_CLK_CNTL, Clk);
+        KeStallExecutionProcessor(1000);
+        MaliSocWrite(Hw->Hhi, MALI_SOC_HHI_MALI_CLK_CNTL, Clk | ActiveGate);
+        KeStallExecutionProcessor(100);
+        Hw->Level = Level;
+        return;
+    }
     Clk &= ~((MALI_SOC_CLK_SEL_MASK << SelShift) | (MALI_SOC_CLK_DIV_MASK << DivShift) | Gate);
     Clk |= (MaliOpp[Level].Parent << SelShift) | (MaliOpp[Level].Divider << DivShift);
     MaliSocWrite(Hw->Hhi, MALI_SOC_HHI_MALI_CLK_CNTL, Clk);
@@ -312,6 +332,15 @@ MaliHwSetLevel(_Inout_ PMALI_HW Hw, _In_ ULONG Level)
     MaliSocSetClock(Hw, Level);
 }
 
+static VOID
+MaliSocSleepMs(_In_ ULONG Milliseconds)
+{
+    LARGE_INTEGER Interval;
+
+    Interval.QuadPart = -10000LL * (LONGLONG)Milliseconds;
+    KeDelayExecutionThread(KernelMode, FALSE, &Interval);
+}
+
 static NTSTATUS
 MaliSocPowerUp(_Inout_ PMALI_HW Hw)
 {
@@ -326,11 +355,43 @@ MaliSocPowerUp(_Inout_ PMALI_HW Hw)
     if (Hw->Reset == NULL || Hw->Hhi == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
 
+    /*
+     * The GPU sits in its own power domain that the firmware leaves off (Android's driver powers it).  Same order
+     * as the Linux meson-ee-pwrc driver: lift the sleep bit, power the memories, then drop the isolation.
+     * AO_RTI_GEN_PWR_SLEEP0/ISO0 bit 18 and HHI_MEM_PD_REG0 bits 29:26 were found by comparing a working
+     * Android with this driver's state.
+     */
+    {
+        PHYSICAL_ADDRESS AoAddress;
+        PUCHAR Ao;
+
+        AoAddress.QuadPart = MALI_SOC_AO_BASE;
+        Ao = MmMapIoSpace(AoAddress, MALI_SOC_AO_LENGTH, MmNonCached);
+        if (Ao == NULL)
+            return STATUS_INSUFFICIENT_RESOURCES;
+        MaliSocWrite(Ao, MALI_SOC_AO_PWR_SLEEP0, MaliSocRead(Ao, MALI_SOC_AO_PWR_SLEEP0) & ~MALI_SOC_AO_GPU_BIT);
+        MaliSocSleepMs(10);
+        MaliSocWrite(Hw->Hhi, MALI_SOC_HHI_MEM_PD_REG0,
+                     MaliSocRead(Hw->Hhi, MALI_SOC_HHI_MEM_PD_REG0) & ~MALI_SOC_GPU_MEM_PD_MASK);
+        MaliSocSleepMs(10);
+        /* meson-ee-pwrc: assert the domain's resets, drop the isolation, deassert (done by the release below) */
+        MaliSocWrite(Hw->Reset, MALI_SOC_RESET_LEVEL0,
+                     MaliSocRead(Hw->Reset, MALI_SOC_RESET_LEVEL0) & ~MALI_SOC_RESET0_BIT);
+        MaliSocWrite(Hw->Reset, MALI_SOC_RESET_LEVEL2,
+                     MaliSocRead(Hw->Reset, MALI_SOC_RESET_LEVEL2) & ~MALI_SOC_RESET2_BIT);
+        MaliSocSleepMs(10);
+        MaliSocWrite(Ao, MALI_SOC_AO_PWR_ISO0, MaliSocRead(Ao, MALI_SOC_AO_PWR_ISO0) & ~MALI_SOC_AO_GPU_BIT);
+        MaliSocSleepMs(10);
+        MmUnmapIoSpace(Ao, MALI_SOC_AO_LENGTH);
+    }
+
     /* Reset lines are active low: setting the level bit releases the block */
     MaliSocWrite(Hw->Reset, MALI_SOC_RESET_LEVEL0, MaliSocRead(Hw->Reset, MALI_SOC_RESET_LEVEL0) | MALI_SOC_RESET0_BIT);
     MaliSocWrite(Hw->Reset, MALI_SOC_RESET_LEVEL2, MaliSocRead(Hw->Reset, MALI_SOC_RESET_LEVEL2) | MALI_SOC_RESET2_BIT);
 
-    MaliSocSetClock(Hw, 0);
+    MaliSocSleepMs(10);
+    MaliSocSetClock(Hw, 2); /* 285.7 MHz (fclk_div7), the vendor driver's lowest working point */
+    MaliSocSleepMs(20);
     return STATUS_SUCCESS;
 }
 
