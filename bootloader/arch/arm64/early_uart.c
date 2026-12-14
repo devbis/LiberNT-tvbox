@@ -809,7 +809,8 @@ EarlyUartLocateDeviceTreeAddress(_Out_ ARM64_UART_INTERFACE *UartInterface)
         EarlyUartDiagPuts("[EUART] FDT: stdout-path has no supported compatible\n");
         return 0;
     }
-    if (!FdtReadReg(&Fdt, Node, Parent, 0, &Address, &Size) || Address == 0 || Size == 0)
+    if (!FdtReadReg(&Fdt, Node, Parent, 0, &Address, &Size) ||
+        !FdtTranslateAddress(&Fdt, Parent, &Address) || Address == 0 || Size == 0)
     {
         EarlyUartDiagPuts("[EUART] FDT: stdout-path has no usable reg\n");
         return 0;
