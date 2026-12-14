@@ -6,8 +6,18 @@ outside the LiberNT tree. It is a `softgpu_engine` platform provider with `SOFTG
 
 ## State
 
-Verified: arm64 build only (`mali_g31.sys`), and a host-side check of the page-table builder.
-Never run on hardware or in a VM.
+Verified on the Vontar X3: the driver loads, powers the GPU domain, reads `GPU_ID 0x70930000` (one shader core,
+three job slots) and starts the adapter (`MALI-G31: GPU_ID ... shaders 0x1 slots 0x7` in the kernel log), and a host-side
+check of the page-table builder. No job has been submitted yet: there is no user-mode driver (see below), so
+rendering still falls back to software.
+
+SoC bring-up facts (found by diffing SoC registers against a working Android):
+- Power domain: `AO_RTI_GEN_PWR_SLEEP0`/`ISO0` bit 18 and `HHI_MEM_PD_REG0` bits 29:26 are off after boot; lift the sleep bit,
+  power the memories, assert the resets, drop the isolation, release the resets (meson-ee-pwrc order).
+- Clock: `HHI_MALI_CLK_CNTL` has two glitch-free branches; the switch completes only while the branch being left is clocked,
+  so the gated-off branch 0 at power-up must be programmed in place (start point 285.7 MHz, the vendor's `dvfs285_cfg`).
+- The G31 has a 33-bit GPU VA space (`MMU_FEATURES 0x2821`), so `MALI_GPU_VA_BITS` is 33.
+- Never read AO registers beyond the power block (0x0E0-0x0FC): `AO+0x70` and others reset the SoC.
 
 Implemented:
 - `mali_hw.c`: soft reset, GPU info readout, L2/tiler/shader power, interrupt latching, AS programming, job slot start/stop.
