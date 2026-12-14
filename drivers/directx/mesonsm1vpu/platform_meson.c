@@ -435,6 +435,29 @@ SoftGpuPlatformQueryStart(
         goto Failure;
     }
 
+    /*
+     * The loader already scans a framebuffer out through OSD1 canvas CanvasId.  Hand exactly that buffer to
+     * the engine as the scanout: it maps it and copies the desktop in, like the other software display
+     * providers.  (Pointing OSD1 at the engine's own segment needs SetVidPnSourceAddress, which the display
+     * bridge never sends, so the desktop was dropped.)  Canvas data: low[28:0] = address >> 3,
+     * low[31:29] and high[8:0] = stride >> 3 (low three bits first), high[21:9] = height.
+     */
+    {
+        ULONGLONG FbPhysical = (ULONGLONG)(Context->SavedCanvasLow & 0x1fffffffUL) << 3;
+        ULONG FbPitch = ((((Context->SavedCanvasHigh & 0x1ffUL) << 3) | (Context->SavedCanvasLow >> 29)) << 3);
+        ULONG FbHeight = (Context->SavedCanvasHigh >> 9) & 0x1fffUL;
+
+        if (FbPhysical == 0 || FbPitch < Pitch || FbHeight < Height ||
+            (ULONGLONG)FbPitch * Height > SOFTGPU_MAX_SURFACE_SIZE)
+        {
+            Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+            goto Failure;
+        }
+        Config->ScanoutPhysicalAddress.QuadPart = (LONGLONG)FbPhysical;
+        Pitch = FbPitch;
+        SlabSize = (ULONGLONG)FbPitch * Height;
+    }
+
     Context->Width = Width;
     Context->Height = Height;
     Context->Pitch = Pitch;
@@ -477,9 +500,10 @@ SoftGpuPlatformStartScanout(
 {
     if (Device == NULL || Device->PlatformContext == NULL)
         return STATUS_DEVICE_NOT_READY;
-    Device->PlatformDirectScanout = TRUE;
+    /* The loader's framebuffer is the scanout (see QueryStart); the engine copies into it. */
+    Device->PlatformDirectScanout = FALSE;
     Device->PlatformHardwarePointer = FALSE;
-    return STATUS_SUCCESS;
+    return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
