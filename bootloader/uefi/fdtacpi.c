@@ -685,8 +685,8 @@ FdtAcpiDescribeUart(
     if (!Path || Length == 0 || Path[Length - 1] != '\0' ||
         !FdtResolvePath(&Platform->Fdt, Path, &Node, &Parent, NULL) ||
         Parent == FDT_NO_NODE || !FdtAcpiIsEnabled(&Platform->Fdt, Node) ||
-        !FdtAcpiParentMapsOneToOne(Platform, Parent) ||
-        !FdtReadReg(&Platform->Fdt, Node, Parent, 0, &Platform->UartBase, &Size))
+        !FdtReadReg(&Platform->Fdt, Node, Parent, 0, &Platform->UartBase, &Size) ||
+        !FdtTranslateAddress(&Platform->Fdt, Parent, &Platform->UartBase))
     {
         return;
     }
