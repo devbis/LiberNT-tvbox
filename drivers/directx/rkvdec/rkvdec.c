@@ -13,14 +13,13 @@
 #define RKVDEC_KERNEL
 #include <ntddk.h>
 #include <ntstrsafe.h>
+#include <libernt/drivers/fdtdrv.h>
 #include "rkvdec_abi.h"
 
 #define NDEBUG
 #include <debug.h>
 
-#define VDEC_BASE       0xFF360000ULL
 #define VDEC_SIZE       0x500UL
-#define CRU_BASE        0xFF440000ULL
 
 #define REG_INTERRUPT   0x004UL
 #define REG_PREF_LUMA   0x410UL
@@ -51,8 +50,11 @@ typedef struct _RKVDEC_FILE
 } RKVDEC_FILE, *PRKVDEC_FILE;
 
 static PDEVICE_OBJECT g_Device;
+static PDEVICE_OBJECT g_Lower;
+static PDEVICE_OBJECT g_Pdo;
 static PUCHAR g_Regs;
-static PUCHAR g_Cru;
+static ULONG g_RegsSize;
+static PCFDT_DRIVER_IO g_Io;
 static KMUTEX g_DecodeMutex;
 static volatile LONG g_DecodeCount, g_ErrorCount;
 
@@ -346,6 +348,13 @@ DispatchCreate(PDEVICE_OBJECT Device, PIRP Irp)
     PRKVDEC_FILE File;
 
     UNREFERENCED_PARAMETER(Device);
+    if (g_Regs == NULL)
+    {
+        Irp->IoStatus.Status = STATUS_DEVICE_NOT_READY;
+        Irp->IoStatus.Information = 0;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_DEVICE_NOT_READY;
+    }
     File = ExAllocatePoolZero(NonPagedPool, sizeof(*File), TAG_RKVDEC);
     if (File == NULL)
     {
@@ -536,72 +545,188 @@ Done:
     return Status;
 }
 
-VOID
-NTAPI
-DriverUnload(PDRIVER_OBJECT DriverObject)
+/*
+ * PnP binding.  The device tree node "rockchip,rk3328-vdec" is enumerated by the FDT bus as
+ * FDT\rockchip_rk3328-vdec; rkvdec.inf binds this driver to it.  On a SoC without that node
+ * (for example Amlogic) the driver is never loaded and the RKVDEC register window is never touched.
+ */
+
+static VOID
+ReleaseHardware(VOID)
 {
     UNICODE_STRING Dos = RTL_CONSTANT_STRING(RKVDEC_DOS_NAME);
 
-    UNREFERENCED_PARAMETER(DriverObject);
     IoDeleteSymbolicLink(&Dos);
-    if (g_Device != NULL)
-        IoDeleteDevice(g_Device);
     if (g_Regs != NULL)
-        MmUnmapIoSpace(g_Regs, VDEC_SIZE);
-    if (g_Cru != NULL)
-        MmUnmapIoSpace(g_Cru, 0x1000);
+    {
+        g_Io->Unmap(g_Regs, g_RegsSize);
+        g_Regs = NULL;
+    }
 }
 
-NTSTATUS
-NTAPI
-DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
+static NTSTATUS
+StartHardware(PDEVICE_OBJECT Pdo)
 {
     UNICODE_STRING Name = RTL_CONSTANT_STRING(RKVDEC_DEVICE_NAME);
     UNICODE_STRING Dos = RTL_CONSTANT_STRING(RKVDEC_DOS_NAME);
-    PHYSICAL_ADDRESS Address;
-    ULONG Id;
+    FDT_DRIVER_TREE Tree;
+    PUCHAR Regs;
+    ULONG Size = 0, Id;
     NTSTATUS Status;
 
-    UNREFERENCED_PARAMETER(RegistryPath);
-
-    Address.QuadPart = VDEC_BASE;
-    g_Regs = MmMapIoSpace(Address, VDEC_SIZE, MmNonCached);
-    Address.QuadPart = CRU_BASE;
-    g_Cru = MmMapIoSpace(Address, 0x1000, MmNonCached);
-    if (g_Regs == NULL || g_Cru == NULL)
-        return STATUS_UNSUCCESSFUL;
+    Status = FdtDriverOpen(Pdo, &Tree);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Regs = FdtDriverMapReg(&Tree, Tree.Node, 0, NULL, &Size);
+    g_Io = Tree.Io;
+    FdtDriverClose(&Tree);
+    if (Regs == NULL || Size < VDEC_SIZE)
+    {
+        if (Regs != NULL)
+            g_Io->Unmap(Regs, Size);
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+    g_Regs = Regs;
+    g_RegsSize = Size;
 
     /* Clocks, bus-idle and resets are left running by the firmware (verified with rkvdecprobe); check the ID. */
     Id = Rd(0);
     if ((Id >> 16) != 0x3410)
     {
         DbgPrint("RKVDEC: unexpected ID %08lx\n", Id);
-        MmUnmapIoSpace(g_Regs, VDEC_SIZE);
-        MmUnmapIoSpace(g_Cru, 0x1000);
-        g_Regs = g_Cru = NULL;
+        ReleaseHardware();
         return STATUS_DEVICE_NOT_READY;
     }
-    KeInitializeMutex(&g_DecodeMutex, 0);
+
+    Status = IoCreateSymbolicLink(&Dos, &Name);
+    if (!NT_SUCCESS(Status))
+    {
+        ReleaseHardware();
+        return Status;
+    }
+    DbgPrint("RKVDEC: ready, id %08lx\n", Id);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+NTAPI
+RkvdecStartCompletion(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
+{
+    UNREFERENCED_PARAMETER(DeviceObject);
+    UNREFERENCED_PARAMETER(Irp);
+    KeSetEvent((PKEVENT)Context, IO_NO_INCREMENT, FALSE);
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+static NTSTATUS
+NTAPI
+RkvdecPnp(PDEVICE_OBJECT DeviceObject, PIRP Irp)
+{
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    NTSTATUS Status;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+    if (Stack->MinorFunction == IRP_MN_START_DEVICE)
+    {
+        KEVENT Event;
+
+        KeInitializeEvent(&Event, NotificationEvent, FALSE);
+        IoCopyCurrentIrpStackLocationToNext(Irp);
+        IoSetCompletionRoutine(Irp, RkvdecStartCompletion, &Event, TRUE, TRUE, TRUE);
+        Status = IoCallDriver(g_Lower, Irp);
+        if (Status == STATUS_PENDING)
+        {
+            KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+            Status = Irp->IoStatus.Status;
+        }
+        if (NT_SUCCESS(Status))
+            Status = StartHardware(g_Pdo);
+        Irp->IoStatus.Status = Status;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return Status;
+    }
+    if (Stack->MinorFunction == IRP_MN_STOP_DEVICE)
+        ReleaseHardware();
+    if (Stack->MinorFunction == IRP_MN_REMOVE_DEVICE)
+    {
+        PDEVICE_OBJECT Lower = g_Lower;
+        PDEVICE_OBJECT Self = g_Device;
+
+        ReleaseHardware();
+        IoSkipCurrentIrpStackLocation(Irp);
+        Status = IoCallDriver(Lower, Irp);
+        g_Lower = NULL;
+        g_Device = NULL;
+        IoDetachDevice(Lower);
+        IoDeleteDevice(Self);
+        return Status;
+    }
+    IoSkipCurrentIrpStackLocation(Irp);
+    return IoCallDriver(g_Lower, Irp);
+}
+
+static NTSTATUS
+NTAPI
+RkvdecPower(PDEVICE_OBJECT DeviceObject, PIRP Irp)
+{
+    UNREFERENCED_PARAMETER(DeviceObject);
+    PoStartNextPowerIrp(Irp);
+    IoSkipCurrentIrpStackLocation(Irp);
+    return PoCallDriver(g_Lower, Irp);
+}
+
+static NTSTATUS
+NTAPI
+RkvdecPass(PDEVICE_OBJECT DeviceObject, PIRP Irp)
+{
+    UNREFERENCED_PARAMETER(DeviceObject);
+    IoSkipCurrentIrpStackLocation(Irp);
+    return IoCallDriver(g_Lower, Irp);
+}
+
+static NTSTATUS
+NTAPI
+RkvdecAddDevice(PDRIVER_OBJECT DriverObject, PDEVICE_OBJECT PhysicalDeviceObject)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(RKVDEC_DEVICE_NAME);
+    NTSTATUS Status;
+
+    if (g_Device != NULL)
+        return STATUS_DEVICE_ALREADY_ATTACHED;
 
     Status = IoCreateDevice(DriverObject, 0, &Name, FILE_DEVICE_RKVDEC, FILE_DEVICE_SECURE_OPEN, FALSE, &g_Device);
     if (!NT_SUCCESS(Status))
-        goto Fail;
-    Status = IoCreateSymbolicLink(&Dos, &Name);
+        return Status;
+    Status = IoAttachDeviceToDeviceStackSafe(g_Device, PhysicalDeviceObject, &g_Lower);
     if (!NT_SUCCESS(Status))
-        goto Fail;
+    {
+        IoDeleteDevice(g_Device);
+        g_Device = NULL;
+        return Status;
+    }
+    g_Pdo = PhysicalDeviceObject;
+    KeInitializeMutex(&g_DecodeMutex, 0);
     g_Device->Flags |= DO_BUFFERED_IO;
     g_Device->Flags &= ~DO_DEVICE_INITIALIZING;
+    return STATUS_SUCCESS;
+}
 
+NTSTATUS
+NTAPI
+DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
+{
+    ULONG Index;
+
+    UNREFERENCED_PARAMETER(RegistryPath);
+
+    for (Index = 0; Index <= IRP_MJ_MAXIMUM_FUNCTION; ++Index)
+        DriverObject->MajorFunction[Index] = RkvdecPass;
     DriverObject->MajorFunction[IRP_MJ_CREATE] = DispatchCreate;
     DriverObject->MajorFunction[IRP_MJ_CLEANUP] = DispatchCleanup;
     DriverObject->MajorFunction[IRP_MJ_CLOSE] = DispatchClose;
     DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = DispatchIoctl;
-    DriverObject->DriverUnload = DriverUnload;
-    DbgPrint("RKVDEC: ready, id %08lx\n", Id);
+    DriverObject->MajorFunction[IRP_MJ_PNP] = RkvdecPnp;
+    DriverObject->MajorFunction[IRP_MJ_POWER] = RkvdecPower;
+    DriverObject->DriverExtension->AddDevice = RkvdecAddDevice;
     return STATUS_SUCCESS;
-
-Fail:
-    DriverUnload(DriverObject);
-    g_Device = NULL;
-    return Status;
 }
