@@ -203,6 +203,8 @@ MaliBringUp(_In_ PMALI_HW Hw)
     Status = MaliSoftReset(Hw);
     if (!NT_SUCCESS(Status))
         return Status;
+    MaliWrite(Hw, MALI_GPU_PWR_KEY, MALI_GPU_PWR_KEY_UNLOCK);
+    MaliWrite(Hw, MALI_GPU_PWR_OVERRIDE1, MALI_GPU_PWR_OVERRIDE1_AMLOGIC);
     Status = MaliPowerOn(Hw, FALSE);
     if (!NT_SUCCESS(Status))
         return Status;
