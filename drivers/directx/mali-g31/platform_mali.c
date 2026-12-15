@@ -8,6 +8,7 @@
 #include "softgpu.h"
 #include "softgpu_2d_core.h"
 #include "mali_hw.h"
+#include "mali_sched.h"
 #include "mali_pgt.h"
 #include "mali_gov.h"
 #include "mali_perf.h"
@@ -22,6 +23,7 @@ C_ASSERT(MALI_GOV_LEVEL_COUNT == MALI_HW_LEVEL_COUNT);
 #define MALI_WATCHDOG_PERIOD_MS     100
 #define MALI_IDLE_TICKS_TO_POWEROFF 30
 #define MALI_JOB_TIMEOUT_100NS      (5ULL * 10000000ULL)
+#define MALI_CLEAN_LIMIT            0x1000000ULL
 #define MALI_MIN_SLAB_SIZE          (192UL * 1024UL * 1024UL)
 #define MALI_WORKING_SURFACE_COUNT  4UL
 
@@ -205,6 +207,20 @@ MaliRequestResetLocked(_Inout_ PMALI_CONTEXT Context)
     ExQueueWorkItem(&Context->ResetItem, DelayedWorkQueue);
 }
 
+static VOID
+MaliCleanPhysical(_In_ ULONGLONG Physical, _In_ SIZE_T Size)
+{
+    PUCHAR Va = MmMapIoSpace((PHYSICAL_ADDRESS){.QuadPart = (LONGLONG)Physical}, Size, MmCached);
+    SIZE_T Off;
+
+    if (Va == NULL)
+        return;
+    for (Off = 0; Off < Size; Off += 64)
+        __asm__ volatile("dc civac, %0" : : "r"(Va + Off) : "memory");
+    __asm__ volatile("dsb sy" : : : "memory");
+    MmUnmapIoSpace(Va, Size);
+}
+
 static NTSTATUS
 MaliStartEntry(_Inout_ PMALI_CONTEXT Context, _In_ const MALI_DMA_PACKET *Packet)
 {
@@ -233,6 +249,13 @@ MaliStartEntry(_Inout_ PMALI_CONTEXT Context, _In_ const MALI_DMA_PACKET *Packet
     Status = MaliHwAsProgram(&Context->Hw, Packet->JobSlot, MaliPgtRootPhysical(Pgt));
     if (!NT_SUCCESS(Status))
         return Status;
+    for (Index = 0; Index < Packet->MappingCount; ++Index)
+    {
+        const MALI_DMA_MAPPING *Clean = &Packet->Mappings[Index];
+
+        if (Clean->Size <= MALI_CLEAN_LIMIT)
+            MaliCleanPhysical(Clean->Physical, (SIZE_T)Clean->Size);
+    }
     return MaliHwStartJob(&Context->Hw, Packet->JobSlot, Packet->JobSlot, Packet->JobChain);
 }
 
@@ -271,6 +294,7 @@ MaliProcessCore(_Inout_ PSOFTGPU_DEVICE Device)
     ULONG Slot;
     ULONG Index;
     ULONG Blocked;
+    BOOLEAN EarlierBusy;
     NTSTATUS Result;
     MALI_PERF_ACTION PerfAction;
     BOOLEAN Faulted = FALSE;
@@ -353,10 +377,16 @@ MaliProcessCore(_Inout_ PSOFTGPU_DEVICE Device)
         return;
 
     Blocked = 0;
+    EarlierBusy = FALSE;
     for (Index = Context->Head; Index != Context->Tail; ++Index)
     {
         Entry = &Context->Ring[Index % MALI_RING_SIZE];
-        if (Entry->State != MaliEntryQueued || Entry->Nop)
+        if (Entry->State == MaliEntryRunning)
+        {
+            EarlierBusy = TRUE;
+            continue;
+        }
+        if (!MaliSchedMayStart(EarlierBusy, Entry->State == MaliEntryQueued, Entry->Nop))
             continue;
         Slot = Entry->Packet.JobSlot;
         if (Context->HwFailed)
@@ -376,6 +406,7 @@ MaliProcessCore(_Inout_ PSOFTGPU_DEVICE Device)
             Entry->State = MaliEntryRunning;
             Entry->StartTime = KeQueryInterruptTime();
             Context->SlotEntry[Slot] = Entry;
+            EarlierBusy = TRUE;
             continue;
         }
         MaliHwStopJob(&Context->Hw, Slot, TRUE);
@@ -1102,13 +1133,20 @@ SoftGpuPlatformSubmitCommand(
 
         if (End < Start || End > SubmitCommand->DmaBufferSize)
             return STATUS_INVALID_PARAMETER;
-        Mapping = MmMapIoSpace(SubmitCommand->DmaBufferPhysicalAddress, End, MmCached);
-        if (Mapping == NULL)
-            return STATUS_INSUFFICIENT_RESOURCES;
-        IsNop = MaliIsNopStream(Mapping + Start, End - Start);
-        MmUnmapIoSpace(Mapping, End);
-        if (!IsNop)
-            return STATUS_NOT_SUPPORTED;
+        if (MaliSchedIsFenceOnly(Start, End))
+        {
+            IsNop = TRUE;
+        }
+        else
+        {
+            Mapping = MmMapIoSpace(SubmitCommand->DmaBufferPhysicalAddress, End, MmCached);
+            if (Mapping == NULL)
+                return STATUS_INSUFFICIENT_RESOURCES;
+            IsNop = MaliIsNopStream(Mapping + Start, End - Start);
+            MmUnmapIoSpace(Mapping, End);
+            if (!IsNop)
+                return STATUS_NOT_SUPPORTED;
+        }
     }
     else if (Packet.Size != sizeof(Packet) || Packet.MappingCount == 0 || Packet.MappingCount > MALI_MAX_MAPPINGS ||
              Packet.JobSlot >= MALI_JOB_SLOT_COUNT || Packet.JobChain == 0)

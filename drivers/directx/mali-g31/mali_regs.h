@@ -209,3 +209,8 @@
 #define MALI_SOC_RESET_LEVEL2           0x88
 #define MALI_SOC_RESET0_BIT             (1UL << 20)
 #define MALI_SOC_RESET2_BIT             (1UL << 14)
+
+#define MALI_GPU_PWR_KEY                0x050
+#define MALI_GPU_PWR_KEY_UNLOCK         0x2968A819
+#define MALI_GPU_PWR_OVERRIDE1          0x058
+#define MALI_GPU_PWR_OVERRIDE1_AMLOGIC  (0xFFFUL | (0x20UL << 16))

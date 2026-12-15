@@ -55,6 +55,7 @@ The driver lives in `drivers/directx/mali-g31`, added by `drivers/directx/CMakeL
 cc -std=c11 -Wall -Itests/host -I. -o /tmp/pgt_test tests/host/pgt_test.c mali_pgt.c
 cc -std=c11 -Wall -Wextra -o /tmp/va_test tests/host/va_test.c
 cc -std=c11 -Wall -Wextra -o /tmp/pending_test tests/host/pending_test.c
+cc -std=c11 -Wall -Wextra -I. -o /tmp/sched_test tests/host/sched_test.c
 ```
 
 `umd/pan_d3dkmt_{kmod.c,kmod.h,va.h,pending.h}` are mirrored in
@@ -179,3 +180,15 @@ depth buffers with `nr_samples`, rasterizer multisample, sample mask, resolve th
 cannot be locked, sampled or presented. All compile-only.
 Zero-copy Present and shared resources: 2D single-level non-MS colour resources that are Primary, A8R8G8B8/X8R8G8B8 render targets or shared are created through the runtime-resource window (`panfrost_d3dkmt_runtime_resource_begin/end`, linear, 64-byte pitch, surface description for presentable ones), so the Mali BO is the runtime's allocation. Present then calls `pfnPresentCb` directly with that allocation and the present context (no softgpuum shadow surface, no copy); other resources keep the copy path. Shared resources carry a versioned blob (`d3d9_shared_blob`) and `pfnOpenResource` rebuilds the pipe resource through `resource_from_handle`. Only Blt/Flip with interval IMMEDIATE are handled, there is no identity rotation for flip chains, and shared mips/cubes/volumes/depth/MS are rejected. Compile-only; the allocation private data, runtime handle semantics (`hResource` as the runtime handle on create/open) and kernel present of these allocations are assumptions never run on hardware.
 Caps advertise more fixed-function features than are implemented.
+
+## First rendering on hardware
+
+On the Vontar X3, `d3d10probe` clears a 64x64 RGBA8 render target through `malid3d.dll` (Mesa panfrost) and `mali_g31.sys`, copies it to a staging texture and reads back `ff 80 40 ff`; the tiler and fragment jobs run on the GPU and the kernel log shows no job errors or TDR. What it took:
+
+- The S905X3 needs the Amlogic power override (`GPU_PWR_KEY` unlock, then `GPU_PWR_OVERRIDE1 = 0x200fff`) after the soft reset; without it the L2 flush and the address-space commands never complete.
+- CPU caches are cleaned over the mapped regions before a job starts.
+- Ring entries start strictly in order, because the fragment job consumes the tiler output (`mali_sched.h`, `tests/host/sched_test.c`).
+- All slots use address space 0.
+- The UMD waits for the GPU to be idle before returning BO pages to the arena, and `bo_map_lock` of the panfrost device is initialised.
+
+Only this one scene was run. Idle power gating after 3 s stayed enabled in this run.

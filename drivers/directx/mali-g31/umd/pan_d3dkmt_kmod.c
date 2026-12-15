@@ -15,6 +15,7 @@
 #include "malikmt.h"
 #include "pan_d3dkmt_pending.h"
 #include "pan_d3dkmt_va.h"
+#include "util/os_memory.h"
 #include "util/os_time.h"
 
 #define D3D_PAGE_SIZE           0x1000ull
@@ -86,6 +87,8 @@ d3d_arena_destroy(struct d3d_kmod_dev *dev, struct d3d_arena *arena)
    free(arena->page_used);
    free(arena);
 }
+
+int pan_d3dkmt_kmod_wait_idle(struct pan_kmod_dev *pdev);
 
 static struct d3d_arena *
 d3d_arena_create(struct d3d_kmod_dev *dev, uint64_t size, bool exec, bool dedicated, bool shared)
@@ -268,6 +271,12 @@ d3d_kmod_bo_free(struct pan_kmod_bo *pbo)
    uint32_t pages = (uint32_t)(pbo->size / D3D_PAGE_SIZE);
 
    pan_kmod_bo_cleanup(pbo);
+
+   simple_mtx_lock(&dev->lock);
+   bool gpu_idle = dev->retired == dev->submitted;
+   simple_mtx_unlock(&dev->lock);
+   if (!gpu_idle)
+      (void)pan_d3dkmt_kmod_wait_idle(pbo->dev);
 
    simple_mtx_lock(&dev->lock);
    assert(arena->used >= pages);
@@ -820,9 +829,32 @@ d3d_kmod_query_props(struct pan_kmod_dev_props *props, const MALIKMT_INFO *info)
    return true;
 }
 
+static void *
+d3d_default_zalloc(const struct pan_kmod_allocator *allocator, size_t size, bool transient)
+{
+   (void)allocator;
+   (void)transient;
+   return os_calloc(1, size);
+}
+
+static void
+d3d_default_free(const struct pan_kmod_allocator *allocator, void *data)
+{
+   (void)allocator;
+   os_free(data);
+}
+
+static const struct pan_kmod_allocator d3d_default_allocator = {
+   .zalloc = d3d_default_zalloc,
+   .free = d3d_default_free,
+};
+
 static struct pan_kmod_dev *
 d3d_kmod_dev_create(const struct pan_kmod_allocator *allocator, MALIKMT_DEVICE *kmt, bool runtime)
 {
+   if (!allocator)
+      allocator = &d3d_default_allocator;
+
    static const struct pan_kmod_driver drv_info = {.version = {.major = 1, .minor = 0}};
    MALIKMT_INFO info;
    uint64_t va_limit;
