@@ -175,6 +175,9 @@
 #define MESON_G12A_GPIOZ_MUX_BASE_OFFSET 0x18u
 #define MESON_G12A_GPIOZ_MUX_FUNCTION_WIDTH 4u
 #define MESON_G12A_GPIOZ_MUX_FUNCTION_MASK 0x0fu
+#define MESON_G12A_GPIOZ_PULLEN_OFFSET 0x10u
+#define MESON_G12A_GPIOZ_DS_OFFSET 0x14u
+#include "mesong12dwmac_pins.h"
 #define MESON_PHY_RESET_DEFAULT_ASSERT_US 10000u
 #define MESON_PHY_RESET_DEFAULT_DEASSERT_US 50000u
 #define MESON_PHY_RESET_MAX_DELAY_US 1000000u
@@ -261,6 +264,10 @@ typedef struct _MESONG12_DWMAC_ADAPTER
     PUCHAR GpioMuxBase;
     ULONG GpioMuxLength;
     PHYSICAL_ADDRESS GpioMuxPhysical;
+    PUCHAR GpioPullEnableBase;
+    ULONG GpioPullEnableLength;
+    PUCHAR GpioDriveBase;
+    ULONG GpioDriveLength;
     ULONG InterruptSource;
     BOOLEAN InterruptAssigned;
     PKINTERRUPT InterruptObject;
@@ -305,6 +312,8 @@ typedef struct _MESONG12_DWMAC_ADAPTER
     BOOLEAN EfuseMapped;
     BOOLEAN GpioMapped;
     BOOLEAN GpioMuxMapped;
+    BOOLEAN GpioPullEnableMapped;
+    BOOLEAN GpioDriveMapped;
     BOOLEAN PhyResetPresent;
     BOOLEAN PhyResetActiveLow;
     BOOLEAN PhyResetOpenDrain;
