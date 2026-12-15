@@ -741,8 +741,6 @@ SoftGpuPlatformQueryStart(
     _In_ PDXGK_INTERFACE DxgkInterface,
     _Out_ PSOFTGPU_PLATFORM_CONFIG Config)
 {
-    DXGK_DISPLAY_INFORMATION PostInfo;
-    ULONGLONG PostLength;
     PMALI_CONTEXT Context;
     SIZE_T WorkingSetSize;
     NTSTATUS Status;
@@ -755,19 +753,7 @@ SoftGpuPlatformQueryStart(
     Config->Width = SOFTGPU_DEFAULT_WIDTH;
     Config->Height = SOFTGPU_DEFAULT_HEIGHT;
     Config->Format = SOFTGPU_DEFAULT_FORMAT;
-
-    Status = SoftGpuAcquirePostDisplay(DxgkInterface, &PostInfo, &PostLength);
-    if (!NT_SUCCESS(Status))
-        return Status;
-    if (PostInfo.Width != 0)
-    {
-        Config->Width = PostInfo.Width;
-        Config->Height = PostInfo.Height;
-        Config->Format = PostInfo.ColorFormat;
-        Config->ScanoutPhysicalAddress = PostInfo.PhysicAddress;
-        Config->ScanoutPitch = PostInfo.Pitch;
-        Config->ScanoutSize = PostLength;
-    }
+    Config->RenderOnly = TRUE;
 
     Context = Device->PlatformContext;
     if (Context == NULL)
@@ -777,7 +763,7 @@ SoftGpuPlatformQueryStart(
             return STATUS_INSUFFICIENT_RESOURCES;
         Device->PlatformContext = Context;
     }
-    Context->ScreenPitch = PostInfo.Width != 0 ? PostInfo.Pitch : 0;
+    Context->ScreenPitch = 0;
 
     Status = SoftGpu2dComputeAllocationSlabSize(
         Config->Width, Config->Height, MALI_WORKING_SURFACE_COUNT, MAXULONG_PTR, &WorkingSetSize);
