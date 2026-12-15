@@ -43,6 +43,7 @@
 #define MSM1_WIDTH_MIN 640UL
 #define MSM1_HEIGHT_MIN 480UL
 #define MSM1_DMA_LIMIT 0xffffffffULL
+#define MSM1_PITCH_ALIGN 64UL
 
 typedef struct _MSM1_CONTEXT
 {
@@ -60,6 +61,8 @@ typedef struct _MSM1_CONTEXT
     ULONG Height;
     ULONG Pitch;
     PHYSICAL_ADDRESS Primary;
+    PVOID Buffer;
+    SIZE_T BufferSize;
     BOOLEAN PrimaryVisible;
     BOOLEAN DisplayPowerOn;
     BOOLEAN SavedStateValid;
@@ -278,6 +281,8 @@ Msm1ReleaseContext(
         Msm1RestoreOutputLocked(Context);
         KeReleaseSpinLock(&Context->Lock, OldIrql);
     }
+    if (Context->Buffer != NULL)
+        MmFreeContiguousMemorySpecifyCache(Context->Buffer, Context->BufferSize, MmWriteCombined);
     if (Context->Canvas != NULL)
         Context->Tree.Io->Unmap(Context->Canvas, Context->CanvasSize);
     if (Context->Vpu != NULL)
@@ -435,27 +440,34 @@ SoftGpuPlatformQueryStart(
         goto Failure;
     }
 
-    /*
-     * The loader already scans a framebuffer out through OSD1 canvas CanvasId.  Hand exactly that buffer to
-     * the engine as the scanout: it maps it and copies the desktop in, like the other software display
-     * providers.  (Pointing OSD1 at the engine's own segment needs SetVidPnSourceAddress, which the display
-     * bridge never sends, so the desktop was dropped.)  Canvas data: low[28:0] = address >> 3,
-     * low[31:29] and high[8:0] = stride >> 3 (low three bits first), high[21:9] = height.
-     */
+    Pitch = (Pitch + MSM1_PITCH_ALIGN - 1) & ~(MSM1_PITCH_ALIGN - 1);
+    SlabSize = (ULONGLONG)Pitch * Height;
+    if (SlabSize == 0 || SlabSize > SOFTGPU_MAX_SURFACE_SIZE ||
+        Pitch > SOFTGPU_MAX_DISPLAY_PITCH)
     {
-        ULONGLONG FbPhysical = (ULONGLONG)(Context->SavedCanvasLow & 0x1fffffffUL) << 3;
-        ULONG FbPitch = ((((Context->SavedCanvasHigh & 0x1ffUL) << 3) | (Context->SavedCanvasLow >> 29)) << 3);
-        ULONG FbHeight = (Context->SavedCanvasHigh >> 9) & 0x1fffUL;
+        Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+        goto Failure;
+    }
 
-        if (FbPhysical == 0 || FbPitch < Pitch || FbHeight < Height ||
-            (ULONGLONG)FbPitch * Height > SOFTGPU_MAX_SURFACE_SIZE)
+    {
+        PHYSICAL_ADDRESS Low, High, Boundary;
+
+        Low.QuadPart = 0;
+        High.QuadPart = (LONGLONG)(MSM1_DMA_LIMIT - (SlabSize - 1));
+        Boundary.QuadPart = 0;
+        Context->BufferSize = (SIZE_T)SlabSize;
+        Context->Buffer = MmAllocateContiguousMemorySpecifyCache(Context->BufferSize,
+                                                                 Low,
+                                                                 High,
+                                                                 Boundary,
+                                                                 MmWriteCombined);
+        if (Context->Buffer == NULL)
         {
-            Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+            Status = STATUS_INSUFFICIENT_RESOURCES;
             goto Failure;
         }
-        Config->ScanoutPhysicalAddress.QuadPart = (LONGLONG)FbPhysical;
-        Pitch = FbPitch;
-        SlabSize = (ULONGLONG)FbPitch * Height;
+        RtlZeroMemory(Context->Buffer, Context->BufferSize);
+        Context->Primary = MmGetPhysicalAddress(Context->Buffer);
     }
 
     Context->Width = Width;
@@ -464,6 +476,8 @@ SoftGpuPlatformQueryStart(
     Config->Width = Width;
     Config->Height = Height;
     Config->Format = D3DDDIFMT_X8R8G8B8;
+    Config->ScanoutPhysicalAddress = Context->Primary;
+    Config->ScanoutShadow = Context->Buffer;
     Config->ScanoutPitch = Pitch;
     Config->ScanoutSize = SlabSize;
     Config->HighestFrameBufferAddress.QuadPart = MSM1_DMA_LIMIT;
@@ -474,6 +488,13 @@ SoftGpuPlatformQueryStart(
     Config->Modes[0].Pitch = Pitch;
     Config->Modes[0].PlatformMode = 0;
     Config->SetMode = Msm1SetMode;
+
+    Context->PrimaryVisible = TRUE;
+    Status = Msm1ApplyPrimaryLocked(Context);
+    if (!NT_SUCCESS(Status))
+        goto Failure;
+    DbgPrintEx(101, 0, "MESONSM1VPU: scanout %lux%lu pitch %lu at 0x%llx\n",
+               Width, Height, Pitch, (ULONGLONG)Context->Primary.QuadPart);
     Device->PlatformContext = Context;
     return STATUS_SUCCESS;
 
@@ -500,7 +521,6 @@ SoftGpuPlatformStartScanout(
 {
     if (Device == NULL || Device->PlatformContext == NULL)
         return STATUS_DEVICE_NOT_READY;
-    /* The loader's framebuffer is the scanout (see QueryStart); the engine copies into it. */
     Device->PlatformDirectScanout = FALSE;
     Device->PlatformHardwarePointer = FALSE;
     return STATUS_NOT_SUPPORTED;
