@@ -242,6 +242,18 @@ MesonGmacUnmapResources(
         Adapter->EfuseOutputBase = NULL;
         Adapter->EfuseMapped = FALSE;
     }
+    if (Adapter->GpioPullEnableMapped)
+    {
+        MmUnmapIoSpace(Adapter->GpioPullEnableBase, Adapter->GpioPullEnableLength);
+        Adapter->GpioPullEnableBase = NULL;
+        Adapter->GpioPullEnableMapped = FALSE;
+    }
+    if (Adapter->GpioDriveMapped)
+    {
+        MmUnmapIoSpace(Adapter->GpioDriveBase, Adapter->GpioDriveLength);
+        Adapter->GpioDriveBase = NULL;
+        Adapter->GpioDriveMapped = FALSE;
+    }
     if (Adapter->GpioMuxMapped)
     {
         MmUnmapIoSpace(Adapter->GpioMuxBase, Adapter->GpioMuxLength);
@@ -1215,8 +1227,9 @@ MesonGmacMapPhyReset(
     const UCHAR *Specifier;
     const UCHAR *Compatible;
     ULONG Length, GpioController, PinctrlNode, Pin, Flags;
-    ULONG GpioRegIndex, MuxRegIndex;
+    ULONG GpioRegIndex, MuxRegIndex, PullEnableRegIndex, DriveRegIndex;
     ULONG64 GpioAddress, GpioSize, MuxAddress, MuxSize;
+    ULONG64 PullEnableAddress, PullEnableSize, DriveAddress, DriveSize;
 
     Adapter->PhyResetAssertUs = MESON_PHY_RESET_DEFAULT_ASSERT_US;
     Adapter->PhyResetDeassertUs = MESON_PHY_RESET_DEFAULT_DEASSERT_US;
@@ -1268,6 +1281,26 @@ MesonGmacMapPhyReset(
     Adapter->GpioMuxPhysical.QuadPart = MuxAddress;
     Adapter->GpioMuxLength = (ULONG)MuxSize;
     Adapter->GpioMuxMapped = TRUE;
+
+    PullEnableRegIndex = FdtDriverFindRegIndex(Tree, GpioController, "pull-enable");
+    if (PullEnableRegIndex != MAXULONG &&
+        FdtDriverReadReg(Tree, GpioController, PullEnableRegIndex, &PullEnableAddress, &PullEnableSize) &&
+        PullEnableSize >= MESON_G12A_GPIOZ_PULLEN_OFFSET + sizeof(ULONG) &&
+        MesonGmacMapPhysical(PullEnableAddress, PullEnableSize, &Adapter->GpioPullEnableBase))
+    {
+        Adapter->GpioPullEnableLength = (ULONG)PullEnableSize;
+        Adapter->GpioPullEnableMapped = TRUE;
+    }
+
+    DriveRegIndex = FdtDriverFindRegIndex(Tree, GpioController, "ds");
+    if (DriveRegIndex != MAXULONG &&
+        FdtDriverReadReg(Tree, GpioController, DriveRegIndex, &DriveAddress, &DriveSize) &&
+        DriveSize >= MESON_G12A_GPIOZ_DS_OFFSET + sizeof(ULONG) &&
+        MesonGmacMapPhysical(DriveAddress, DriveSize, &Adapter->GpioDriveBase))
+    {
+        Adapter->GpioDriveLength = (ULONG)DriveSize;
+        Adapter->GpioDriveMapped = TRUE;
+    }
 
     Adapter->PhyResetPresent = TRUE;
     Adapter->PhyResetPin = (UCHAR)Pin;
@@ -1938,6 +1971,40 @@ MesonGmacRkPowerOn(
     return NDIS_STATUS_SUCCESS;
 }
 
+static VOID
+MesonGmacMuxEthernetPins(
+    _In_ PMESONG12_DWMAC_ADAPTER Adapter)
+{
+    ULONG Index;
+    volatile ULONG *Register;
+
+    if (Adapter->GpioMuxMapped)
+    {
+        for (Index = 0; Index < MESON_G12A_GPIOZ_MUX_REGISTER_COUNT; Index++)
+        {
+            Register = (volatile ULONG *)(Adapter->GpioMuxBase + MESON_G12A_GPIOZ_MUX_BASE_OFFSET +
+                                          Index * sizeof(ULONG));
+            WRITE_REGISTER_ULONG((PULONG)Register,
+                                 MesonG12aEthernetMuxValue(Index, READ_REGISTER_ULONG((PULONG)Register)));
+        }
+    }
+
+    if (Adapter->GpioPullEnableMapped)
+    {
+        Register = (volatile ULONG *)(Adapter->GpioPullEnableBase + MESON_G12A_GPIOZ_PULLEN_OFFSET);
+        WRITE_REGISTER_ULONG((PULONG)Register,
+                             MesonG12aEthernetPullEnableValue(READ_REGISTER_ULONG((PULONG)Register)));
+    }
+
+    if (Adapter->GpioDriveMapped)
+    {
+        Register = (volatile ULONG *)(Adapter->GpioDriveBase + MESON_G12A_GPIOZ_DS_OFFSET);
+        WRITE_REGISTER_ULONG((PULONG)Register,
+                             MesonG12aEthernetDriveValue(READ_REGISTER_ULONG((PULONG)Register)));
+    }
+    KeMemoryBarrier();
+}
+
 static NDIS_STATUS
 MesonGmacPowerOn(
     _In_ PMESONG12_DWMAC_ADAPTER Adapter)
@@ -1959,6 +2026,7 @@ MesonGmacPowerOn(
     WRITE_REGISTER_ULONG((PULONG)(Adapter->HhiRegisterBase + MESON_HHI_GCLK_MPEG0),
                          Value | MESON_HHI_ETH_PHY_CLK_ENABLE);
 
+    MesonGmacMuxEthernetPins(Adapter);
     WRITE_REGISTER_ULONG((PULONG)(Adapter->MdioMuxBase + MESON_MDIO_MUX_PHY_CNTL2), 0);
 
     Value = READ_REGISTER_ULONG((PULONG)(Adapter->PrgRegisterBase + MESON_PRG_ETH0));
