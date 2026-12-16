@@ -12,7 +12,7 @@ here=$(cd -- "$(dirname -- "$0")" && pwd)
 system=$1
 bootloader=$2
 output=$3
-tools="$system/rk3318"
+tools="$system/tools"
 blobs="$here/blobs"
 extlinux="$here/../../../../media/boot/rockchip/h96-max-v11/extlinux.conf"
 chain="$bootloader/LiberNT-H96-Max-V11-U-Boot-Chain.uImage"
@@ -20,7 +20,7 @@ mkdir -p "$(dirname -- "$output")"
 work=$(mktemp -d "${output}.tmp.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 
-"$tools/utf16le" "$tools/bcd.inf" "$work/bcd_utf16.inf"
+"$tools/utf16le" "$system/rk3318/bcd.inf" "$work/bcd_utf16.inf"
 "$tools/mkhive" -h:BCD -u "-d:$work" "$work/bcd_utf16.inf"
 python3 "$here/pack-miniloader-uboot.py" "$bootloader/u-boot-dtb.bin" "$work/uboot.img"
 

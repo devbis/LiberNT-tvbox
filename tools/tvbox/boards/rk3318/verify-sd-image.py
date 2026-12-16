@@ -117,7 +117,7 @@ expected_files = {
 extracted = work / "fat-file"
 bcd = None
 for name, path in expected_files.items():
-    subprocess.run([system / "rk3318/fatten", disk_fat, "-extract", name, extracted], check=True)
+    subprocess.run([system / "tools/fatten", disk_fat, "-extract", name, extracted], check=True)
     data = extracted.read_bytes()
     require(data == path.read_bytes(), f"FAT file differs: {name}")
     if name == "efi/libernt/boot/bcd":
