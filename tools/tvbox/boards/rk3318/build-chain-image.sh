@@ -2,7 +2,7 @@
 set -eu
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-project_dir=$(CDPATH= cd -- "$script_dir/.." && pwd)
+project_dir=$(CDPATH= cd -- "$script_dir/../.." && pwd)
 uboot_bin=${1:-"$project_dir/build/u-boot-dtb.bin"}
 out=${2:-"$project_dir/LiberNT-H96-Max-V11-U-Boot-Chain.uImage"}
 mkimage_bin=${MKIMAGE:-"$project_dir/build/tools/mkimage"}

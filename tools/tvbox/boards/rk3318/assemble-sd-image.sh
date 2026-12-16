@@ -14,7 +14,7 @@ bootloader=$2
 output=$3
 tools="$system/rk3318"
 blobs="$here/blobs"
-extlinux="$here/../../media/boot/rockchip/h96-max-v11/extlinux.conf"
+extlinux="$here/../../../../media/boot/rockchip/h96-max-v11/extlinux.conf"
 chain="$bootloader/LiberNT-H96-Max-V11-U-Boot-Chain.uImage"
 mkdir -p "$(dirname -- "$output")"
 work=$(mktemp -d "${output}.tmp.XXXXXX")
