@@ -610,6 +610,8 @@ if(SPACEMIT_K1_SUPPORT)
 endif()
 if(H96_MAX_V11_SUPPORT)
     list(APPEND _liberntimg_mbr_args -gpt)
+endif()
+if(H96_MAX_V11_SUPPORT AND NOT H96_MAX_V11_SYSTEM_ONLY)
     list(APPEND _liberntimg_leading_args
         -data ${H96_MAX_V11_UBOOT_IMG}
         -start ${H96_MAX_V11_UBOOT_PARTITION_SECTOR}
@@ -653,7 +655,7 @@ if(VONTAR_X3_SUPPORT)
         list(APPEND _preinstall_partition_deps ${VONTAR_X3_UBOOT_EXT})
     endif()
 endif()
-if(H96_MAX_V11_SUPPORT)
+if(H96_MAX_V11_SUPPORT AND NOT H96_MAX_V11_SYSTEM_ONLY)
     list(APPEND _preinstall_boot_partition_files
         -mkdir extlinux
         -add ${H96_MAX_V11_EXTLINUX_CONF} extlinux/extlinux.conf
@@ -942,7 +944,9 @@ add_custom_command(
     DEPENDS native-ntfsimg native-mkdiskimg
     VERBATIM)
 add_custom_target(ntfstestimg DEPENDS ${_ntfstest_image_file})
-add_dependencies(liberntimg ntfstestimg)
+if(TARGET liberntimg)
+    add_dependencies(liberntimg ntfstestimg)
+endif()
 
 if(STARFIVE_JH7110_SUPPORT)
     set(_jh7110_boot_partition_file ${CMAKE_CURRENT_BINARY_DIR}/jh7110-bootfs.img)
@@ -975,7 +979,9 @@ if(STARFIVE_JH7110_SUPPORT)
             ${STARFIVE_JH7110_SPL} ${STARFIVE_JH7110_UBOOT}
             ${STARFIVE_JH7110_BOOT_SCRIPT} ${STARFIVE_JH7110_BOOT_SCRIPT_SOURCE}
         VERBATIM)
-    add_dependencies(liberntimg jh7110sdimg)
+    if(TARGET liberntimg)
+        add_dependencies(liberntimg jh7110sdimg)
+    endif()
 endif()
 
 if(NINTENDO_SWITCH_SUPPORT)

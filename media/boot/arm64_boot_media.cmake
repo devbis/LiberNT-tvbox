@@ -157,6 +157,14 @@ if(ARCH STREQUAL "arm64")
     endif()
 
     if(H96_MAX_V11_SUPPORT)
+        option(H96_MAX_V11_SYSTEM_ONLY "Export TV box system files without H96 boot media inputs" OFF)
+        set(H96_MAX_V11_BOOT_PARTITION_START_MB 16 CACHE STRING "Start of the H96 Max V11 SD boot partition in MiB")
+        if(H96_MAX_V11_SYSTEM_ONLY AND NOT H96_MAX_V11_BOOT_PARTITION_START_MB STREQUAL "16")
+            message(FATAL_ERROR "The TV box system export requires the H96 boot partition to start at 16 MiB")
+        endif()
+    endif()
+
+    if(H96_MAX_V11_SUPPORT AND NOT H96_MAX_V11_SYSTEM_ONLY)
         set(H96_MAX_V11_DTB "" CACHE FILEPATH "H96 Max V11 RK3318 device tree blob from the matching Armbian image")
         if(NOT H96_MAX_V11_DTB OR NOT EXISTS "${H96_MAX_V11_DTB}")
             message(FATAL_ERROR
@@ -187,7 +195,6 @@ if(ARCH STREQUAL "arm64")
         endif()
         set(H96_MAX_V11_UBOOT_PARTITION_SECTOR 16384 CACHE STRING "GPT start sector for H96 Max V11 uboot")
         set(H96_MAX_V11_TRUST_PARTITION_SECTOR 24576 CACHE STRING "GPT start sector for H96 Max V11 trust")
-        set(H96_MAX_V11_BOOT_PARTITION_START_MB 16 CACHE STRING "Start of the H96 Max V11 SD boot partition in MiB")
 
         foreach(_h96_sector_var
                 H96_MAX_V11_UBOOT_PARTITION_SECTOR
