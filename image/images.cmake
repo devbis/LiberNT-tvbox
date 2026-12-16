@@ -834,15 +834,20 @@ if(H96_MAX_V11_SUPPORT AND H96_MAX_V11_SYSTEM_ONLY)
     set(_tvbox_system_dir ${REACTOS_BINARY_DIR}/tvbox-system)
     add_custom_target(tvbox-system
         COMMAND ${CMAKE_COMMAND} -E make_directory
-            ${_tvbox_system_dir}/EFI/BOOT ${_tvbox_system_dir}/EFI/LiberNT/Boot ${_tvbox_system_dir}/rk3318
+            ${_tvbox_system_dir}/EFI/BOOT ${_tvbox_system_dir}/EFI/LiberNT/Boot
+            ${_tvbox_system_dir}/rk3318 ${_tvbox_system_dir}/s905x3 ${_tvbox_system_dir}/tools
         COMMAND ${CMAKE_COMMAND} -E copy ${_preinstall_system_partition_file} ${_tvbox_system_dir}/system.ntfs
         COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:${_uefi_loader}> ${_tvbox_system_dir}/EFI/BOOT/bootaa64.efi
         COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:bootmgfw> ${_tvbox_system_dir}/EFI/LiberNT/Boot/bootmgfw.efi
         COMMAND ${CMAKE_COMMAND} -E copy
-            ${REACTOS_BINARY_DIR}/bootloader/image/standard/bcd.inf
+            ${REACTOS_BINARY_DIR}/bootloader/image/standard/bcd.inf ${_tvbox_system_dir}/rk3318
+        COMMAND ${CMAKE_COMMAND} -E copy
+            ${REACTOS_BINARY_DIR}/bootloader/image/s905x3/bcd.inf
+            ${REACTOS_BINARY_DIR}/bootloader/image/s905x3/signature ${_tvbox_system_dir}/s905x3
+        COMMAND ${CMAKE_COMMAND} -E copy
             $<TARGET_FILE:native-utf16le> $<TARGET_FILE:native-mkhive>
             $<TARGET_FILE:native-fatten> $<TARGET_FILE:native-mkdiskimg>
-            ${_tvbox_system_dir}/rk3318
+            ${_tvbox_system_dir}/tools
         DEPENDS preinstall_partition ${_uefi_loader} bootmgfw native-utf16le native-mkhive native-fatten native-mkdiskimg
         VERBATIM)
 else()
