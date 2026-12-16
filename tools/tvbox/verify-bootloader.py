@@ -30,9 +30,9 @@ def uimage(path, image_type, address):
     return payload
 
 
-board, out, elf, binary = sys.argv[1:]
+soc, out, elf, binary = sys.argv[1:]
 out = Path(out)
-address = {"rk3318": 0x800000, "vontar-x3": 0x1000000, "vontar-x4": 0x10000000}[board]
+address = {"rk3318": 0x800000, "s905x3": 0x1000000, "s905x4": 0x10000000}[soc]
 with open(elf, "rb") as stream:
     header = stream.read(64)
 require(header.startswith(b"\x7fELF\x02\x01") and struct.unpack_from("<H", header, 18)[0] == 183,
@@ -41,7 +41,7 @@ require(struct.unpack_from("<Q", header, 24)[0] == address, "Incorrect U-Boot li
 data = Path(binary).read_bytes()
 require(data, "Empty U-Boot binary")
 
-if board == "rk3318":
+if soc == "rk3318":
     require(len(data) <= 1024 * 1024 - 2048, "U-Boot exceeds the miniloader slot")
     chain = uimage(out / "LiberNT-H96-Max-V11-U-Boot-Chain.uImage", 2, address)
     require(chain == data == (out / "u-boot-dtb.bin").read_bytes(), "Mismatched RK3318 payload")
@@ -51,7 +51,7 @@ else:
     require(terminator == 0 and 0 < size <= len(script) - 8, "Invalid autoscript payload")
     script = script[8:8 + size]
     require(b"0x30000000 esp.img" in script, "Autoscript must preload the RAM ESP")
-    if board == "vontar-x3":
+    if soc == "s905x3":
         require(b"0x1000000 u-boot.bin" in script and b"go 0x1000000" in script,
                 "Invalid X3 chain addresses")
         require(data == (out / "u-boot.bin").read_bytes(), "Mismatched X3 payload")
