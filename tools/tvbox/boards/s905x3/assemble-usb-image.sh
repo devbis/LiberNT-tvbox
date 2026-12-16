@@ -32,5 +32,6 @@ trap 'rm -rf -- "$work"' EXIT
 	-partition "$work/boot.fat" -start 2048 -type 0c \
 	-data "$system/system.ntfs" -start 163840 -type 07
 
+python3 "$here/verify-usb-image.py" "$work" "$system" "$bootloader"
 chmod 644 "$work/disk.img"
 mv -f "$work/disk.img" "$output"
