@@ -118,7 +118,7 @@ jobs:
         FLAGS="--clang"
         [ "$BUILD_TYPE" = "release" ] && FLAGS="$FLAGS --release"
         ./configure.sh $FLAGS -a arm64 \
-          -DLNTCONFIG_PROFILE=profile_h96_max_v11 \
+          -DLNTCONFIG_PROFILE=profile_tvbox \
           -DH96_MAX_V11_SYSTEM_ONLY=ON \
           -DMESA_GALLIUM_FROM_SOURCE=ON \
           -DBRCM4334_NVRAM="$BLOBS/nvram_4334.txt" \
@@ -129,7 +129,8 @@ jobs:
 
     - name: Verify the profile took effect
       run: |
-        for key in H96_MAX_V11_SUPPORT H96_MAX_V11_SYSTEM_ONLY RK3328_USB_SUPPORT MESA_GALLIUM_FROM_SOURCE; do
+        for key in H96_MAX_V11_SUPPORT H96_MAX_V11_SYSTEM_ONLY RK3328_USB_SUPPORT MESA_GALLIUM_FROM_SOURCE \
+                   VONTAR_X3_SUPPORT AMLOGIC_G12A_USB_SUPPORT AMLOGIC_G12A_ETHERNET_SUPPORT MESON_SM1_CPUFREQ_SUPPORT; do
           grep -q "^$key:BOOL=ON" ${{steps.configure.outputs.outdir}}/CMakeCache.txt || { echo "$key is not ON"; exit 1; }
         done
 
@@ -245,9 +246,49 @@ jobs:
         if-no-files-found: error
         compression-level: 0
 
+  usb-image:
+    name: Assemble S905X3 USB image
+    needs: [system, bootloader]
+    if: ${{ !cancelled() && needs.system.result == 'success' }}
+    runs-on: ubuntu-26.04
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Download the shared system
+      uses: actions/download-artifact@v8
+      with:
+        name: tvbox-system
+        path: ${{ runner.temp }}
+
+    - name: Download the S905X3 bootloader
+      uses: actions/download-artifact@v8
+      with:
+        name: bootloader-s905x3
+        path: ${{ runner.temp }}/bootloader
+
+    - name: Extract the system artifact
+      run: |
+        mkdir "$RUNNER_TEMP/system"
+        tar -xf "$RUNNER_TEMP/tvbox-system.tar" -C "$RUNNER_TEMP/system"
+
+    - name: Assemble and compress the USB image
+      run: |
+        NAME=LiberNT-Vontar-X3-USB-${BUILD_TYPE}-${GITHUB_SHA::11}
+        tools/tvbox/boards/s905x3/assemble-usb-image.sh \
+          "$RUNNER_TEMP/system" "$RUNNER_TEMP/bootloader" "$RUNNER_TEMP/out/$NAME.img"
+        xz -T2 -3 "$RUNNER_TEMP/out/$NAME.img"
+
+    - name: Upload the USB image
+      uses: actions/upload-artifact@v7
+      with:
+        name: LiberNT-Vontar-X3-USB-${{ env.BUILD_TYPE }}
+        path: ${{ runner.temp }}/out/*.img.xz
+        if-no-files-found: error
+        compression-level: 0
+
   publish-prerelease:
-    needs: sd-image
-    if: ${{ !cancelled() && needs.sd-image.result == 'success' }}
+    needs: [sd-image, usb-image]
+    if: ${{ !cancelled() && (needs.sd-image.result == 'success' || needs.usb-image.result == 'success') }}
     name: Publish prerelease
     runs-on: ubuntu-26.04
     permissions:
@@ -263,7 +304,15 @@ jobs:
         fi
         echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
+    - name: Download the USB image
+      if: needs.usb-image.result == 'success'
+      uses: actions/download-artifact@v8
+      with:
+        name: LiberNT-Vontar-X3-USB-${{ env.BUILD_TYPE }}
+        path: release-artifacts
+
     - name: Download the SD image
+      if: needs.sd-image.result == 'success'
       uses: actions/download-artifact@v8
       with:
         name: LiberNT-H96-Max-V11-SD-${{ env.BUILD_TYPE }}
@@ -274,9 +323,15 @@ jobs:
         RELEASE_TAG: ${{ steps.release.outputs.tag }}
       run: |
         cat > release-notes.md <<EOF
-        LiberNT for the H96 Max V11 (RK3318/RK3328): bootable SD-card image, ${BUILD_TYPE} build.
-
-        Unzip the archive and write the .img to a microSD card (see WRITE-TO-SD.txt inside).
+        LiberNT TV box images (${BUILD_TYPE}). Writing a disk image erases the selected drive.
+        EOF
+        if [[ "${{ needs.sd-image.result }}" == success ]]; then
+          echo "- H96 Max V11 (RK3318): unzip and follow WRITE-TO-SD.txt." >> release-notes.md
+        fi
+        if [[ "${{ needs.usb-image.result }}" == success ]]; then
+          echo "- Vontar X3 (S905X3, experimental): decompress the .img.xz and write the image to a USB drive. Insert it into the USB 3 port and hold reset in the AV jack while powering on." >> release-notes.md
+        fi
+        cat >> release-notes.md <<EOF
 
         Source commit: \`${GITHUB_SHA}\`
         Workflow run: \`${GITHUB_RUN_ID}\`
@@ -288,7 +343,7 @@ jobs:
       with:
         tag_name: ${{ steps.release.outputs.tag }}
         target_commitish: ${{ github.sha }}
-        name: LiberNT H96 Max V11 SD image (${{ steps.release.outputs.tag }})
+        name: LiberNT TV box images (${{ steps.release.outputs.tag }})
         prerelease: true
         generate_release_notes: false
         overwrite_files: true

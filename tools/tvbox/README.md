@@ -1,23 +1,24 @@
 # TV box build artifacts
 
 The [TV box workflow](../../.github/workflows/tvbox.yml) builds the ARM64 system once
-with the H96 Max V11 profile and the Mali-450 Mesa feed. It builds three U-Boot artifacts in
-parallel. Only RK3318 has a disk packaging job.
+with the shared TV box profile and the Mali-450 Mesa feed. It builds three U-Boot artifacts in
+parallel. Separate jobs assemble the RK3318 SD and S905X3 USB images.
 
 | Artifact | Contents |
 | --- | --- |
-| tvbox-system | system.ntfs formatted for an 80 MiB start, ARM64 EFI Boot Manager binaries, and the inputs and host tools for generating the RK3318 BCD and disk |
+| tvbox-system | system.ntfs formatted for an 80 MiB start, ARM64 EFI Boot Manager binaries, and the inputs and host tools for generating board-specific BCD stores and disk images |
 | bootloader-rk3318 | u-boot-dtb.bin and LiberNT-H96-Max-V11-U-Boot-Chain.uImage |
 | bootloader-s905x3 | u-boot.bin, aml_autoscript, and the X3 handoff DTB |
 | bootloader-s905x4 | x4-chain.uImage, aml_autoscript, and the X4 handoff DTB |
 | LiberNT-H96-Max-V11-SD | ZIP with the verified RK3318 SD image and writing instructions |
+| LiberNT-Vontar-X3-USB | Experimental S905X3 USB disk image compressed with xz |
 
 The workflow defaults to release. Manual runs also offer debug. Set H96_MESA_FEED_URL and
 H96_MESA_FEED_BRANCH to override the default Mesa feed.
 
 ## Local build
 
-Configure LiberNT for ARM64 with `LNTCONFIG_PROFILE=profile_h96_max_v11`,
+Configure LiberNT for ARM64 with `LNTCONFIG_PROFILE=profile_tvbox`,
 `H96_MAX_V11_SYSTEM_ONLY=ON`, and `BRCM4334_NVRAM` pointing to `boards/rk3318/blobs/nvram_4334.txt`.
 Use the workflow's Mesa feed with `MESA_GALLIUM_FROM_SOURCE=ON` and build `submodules`
 before building `tvbox-system`. The export builds Mesa before collecting the partition's
@@ -35,6 +36,15 @@ at LBA 64, U-Boot at LBA 16384, trust at LBA 24576, and the board's EFI partitio
 LBA 32768. The BCD is generated from LiberNT's standard GPT BCD template. The
 assembler writes the same NTFS bytes exported by the system build.
 
+Run `boards/s905x3/assemble-usb-image.sh <tvbox-system-dir> <s905x3-bootloader-dir> <output.img>`
+to assemble and verify the X3 image. The active FAT32 partition starts at LBA 2048
+and contains `aml_autoscript`, `u-boot.bin` and `esp.img`. The BCD identifies the
+shared NTFS volume by MBR signature and byte offset (80 MiB).
+
+Decompress the workflow's `.img.xz` and write the image to a USB drive, erasing its contents.
+Insert the drive into the USB 3 port and hold reset in the AV jack while powering on
+to trigger the vendor update mode.
+
 ## Vontar EFI handoff
 
 The vendor scripts load a 16 MiB `esp.img` at `0x30000000`. The RAM ESP needs
@@ -43,6 +53,5 @@ handoff DTB under `dtb/amlogic/`. Use the DTB filename from the bootloader artif
 X3 runs `efiboot` by default. On X4, run `run efiboot` from the second-stage prompt.
 
 Hardware acceptance covers an H96 cold boot from SD and a Vontar EFI handoff with
-more than ten minutes of uptime on each board. After the Vontar drivers are
-integrated, verify that each board's BCD resolves the system partition from the RAM
+more than ten minutes of uptime on each board. On X3, verify that the BCD resolves the system partition from the RAM
 ESP and repeat the uptime check in LiberNT.
