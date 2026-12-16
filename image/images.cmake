@@ -626,6 +626,8 @@ if(ORANGEPI_RV2_SUPPORT)
 endif()
 if(H96_MAX_V11_SUPPORT)
     list(APPEND _liberntimg_mbr_args -gpt)
+endif()
+if(H96_MAX_V11_SUPPORT AND NOT H96_MAX_V11_SYSTEM_ONLY)
     list(APPEND _liberntimg_leading_args
         -data ${H96_MAX_V11_UBOOT_IMG}
         -start ${H96_MAX_V11_UBOOT_PARTITION_SECTOR}
@@ -669,7 +671,7 @@ if(VONTAR_X3_SUPPORT)
         list(APPEND _preinstall_partition_deps ${VONTAR_X3_UBOOT_EXT})
     endif()
 endif()
-if(H96_MAX_V11_SUPPORT)
+if(H96_MAX_V11_SUPPORT AND NOT H96_MAX_V11_SYSTEM_ONLY)
     list(APPEND _preinstall_boot_partition_files
         -mkdir extlinux
         -add ${H96_MAX_V11_EXTLINUX_CONF} extlinux/extlinux.conf
@@ -756,9 +758,8 @@ if(DEFINED EFI_PLATFORM_ID)
 endif()
 
 # TODO: budget the profiler symbols of liberntvhd for its own partition; the fixed system partition leaves none once the payload outgrows it
-add_custom_target(preinstall_boot_partition
+add_custom_target(preinstall_system_files
     COMMAND ${_preinstall_list_command}
-    COMMAND ${CMAKE_COMMAND} -E rm -f ${_preinstall_boot_partition_file}
     COMMAND ${CMAKE_COMMAND}
         -DOUTPUT_DIR=${_rosprofiler_image_symbol_dir}
         -DPREINSTALL_LIST=${CMAKE_CURRENT_BINARY_DIR}/preinstall.effective.lst
@@ -769,13 +770,19 @@ add_custom_target(preinstall_boot_partition
         -DPDB_DIR=${_rosprofiler_pdb_dir}
         -DPACKAGE_PDBS=${ROSPROFILER_PACKAGE_IMAGE_PDBS}
         -P ${REACTOS_SOURCE_DIR}/sdk/cmake/pack_rosprofiler_symbols.cmake
+    DEPENDS ${_preinstall_overlay_deps}
+    VERBATIM)
+add_dependencies(preinstall_system_files preinstall_files)
+
+add_custom_target(preinstall_boot_partition
+    COMMAND ${CMAKE_COMMAND} -E rm -f ${_preinstall_boot_partition_file}
     COMMAND native-fatten ${_preinstall_boot_partition_file}
         -format ${_preinstall_boot_partition_sectors} ${_preinstall_boot_partition_fs} LIBERNTBOOT
         ${_preinstall_boot_partition_options}
         ${_preinstall_boot_partition_files}
     DEPENDS ${_preinstall_partition_deps}
     VERBATIM)
-add_dependencies(preinstall_boot_partition preinstall_files)
+add_dependencies(preinstall_boot_partition preinstall_system_files)
 
 add_custom_target(preinstall_partition
     COMMAND ${CMAKE_COMMAND} -E rm -f ${_preinstall_system_partition_file}
@@ -797,25 +804,52 @@ add_custom_target(preinstall_partition
         ${REACTOS_SOURCE_DIR}/image/data/filesecurity.txt
     DEPENDS native-ntfsimg
     VERBATIM)
-add_dependencies(preinstall_partition preinstall_boot_partition)
+add_dependencies(preinstall_partition preinstall_system_files)
 
-add_custom_target(liberntimg
-    COMMAND ${CMAKE_COMMAND} -E rm -f ${_preinstall_image_file}
-    COMMAND native-mkdiskimg
-        -o ${_preinstall_image_file}
-        ${_liberntimg_mbr_args}
-        ${_liberntimg_leading_args}
-        -partition ${_preinstall_boot_partition_file}
-        -start ${_preinstall_boot_partition_start}
-        -type ${_preinstall_boot_partition_type}
-        ${_liberntimg_boot_partition_args}
-        -partition ${_preinstall_system_partition_file}
-        -start ${_preinstall_system_partition_start}
-        -type 07
-        ${_liberntimg_system_partition_args}
-    DEPENDS ${_liberntimg_deps}
-    VERBATIM)
-add_dependencies(liberntimg preinstall_partition)
+if(H96_MAX_V11_SUPPORT AND H96_MAX_V11_SYSTEM_ONLY)
+    if(NOT BOOTLOADER_UEFI OR NOT ARCH STREQUAL "arm64")
+        message(FATAL_ERROR "The TV box system export requires ARM64 UEFI")
+    endif()
+    if(MESA_GALLIUM_FROM_SOURCE)
+        add_dependencies(preinstall_system_files mesa_gallium)
+    endif()
+    set(_tvbox_system_dir ${REACTOS_BINARY_DIR}/tvbox-system)
+    add_custom_target(tvbox-system
+        COMMAND ${CMAKE_COMMAND} -E make_directory
+            ${_tvbox_system_dir}/EFI/BOOT ${_tvbox_system_dir}/EFI/LiberNT/Boot ${_tvbox_system_dir}/rk3318
+        COMMAND ${CMAKE_COMMAND} -E copy ${_preinstall_system_partition_file} ${_tvbox_system_dir}/system.ntfs
+        COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:${_uefi_loader}> ${_tvbox_system_dir}/EFI/BOOT/bootaa64.efi
+        COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:bootmgfw> ${_tvbox_system_dir}/EFI/LiberNT/Boot/bootmgfw.efi
+        COMMAND ${CMAKE_COMMAND} -E copy
+            ${REACTOS_BINARY_DIR}/bootloader/image/standard/bcd.inf
+            $<TARGET_FILE:native-utf16le> $<TARGET_FILE:native-mkhive>
+            $<TARGET_FILE:native-fatten> $<TARGET_FILE:native-mkdiskimg>
+            ${_tvbox_system_dir}/rk3318
+        DEPENDS preinstall_partition ${_uefi_loader} bootmgfw native-utf16le native-mkhive native-fatten native-mkdiskimg
+        VERBATIM)
+else()
+    add_dependencies(preinstall_partition preinstall_boot_partition)
+endif()
+
+if(NOT (H96_MAX_V11_SUPPORT AND H96_MAX_V11_SYSTEM_ONLY))
+    add_custom_target(liberntimg
+        COMMAND ${CMAKE_COMMAND} -E rm -f ${_preinstall_image_file}
+        COMMAND native-mkdiskimg
+            -o ${_preinstall_image_file}
+            ${_liberntimg_mbr_args}
+            ${_liberntimg_leading_args}
+            -partition ${_preinstall_boot_partition_file}
+            -start ${_preinstall_boot_partition_start}
+            -type ${_preinstall_boot_partition_type}
+            ${_liberntimg_boot_partition_args}
+            -partition ${_preinstall_system_partition_file}
+            -start ${_preinstall_system_partition_start}
+            -type 07
+            ${_liberntimg_system_partition_args}
+        DEPENDS ${_liberntimg_deps}
+        VERBATIM)
+    add_dependencies(liberntimg preinstall_partition)
+endif()
 
 set(LIBERNT_RAM_IMAGE_FREE_MB 512 CACHE STRING
     "Free space in MB added to the payload of the RAM disk image system partition (liberntramimg)")
@@ -870,7 +904,9 @@ add_custom_command(
     DEPENDS native-ntfsimg native-mkdiskimg
     VERBATIM)
 add_custom_target(ntfstestimg DEPENDS ${_ntfstest_image_file})
-add_dependencies(liberntimg ntfstestimg)
+if(TARGET liberntimg)
+    add_dependencies(liberntimg ntfstestimg)
+endif()
 
 if(STARFIVE_JH7110_SUPPORT)
     set(_jh7110_boot_partition_file ${CMAKE_CURRENT_BINARY_DIR}/jh7110-bootfs.img)
@@ -903,7 +939,9 @@ if(STARFIVE_JH7110_SUPPORT)
             ${STARFIVE_JH7110_SPL} ${STARFIVE_JH7110_UBOOT}
             ${STARFIVE_JH7110_BOOT_SCRIPT} ${STARFIVE_JH7110_BOOT_SCRIPT_SOURCE}
         VERBATIM)
-    add_dependencies(liberntimg jh7110sdimg)
+    if(TARGET liberntimg)
+        add_dependencies(liberntimg jh7110sdimg)
+    endif()
 endif()
 
 if(NINTENDO_SWITCH_SUPPORT)
@@ -944,41 +982,43 @@ if(NINTENDO_SWITCH_SUPPORT)
     add_dependencies(switchsdimg bootloaderwimcd)
 endif()
 
-set(_liberntvhd_layout_args
-    ${_liberntimg_mbr_args}
-    ${_liberntimg_leading_args}
-    -partition ${_preinstall_boot_partition_file}
-    -start ${_preinstall_boot_partition_start}
-    -type ${_preinstall_boot_partition_type}
-    ${_liberntimg_boot_partition_args}
-    -partition ${_preinstall_vhd_partition_file}
-    -start ${_preinstall_system_partition_start}
-    -type 07
-    ${_liberntimg_system_partition_args})
-add_custom_target(liberntvhd
-    COMMAND ${CMAKE_COMMAND} -E rm -f ${_preinstall_vhd_file} ${_preinstall_vhdx_file} ${_preinstall_vhd_partition_file}
-    COMMAND native-ntfsimg
-        --format
-        ${_preinstall_vhd_partition_file}
-        ${_preinstall_vhd_partition_sectors}
-        ${_preinstall_system_partition_start}
-        ${_preinstall_ntfs_sectors_per_cluster}
-        LiberNT
-    COMMAND native-ntfsimg
-        --short-names
-        --addfiles
-        ${_preinstall_vhd_partition_file}
-        ${CMAKE_CURRENT_BINARY_DIR}/preinstall.effective.lst
-    COMMAND native-ntfsimg
-        --apply-security
-        ${_preinstall_vhd_partition_file}
-        ${REACTOS_SOURCE_DIR}/image/data/filesecurity.txt
-    COMMAND native-mkdiskimg -o ${_preinstall_vhd_file} ${_liberntvhd_layout_args} -vhd
-    COMMAND native-mkdiskimg -o ${_preinstall_vhdx_file} ${_liberntvhd_layout_args} -vhdx
-    COMMAND ${CMAKE_COMMAND} -E rm -f ${_preinstall_vhd_partition_file}
-    DEPENDS ${_liberntimg_deps} native-ntfsimg
-    VERBATIM)
-add_dependencies(liberntvhd preinstall_boot_partition)
+if(NOT (H96_MAX_V11_SUPPORT AND H96_MAX_V11_SYSTEM_ONLY))
+    set(_liberntvhd_layout_args
+        ${_liberntimg_mbr_args}
+        ${_liberntimg_leading_args}
+        -partition ${_preinstall_boot_partition_file}
+        -start ${_preinstall_boot_partition_start}
+        -type ${_preinstall_boot_partition_type}
+        ${_liberntimg_boot_partition_args}
+        -partition ${_preinstall_vhd_partition_file}
+        -start ${_preinstall_system_partition_start}
+        -type 07
+        ${_liberntimg_system_partition_args})
+    add_custom_target(liberntvhd
+        COMMAND ${CMAKE_COMMAND} -E rm -f ${_preinstall_vhd_file} ${_preinstall_vhdx_file} ${_preinstall_vhd_partition_file}
+        COMMAND native-ntfsimg
+            --format
+            ${_preinstall_vhd_partition_file}
+            ${_preinstall_vhd_partition_sectors}
+            ${_preinstall_system_partition_start}
+            ${_preinstall_ntfs_sectors_per_cluster}
+            LiberNT
+        COMMAND native-ntfsimg
+            --short-names
+            --addfiles
+            ${_preinstall_vhd_partition_file}
+            ${CMAKE_CURRENT_BINARY_DIR}/preinstall.effective.lst
+        COMMAND native-ntfsimg
+            --apply-security
+            ${_preinstall_vhd_partition_file}
+            ${REACTOS_SOURCE_DIR}/image/data/filesecurity.txt
+        COMMAND native-mkdiskimg -o ${_preinstall_vhd_file} ${_liberntvhd_layout_args} -vhd
+        COMMAND native-mkdiskimg -o ${_preinstall_vhdx_file} ${_liberntvhd_layout_args} -vhdx
+        COMMAND ${CMAKE_COMMAND} -E rm -f ${_preinstall_vhd_partition_file}
+        DEPENDS ${_liberntimg_deps} native-ntfsimg
+        VERBATIM)
+    add_dependencies(liberntvhd preinstall_boot_partition)
+endif()
 
 
 if(DEFINED EFI_PLATFORM_ID)
