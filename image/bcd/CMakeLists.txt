@@ -389,17 +389,22 @@ get_property(_standard_options GLOBAL PROPERTY LIBERNT_STANDARD_OPTIONS)
 get_property(_standard_gpt_disk GLOBAL PROPERTY LIBERNT_STANDARD_GPT_DISK)
 get_property(_standard_gpt_system GLOBAL PROPERTY LIBERNT_STANDARD_GPT_SYSTEM)
 
+function(bootloader_mbr_device _start _disk_signature)
+    math(EXPR _offset_low "(${_start} * 512) & 0xFFFFFFFF")
+    math(EXPR _offset_high "(${_start} * 512) >> 32")
+    bootloader_dword(_offset_low ${_offset_low})
+    bootloader_dword(_offset_high ${_offset_high})
+    bootloader_dword(_signature "0x${_disk_signature}")
+    set(_device
+        "${_zero},${_zero},06,00,00,00,00,00,00,00,48,00,00,00,00,00,00,00,${_offset_low},${_offset_high},${_zero},00,00,00,00,01,00,00,00,${_signature},${_zero},${_zero},${_zero},00,00,00,00")
+    set(BCD_OS_DEVICE "${_device}" PARENT_SCOPE)
+endfunction()
+
 if(_standard_signature)
     if(_standard_gpt_disk)
         bootloader_partition_device(BCD_OS_DEVICE ${_standard_gpt_system} ${_standard_gpt_disk})
     else()
-        math(EXPR _offset_low "(${_standard_start} * 512) & 0xFFFFFFFF")
-        math(EXPR _offset_high "(${_standard_start} * 512) >> 32")
-        bootloader_dword(_offset_low ${_offset_low})
-        bootloader_dword(_offset_high ${_offset_high})
-        bootloader_dword(_signature "0x${_standard_signature}")
-        set(BCD_OS_DEVICE
-            "${_zero},${_zero},06,00,00,00,00,00,00,00,48,00,00,00,00,00,00,00,${_offset_low},${_offset_high},${_zero},00,00,00,00,01,00,00,00,${_signature},${_zero},${_zero},${_zero},00,00,00,00")
+        bootloader_mbr_device(${_standard_start} ${_standard_signature})
     endif()
 
     string(REGEX REPLACE "(^| )/" "\\1" _standard_options "${_standard_options}")
@@ -456,6 +461,17 @@ ${_object}\\Elements\\12000030\",\"Element\",,\"${_image_options}\"")
 
     bootloader_bcd_store(${CMAKE_CURRENT_BINARY_DIR}/standard)
     add_custom_target(bootloaderstandardbcd DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/standard/BCD)
+
+    if(H96_MAX_V11_SUPPORT AND H96_MAX_V11_SYSTEM_ONLY)
+        # Vendor U-Boot on X3 consumes a DOS partition table.
+        function(tvbox_mbr_bcd)
+            bootloader_mbr_device(${_standard_start} ${_standard_signature})
+            set(BCD_LOADER_DEVICE "${BCD_OS_DEVICE}")
+            configure_file(bcd.inf.in ${CMAKE_CURRENT_BINARY_DIR}/s905x3/bcd.inf @ONLY)
+            file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/s905x3/signature "${_standard_signature}\n")
+        endfunction()
+        tvbox_mbr_bcd()
+    endif()
 
     if(TARGET winloadpcat)
         set(_efi_bootmgr_path_element "${BCD_BOOTMGR_PATH_ELEMENT}")
