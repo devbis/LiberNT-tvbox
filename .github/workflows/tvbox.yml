@@ -114,7 +114,7 @@ jobs:
         GITHUB_TOKEN: ${{ github.token }}
       run: |
         . "$HOME/.local/opt/rosbe/rosbe-env.sh"
-        BLOBS="$GITHUB_WORKSPACE/tools/h96-image/blobs"
+        BLOBS="$GITHUB_WORKSPACE/tools/tvbox/boards/rk3318/blobs"
         FLAGS="--clang"
         [ "$BUILD_TYPE" = "release" ] && FLAGS="$FLAGS --release"
         ./configure.sh $FLAGS -a arm64 \
@@ -165,12 +165,12 @@ jobs:
         if-no-files-found: error
 
   bootloader:
-    name: Bootloader (${{ matrix.board }})
+    name: Bootloader (${{ matrix.soc }})
     runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
       matrix:
-        board: [rk3318, vontar-x3, vontar-x4]
+        soc: [rk3318, s905x3, s905x4]
     steps:
     - uses: actions/checkout@v7
 
@@ -180,12 +180,12 @@ jobs:
         sudo apt-get install -y gcc-aarch64-linux-gnu make bc bison flex libssl-dev libgnutls28-dev swig python3-dev python3-setuptools python3-pyelftools device-tree-compiler
 
     - name: Build and verify the bootloader
-      run: tools/h96-image/build-uboot.sh "${{ matrix.board }}" "$RUNNER_TEMP/bootloader"
+      run: tools/tvbox/build-uboot.sh "${{ matrix.soc }}" "$RUNNER_TEMP/bootloader"
 
     - name: Upload the bootloader
       uses: actions/upload-artifact@v7
       with:
-        name: bootloader-${{ matrix.board }}
+        name: bootloader-${{ matrix.soc }}
         path: ${{ runner.temp }}/bootloader/
         if-no-files-found: error
 
@@ -219,7 +219,7 @@ jobs:
       run: |
         NAME=LiberNT-H96-Max-V11-SD-${BUILD_TYPE}-${GITHUB_SHA::11}
         mkdir -p "$RUNNER_TEMP/out/$NAME"
-        tools/h96-image/assemble-sd-image.sh \
+        tools/tvbox/boards/rk3318/assemble-sd-image.sh \
           "$RUNNER_TEMP/system" \
           "$RUNNER_TEMP/bootloader" \
           "$RUNNER_TEMP/out/$NAME/$NAME.img"
