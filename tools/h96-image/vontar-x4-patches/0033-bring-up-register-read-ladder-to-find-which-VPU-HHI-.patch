@@ -1,0 +1,85 @@
+From 2669ffa289801d6d173633ec3572e1ceb3e1d690 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Fri, 11 Dec 2026 19:16:28 +0400
+Subject: [PATCH] bring-up: register read ladder to find which VPU/HHI read
+ hangs
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/mach-meson/board-sc2.c     |  4 ++--
+ board/amlogic/vontar-x4/vontar-x4.c | 35 +++++++++++++++++++++++++++++
+ 2 files changed, 37 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm/mach-meson/board-sc2.c b/arch/arm/mach-meson/board-sc2.c
+index 296a0066..6cc4d667 100644
+--- a/arch/arm/mach-meson/board-sc2.c
++++ b/arch/arm/mach-meson/board-sc2.c
+@@ -152,7 +152,7 @@ static void __maybe_unused tr_state(void)
+  * (unknown) horizontal geometry. F steps start at memory row 160, R steps at 520,
+  * 6 rows apart. White/green = step started, red = step failed, every 10th yellow.
+  */
+-static void tr_band(unsigned int row, unsigned short col)
++void sc2_band(unsigned int row, unsigned short col)
+ {
+ 	unsigned int r, x;
+ 
+@@ -183,7 +183,7 @@ void sc2_initcall_trace(int failed, int id, const char *file, const char *name)
+ 		buf[i++] = name[n++];
+ 	buf[i] = 0;
+ 	sc2_text(8, 80, 3, buf, 0xffff, failed ? 0xf800 : 0x0000, 1200, TR_STRIDE);
+-	tr_band((buf[0] == 'R' ? 520 : 160) + id * 6,
++	sc2_band((buf[0] == 'R' ? 520 : 160) + id * 6,
+ 		failed ? 0xf800 : (id % 10 == 9) ? 0xffe0 : buf[0] == 'R' ? 0x07e0 : 0xffff);
+ }
+ #endif
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index 44d5585d..45405f09 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -208,8 +208,43 @@ static void __maybe_unused vontar_x4_stripes(void)
+ 	asm volatile("dsb sy" : : : "memory");
+ }
+ 
++#ifdef CONFIG_SC2_INITCALL_TRACE
++void sc2_band(unsigned int row, unsigned short col);
++
++/*
++ * Register read ladder: slot i gets a white band before the read of addrs[i]
++ * and a green one after it. A slot that stays white is the read that hangs.
++ */
++static void vontar_x4_read_ladder(void)
++{
++	static const unsigned long addrs[] = {
++		0xff63c000,		/* HHI (clock gates) */
++		0xff638000,		/* DMC */
++		0xff900000,		/* VPU "base" window start */
++		0xff906840,		/* VPU: OSD1_CTRL_STAT (0x1a10) */
++		0xff907484,		/* VPU: VPP_POSTBLEND_H_SIZE (0x1d21) */
++		0xff000000,		/* codec_io "vcbus" start */
++		0xff006840,		/* same offset in that window */
++		0xfe000000,		/* vpu node, first window */
++		0xfe00c000,		/* vpu node, second window */
++	};
++	unsigned int i;
++	volatile unsigned int v;
++
++	for (i = 0; i < ARRAY_SIZE(addrs); i++) {
++		sc2_band(800 + i * 6, 0xffff);
++		v = readl(addrs[i]);
++		sc2_band(800 + i * 6, 0x07e0);
++	}
++	(void)v;
++}
++#endif
++
+ int board_early_init_f(void)
+ {
++#ifdef CONFIG_SC2_INITCALL_TRACE
++	vontar_x4_read_ladder();
++#endif
+ 	vontar_x4_marks();
+ 	vontar_x4_mark(0, 0xf800);	/* red: early init, pre-relocation */
+ 	/* vontar_x4_show_regs(): reading the VPU registers aborts/hangs here */
+-- 
+2.54.0 (Apple Git-157)
+

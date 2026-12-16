@@ -1,4 +1,4 @@
-From 661283106fdad5c1e8434731fb5e126d08cfef6f Mon Sep 17 00:00:00 2001
+From e4564408eb50fe13c01e7ff9d11170d9a12c938a Mon Sep 17 00:00:00 2001
 From: Ivan Belokobylskiy <belokobylskij@gmail.com>
 Date: Tue, 1 Dec 2026 22:04:05 +0400
 Subject: [PATCH] Trace RK3318 EFI device path lookup

@@ -1,4 +1,4 @@
-From d58ab3c176c6e60160e6fcfd073e3ae828959cbe Mon Sep 17 00:00:00 2001
+From 5c54bb246a47eb5390da9a29d29d40e342b34d54 Mon Sep 17 00:00:00 2001
 From: Ivan Belokobylskiy <belokobylskij@gmail.com>
 Date: Tue, 1 Dec 2026 17:29:58 +0400
 Subject: [PATCH] Add RK3318 box U-Boot support

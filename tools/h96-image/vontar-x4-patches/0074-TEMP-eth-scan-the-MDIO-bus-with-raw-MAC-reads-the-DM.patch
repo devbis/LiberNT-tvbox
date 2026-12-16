@@ -1,0 +1,80 @@
+From 0b1d27658f86c60dee6fe0da9d24faaacf8af791 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 12 Dec 2026 14:15:26 +0400
+Subject: [PATCH] TEMP: eth: scan the MDIO bus with raw MAC reads (the DM bus
+ has no read hook)
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ drivers/net/designware.c | 46 ++++++++++++++++++++++++++++++++--------
+ 1 file changed, 37 insertions(+), 9 deletions(-)
+
+diff --git a/drivers/net/designware.c b/drivers/net/designware.c
+index 830394a1..735aa142 100644
+--- a/drivers/net/designware.c
++++ b/drivers/net/designware.c
+@@ -750,6 +750,25 @@ static int _dw_free_pkt(struct dw_eth_dev *priv)
+ 	return 0;
+ }
+ 
++/* TEMP bring-up: raw MII read through the MAC registers, no bus hooks needed. */
++static int x4_dw_mdio_read(struct dw_eth_dev *priv, int addr, int reg)
++{
++	struct eth_mac_regs *mac_p = priv->mac_regs_p;
++	ulong start;
++	u16 miiaddr = ((addr << MIIADDRSHIFT) & MII_ADDRMSK) |
++		      ((reg << MIIREGSHIFT) & MII_REGMSK);
++
++	writel(miiaddr | MII_CLKRANGE_150_250M | MII_BUSY, &mac_p->miiaddr);
++	start = get_timer(0);
++	while (get_timer(start) < CFG_MDIO_TIMEOUT) {
++		if (!(readl(&mac_p->miiaddr) & MII_BUSY))
++			return readl(&mac_p->miidata);
++		udelay(10);
++	}
++
++	return -ETIMEDOUT;
++}
++
+ static int dw_phy_init(struct dw_eth_dev *priv, void *dev)
+ {
+ 	struct phy_device *phydev;
+@@ -759,17 +778,26 @@ static int dw_phy_init(struct dw_eth_dev *priv, void *dev)
+ 		eth_phy_set_mdio_bus(dev, NULL);
+ 
+ 	{
+-		/* TEMP bring-up: which MDIO addresses answer, as seen on the parent bus */
+-		int a, v, found = 0;
+-
+-		for (a = 0; a < 32; a++) {
+-			v = priv->bus->read(priv->bus, a, MDIO_DEVAD_NONE, MII_PHYSID1);
+-			if (v > 0 && v != 0xffff) {
+-				printf("dw: mdio addr %d PHYSID1=%04x\n", a, v);
+-				found++;
++		/*
++		 * TEMP bring-up: which MDIO addresses answer, read straight through the MAC
++		 * (the DM bus has no read hook here). Once as the vendor left the MDIO mux,
++		 * once with the mux forced to the external PHY (ETH_PHY_CNTL2 = 0).
++		 */
++		int pass, a, v, found;
++
++		for (pass = 0; pass < 2; pass++) {
++			if (pass)
++				writel(0, 0xfe028088);
++			found = 0;
++			for (a = 0; a < 32; a++) {
++				v = x4_dw_mdio_read(priv, a, MII_PHYSID1);
++				if (v > 0 && v != 0xffff) {
++					printf("dw: pass %d mdio addr %d PHYSID1=%04x\n", pass, a, v);
++					found++;
++				}
+ 			}
++			printf("dw: pass %d mdio scan found %d\n", pass, found);
+ 		}
+-		printf("dw: mdio scan found %d\n", found);
+ 	}
+ 
+ #if IS_ENABLED(CONFIG_DM_MDIO)
+-- 
+2.54.0 (Apple Git-157)
+

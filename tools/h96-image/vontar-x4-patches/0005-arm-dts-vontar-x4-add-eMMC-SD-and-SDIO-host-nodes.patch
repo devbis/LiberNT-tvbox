@@ -1,0 +1,148 @@
+From ea6b5d477e0f8ade1a6b60f0ee480fbd7f48ef56 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Fri, 11 Dec 2026 02:11:32 +0400
+Subject: [PATCH] arm: dts: vontar-x4: add eMMC, SD and SDIO host nodes
+
+Follow the vendor DT for the SD/SDIO clock register (0x164) in the SC2
+clock driver, add emmc/sdcard pin groups and enable the MMC stack and
+partition tables in the defconfig.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/dts/meson-sc2-vontar-x4.dts | 73 ++++++++++++++++++++++++++++
+ configs/vontar_x4_defconfig          | 12 +++++
+ drivers/clk/meson/sc2.c              |  7 ++-
+ 3 files changed, 91 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm/dts/meson-sc2-vontar-x4.dts b/arch/arm/dts/meson-sc2-vontar-x4.dts
+index 75f0b50a..82bd435e 100644
+--- a/arch/arm/dts/meson-sc2-vontar-x4.dts
++++ b/arch/arm/dts/meson-sc2-vontar-x4.dts
+@@ -103,6 +103,46 @@
+ 			#size-cells = <2>;
+ 			ranges;
+ 
++			emmc_pins: emmc {
++				mux-0 {
++					groups = "emmc_nand_d0", "emmc_nand_d1",
++						 "emmc_nand_d2", "emmc_nand_d3",
++						 "emmc_nand_d4", "emmc_nand_d5",
++						 "emmc_nand_d6", "emmc_nand_d7",
++						 "emmc_cmd";
++					function = "emmc";
++					bias-pull-up;
++					drive-strength-microamp = <4000>;
++				};
++
++				mux-1 {
++					groups = "emmc_clk";
++					function = "emmc";
++					bias-disable;
++					drive-strength-microamp = <4000>;
++				};
++			};
++
++			emmc_ds_pins: emmc-ds {
++				mux {
++					groups = "emmc_nand_dqs";
++					function = "emmc";
++					bias-pull-down;
++					drive-strength-microamp = <4000>;
++				};
++			};
++
++			sdcard_pins: sdcard {
++				mux {
++					groups = "sdcard_d0_c", "sdcard_d1_c",
++						 "sdcard_d2_c", "sdcard_d3_c",
++						 "sdcard_clk_c", "sdcard_cmd_c";
++					function = "sdcard";
++					bias-pull-up;
++					drive-strength-microamp = <4000>;
++				};
++			};
++
+ 			gpio: bank@fe004000 {
+ 				reg = <0x0 0xfe004000 0x0 0x004c>,
+ 				      <0x0 0xfe0040c0 0x0 0x0220>;
+@@ -113,6 +153,39 @@
+ 			};
+ 		};
+ 
++		/* SD/eMMC A (SDIO, Wi-Fi), B (SD card) and C (eMMC) */
++		sd: mmc@fe08a000 {
++			compatible = "amlogic,meson-axg-mmc";
++			reg = <0x0 0xfe08a000 0x0 0x800>;
++			clocks = <&clkc CLKID_SDEMMCB>, <&xtal>,
++				 <&clkc CLKID_FCLK_DIV2>;
++			clock-names = "core", "clkin0", "clkin1";
++			pinctrl-0 = <&sdcard_pins>;
++			pinctrl-names = "default";
++			bus-width = <4>;
++			cap-sd-highspeed;
++			max-frequency = <100000000>;
++			disable-wp;
++			status = "okay";
++		};
++
++		emmc: mmc@fe08c000 {
++			compatible = "amlogic,meson-axg-mmc";
++			reg = <0x0 0xfe08c000 0x0 0x800>;
++			clocks = <&clkc CLKID_NAND>, <&xtal>,
++				 <&clkc CLKID_FCLK_DIV2>;
++			clock-names = "core", "clkin0", "clkin1";
++			pinctrl-0 = <&emmc_pins>, <&emmc_ds_pins>;
++			pinctrl-names = "default";
++			bus-width = <8>;
++			cap-mmc-highspeed;
++			mmc-hs200-1_8v;
++			max-frequency = <150000000>;
++			non-removable;
++			disable-wp;
++			status = "okay";
++		};
++
+ 		uart_ao_a: serial@fe07a000 {
+ 			compatible = "amlogic,meson-uart";
+ 			reg = <0x0 0xfe07a000 0x0 0x18>;
+diff --git a/configs/vontar_x4_defconfig b/configs/vontar_x4_defconfig
+index c1e0a4df..4388850c 100644
+--- a/configs/vontar_x4_defconfig
++++ b/configs/vontar_x4_defconfig
+@@ -45,3 +45,15 @@ CONFIG_PINCTRL=y
+ CONFIG_PINCTRL_MESON_SC2=y
+ CONFIG_DM_RESET=y
+ CONFIG_RESET_MESON=y
++CONFIG_MMC=y
++CONFIG_DM_MMC=y
++CONFIG_MMC_MESON_GX=y
++CONFIG_MMC_HS200_SUPPORT=y
++CONFIG_CMD_MMC=y
++CONFIG_CMD_FAT=y
++CONFIG_CMD_FS_GENERIC=y
++CONFIG_FS_FAT=y
++CONFIG_EFI_PARTITION=y
++CONFIG_DOS_PARTITION=y
++CONFIG_PARTITION_UUIDS=y
++CONFIG_CMD_PART=y
+diff --git a/drivers/clk/meson/sc2.c b/drivers/clk/meson/sc2.c
+index 2d06a95a..320b3e9a 100644
+--- a/drivers/clk/meson/sc2.c
++++ b/drivers/clk/meson/sc2.c
+@@ -22,7 +22,12 @@
+ #define CLKCTRL_SYS_CLK_EN0_REG1	(0x0012 << 2)
+ #define CLKCTRL_SYS_CLK_EN0_REG2	(0x0013 << 2)
+ #define CLKCTRL_NAND_CLK_CTRL		(0x005a << 2)
+-#define CLKCTRL_SD_EMMC_CLK_CTRL	(0x005b << 2)
++/*
++ * The vendor sc2.h puts SD_EMMC_CLK_CTRL at 0x16c, but the DT of the running
++ * vendor kernel addresses the SD/SDIO clock register at 0xfe000164 (and the
++ * eMMC/NAND one at 0xfe000168), so follow the DT.
++ */
++#define CLKCTRL_SD_EMMC_CLK_CTRL	(0x0059 << 2)
+ 
+ #define XTAL_RATE			24000000UL
+ #define FIXED_PLL_RATE			2000000000UL
+-- 
+2.54.0 (Apple Git-157)
+

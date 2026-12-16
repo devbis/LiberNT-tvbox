@@ -1,0 +1,130 @@
+From e0226f2fba26ef8bb5717ee19940fec323b0e019 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 12 Dec 2026 15:35:46 +0400
+Subject: [PATCH] board: vontar-x4: document the chain-load flow, USB stick
+ layout, build recipe and status; add the vendor-side script
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ board/amlogic/vontar-x4/README                | 85 +++++++++++++++++++
+ .../vontar-x4/chainload/aml_autoscript.cmd    | 16 ++++
+ 2 files changed, 101 insertions(+)
+ create mode 100644 board/amlogic/vontar-x4/README
+ create mode 100644 board/amlogic/vontar-x4/chainload/aml_autoscript.cmd
+
+diff --git a/board/amlogic/vontar-x4/README b/board/amlogic/vontar-x4/README
+new file mode 100644
+index 00000000..89796f13
+--- /dev/null
++++ b/board/amlogic/vontar-x4/README
+@@ -0,0 +1,85 @@
++Vontar X4 (Amlogic S905X4 / SC2) chain-loaded U-Boot
++====================================================
++
++This U-Boot is not flashed to the eMMC. The stock (vendor) U-Boot 2019.01 on the
++box has no EFI support, so it loads this U-Boot from a USB stick as a legacy
++uImage and jumps to it (`bootm`). It then starts an EFI application
++(`bootaa64.efi`, the LiberNT boot manager) with `bootefi`.
++
++    vendor U-Boot (eMMC) --aml_autoscript--> this U-Boot --bootefi--> EFI loader
++
++The vendor U-Boot has already initialised DRAM, BL31 (PSCI) and the display.
++Only the pieces below are brought up here.
++
++USB stick layout (FAT, "update" branch of the vendor U-Boot reads it)
++---------------------------------------------------------------------
++
++    aml_autoscript          chainload/aml_autoscript.cmd as a legacy script image
++    x4-chain.uImage         u-boot.bin wrapped with mkimage (see below)
++    esp.img                 16 MiB raw FAT16 image of the ESP (loaded to 0x30000000):
++                            EFI/BOOT/BOOTAA64.EFI, EFI/LiberNT/Boot/BCD,
++                            dtb/amlogic/vontar-x4.dtb
++
++Building (macOS, LLVM; no GNU aarch64 toolchain needed)
++-------------------------------------------------------
++
++    gmake O=build-x4 ARCH=arm HOSTCC=clang CROSS_COMPILE=aarch64-linux-gnu- \
++          LD=ld.lld OBJCOPY=llvm-objcopy NM=llvm-nm STRIP=llvm-strip CC=clang \
++          CLANG_FLAGS=--target=aarch64-linux-gnu vontar_x4_defconfig
++    (same command with `u-boot.bin` as the target to build)
++
++    mkimage -A arm64 -O linux -T kernel -C none -a 0x10000000 -e 0x10000000 \
++            -n "U-Boot S905X4" -d build-x4/u-boot.bin x4-chain.uImage
++    mkimage -A arm64 -O linux -T script -C none -n "X4 chain" \
++            -d chainload/aml_autoscript.cmd aml_autoscript
++
++U-Boot is linked at 0x10000000 and relocates to the top of usable RAM
++(0xf0000000, the DT lists 0xf0800000 but the top 8 MiB is the vendor U-Boot).
++
++The ESP image is handed over in RAM: the vendor U-Boot reads it from the stick,
++this U-Boot maps it as a block device (`blkmap`) and `run efiboot` loads the
++loader and the DTB from it. Nothing in this U-Boot has to read the stick itself.
++
++Display
++-------
++
++There is no driver. The vendor U-Boot leaves OSD1 scanning out a 1920x1080 RGB565
++framebuffer at 0xdf800000 (row pitch 3840 bytes). The chain script turns the OSD
++free-scale window off first (`osd close; osd open; osd enable; osd clear`); with
++it on the picture is scaled (1882x1060) and every row looks skewed. The DT
++describes the buffer as a simple-framebuffer, so the video console and the EFI
++GOP work. Reading VPU/HHI registers (0xff...) from this U-Boot aborts the bus.
++
++Status of the pieces
++--------------------
++
++ * UART, video console, RNG (amlogic,meson-s4-rng), eMMC: work.
++ * Ethernet: DWMAC (meson-axg-dwmac glue) with the *internal* 100M PHY, RMII,
++   MDIO address 8 behind the G12A MDIO mux. The vendor DT also lists an external
++   RGMII PHY but nothing answers there. Needs the GPIO bank device, which the SC2
++   pinctrl did not bind before ("gpio_driver" missing). The MAC address is random
++   (NET_RANDOM_ETHADDR).
++ * USB (DWC3 xHCI, two USB2 PHYs at 0xfe03a000/0xfe03c000/0xfe03e000): the PHY
++   bring-up is a transcription of the vendor sequence (x4usbphy). Registers match
++   what the vendor U-Boot leaves, device enumeration and HID work. Mass storage
++   does NOT work: the first 512-byte High-Speed bulk IN fails with a USB
++   Transaction Error on both ports and both PHYs (full-size HS packets; control
++   and short transfers are fine). Not understood yet; mass storage is disabled
++   in the defconfig. Keyboard: control-endpoint polling (this xHCI has no
++   interrupt queue).
++
++Debug helpers (board/amlogic/vontar-x4/vontar-x4.c)
++---------------------------------------------------
++
++    x4rd <hex addr> [n]   read words, survives bus aborts (prints ABRT)
++    x4mark/x4log/x4show   stage bands / console record painted into the framebuffer
++    x4usbphy              (re)initialise the USB2 PHYs
++    x4eth, x4gpio, x4rng, x4video   probe the device class and report the error
++
++With CONFIG_SC2_INITCALL_TRACE every init step is printed into the framebuffer
++(text) before it runs and exceptions are reported there (ESR/FAR/ELR/LR/x0/x1/x18)
++because the board has no usable serial console during early boot.
++
++Known build pitfall: ld.lld mislinks the arm64 `.bss` (OVERLAY) at address 0, which
++made mon_len underflow and relocaddr go negative; arch/arm/cpu/armv8/u-boot.lds
++places `.bss` after the image instead.
+diff --git a/board/amlogic/vontar-x4/chainload/aml_autoscript.cmd b/board/amlogic/vontar-x4/chainload/aml_autoscript.cmd
+new file mode 100644
+index 00000000..c2449135
+--- /dev/null
++++ b/board/amlogic/vontar-x4/chainload/aml_autoscript.cmd
+@@ -0,0 +1,16 @@
++# LiberNT Vontar X4: chain-load our U-Boot. No BMP (the vendor bmp code garbles
++# 24-bit images on this 16-bpp OSD); our U-Boot paints coloured stage bands.
++# The vendor init_display ran "bmp scale", which enabled OSD free-scale into the
++# 1882x1060 window. "osd close" turns free-scale off; a plain "osd open" does not
++# turn it on again (only "bmp scale" does), so the scaler stays out of the path.
++osd close
++osd open
++# "osd close" also disables the OSD1 layer; "osd open" does not enable it again
++osd enable
++osd clear
++if fatload ${fatload_dev} 0 0x30000000 esp.img; then
++  if fatload ${fatload_dev} 0 0x3080000 x4-chain.uImage; then
++    bootm 0x3080000
++  fi
++fi
++echo chain failed
+-- 
+2.54.0 (Apple Git-157)
+

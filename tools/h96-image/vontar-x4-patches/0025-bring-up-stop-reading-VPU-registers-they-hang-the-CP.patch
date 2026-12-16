@@ -1,0 +1,67 @@
+From 98a80e1baa1187173545f03f6a459499dca163b2 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Fri, 11 Dec 2026 16:55:05 +0400
+Subject: [PATCH] bring-up: stop reading VPU registers (they hang the CPU);
+ drop the extra text copy
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/mach-meson/board-sc2.c     | 2 --
+ board/amlogic/vontar-x4/vontar-x4.c | 8 ++++----
+ 2 files changed, 4 insertions(+), 6 deletions(-)
+
+diff --git a/arch/arm/mach-meson/board-sc2.c b/arch/arm/mach-meson/board-sc2.c
+index e8d2bfdd..53acb40a 100644
+--- a/arch/arm/mach-meson/board-sc2.c
++++ b/arch/arm/mach-meson/board-sc2.c
+@@ -112,7 +112,5 @@ void sc2_initcall_trace(int failed, int id, const char *file, const char *name)
+ 		buf[i++] = name[n++];
+ 	buf[i] = 0;
+ 	sc2_text(8, 80, 2, buf, 0xffff, failed ? 0xf800 : 0x0000, 400, TR_STRIDE);
+-	/* second copy for the original 1920 px row width, lower on the screen */
+-	sc2_text(8, 760, 2, buf, 0xffff, failed ? 0xf800 : 0x0000, 400, 3840);
+ }
+ #endif
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index 9d0a1224..8d591983 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -51,7 +51,7 @@ static const char *osd_format(u32 blkmode, u32 colormat, u32 *bytes)
+ 	}
+ }
+ 
+-static void vontar_x4_fix_framebuffer(void)
++static void __maybe_unused vontar_x4_fix_framebuffer(void)
+ {
+ 	void *fdt = (void *)gd->fdt_blob;
+ 	u32 ctrl, w0, w1, w2, blkmode, colormat, width, height, bytes = 0;
+@@ -126,7 +126,7 @@ void sc2_text(unsigned int x, unsigned int y, unsigned int scale,
+ 	      const char *str, unsigned short fg, unsigned short bg,
+ 	      unsigned int clear_px, unsigned int stride);
+ 
+-static void vontar_x4_show_regs(void)
++static void __maybe_unused vontar_x4_show_regs(void)
+ {
+ 	static const u16 regs[] = {
+ 		0x1a10, 0x1a13, 0x1a14, 0x1a15, 0x1a2d, 0x1a1b, 0x1a1c, 0x1a1d, 0x1a1e, 0x1d21,
+@@ -183,7 +183,7 @@ int board_early_init_f(void)
+ {
+ 	vontar_x4_marks();
+ 	vontar_x4_mark(0, 0xf800);	/* red: early init, pre-relocation */
+-	vontar_x4_show_regs();
++	/* vontar_x4_show_regs(): reading the VPU registers aborts/hangs here */
+ 
+ 	return 0;
+ }
+@@ -205,7 +205,7 @@ int board_early_init_r(void)
+ int board_init(void)
+ {
+ 	vontar_x4_mark(3, 0x07e0);	/* green: board_init */
+-	vontar_x4_fix_framebuffer();
++	/* vontar_x4_fix_framebuffer(): needs the VPU register reads that hang */
+ 	vontar_x4_mark(4, 0x07ff);	/* cyan: OSD1 readback survived */
+ 
+ 	return 0;
+-- 
+2.54.0 (Apple Git-157)
+

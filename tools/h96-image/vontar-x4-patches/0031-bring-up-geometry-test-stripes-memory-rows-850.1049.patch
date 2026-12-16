@@ -1,0 +1,49 @@
+From ef00937365b748602cb1b494cc30cde3fb76b591 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Fri, 11 Dec 2026 17:50:43 +0400
+Subject: [PATCH] bring-up: geometry test stripes (memory rows 850..1049)
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ board/amlogic/vontar-x4/vontar-x4.c | 23 +++++++++++++++++++++++
+ 1 file changed, 23 insertions(+)
+
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index 281a8971..6cd2a69b 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -186,8 +186,31 @@ static void vontar_x4_marks(void)
+ 	asm volatile("dsb sy" : : : "memory");
+ }
+ 
++/*
++ * Geometry test: memory rows 850..1049 (3840 bytes each) are painted in bands
++ * of 8 rows, cycling red/green/blue/white. On screen the band edges are
++ * straight and horizontal only if the hardware pitch is 3840; otherwise they
++ * lean, and the slope (and any zigzag between even/odd rows) gives the pitch.
++ */
++static void vontar_x4_stripes(void)
++{
++	static const u16 col[4] = { 0xf800, 0x07e0, 0x001f, 0xffff };
++	unsigned int m, x;
++
++	for (m = 850; m < 1050; m++) {
++		volatile u16 *l = (volatile u16 *)(FB_BASE + (unsigned long)m * 3840);
++
++		for (x = 0; x < 1920; x++)
++			l[x] = col[(m / 8) & 3];
++		for (x = 0; x < 3840; x += 64)
++			asm volatile("dc civac, %0" : : "r" ((unsigned long)l + x) : "memory");
++	}
++	asm volatile("dsb sy" : : : "memory");
++}
++
+ int board_early_init_f(void)
+ {
++	vontar_x4_stripes();
+ 	vontar_x4_marks();
+ 	vontar_x4_mark(0, 0xf800);	/* red: early init, pre-relocation */
+ 	/* vontar_x4_show_regs(): reading the VPU registers aborts/hangs here */
+-- 
+2.54.0 (Apple Git-157)
+

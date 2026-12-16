@@ -1,0 +1,73 @@
+From f48ef41de0c4ecb44a0b073fdcb5af63fa7171c3 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 12 Dec 2026 00:16:00 +0400
+Subject: [PATCH] board: vontar-x4: x4mark keeps a history and redraws it;
+ bootefi result split; idle loop
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ board/amlogic/vontar-x4/vontar-x4.c | 27 ++++++++++++++++++++++-----
+ configs/vontar_x4_defconfig         |  2 +-
+ 2 files changed, 23 insertions(+), 6 deletions(-)
+
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index 52910ac9..06fc5e26 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -331,18 +331,35 @@ int misc_init_r(void)
+ }
+ 
+ /*
+- * x4mark <stage> <rgb565>: paint a 12-row band at stage*12 in the top-left corner
+- * of the OSD framebuffer, flush it and sync the video console. For bring-up on a
+- * board without a serial console: lets bootcommand show how far it got.
++ * x4mark <stage> <rgb565>: record a bring-up stage and redraw ALL recorded stages
++ * (stage 40.. at 12 rows each, top-left). Redrawing every time keeps the history
++ * visible even if something (the video console, an EFI app) clears the screen in
++ * between. The history lives in fixed RAM, .bss is not a safe place this early.
+  */
++#define X4MARK_MAGIC	((volatile unsigned int *)0x1f0001fcUL)
++#define X4MARK_TABLE	((volatile unsigned short *)0x1f000200UL)
++
+ static int do_x4mark(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
+ {
++	unsigned long stage;
++	unsigned int i;
++
+ 	if (argc != 3)
+ 		return CMD_RET_USAGE;
+-	vontar_x4_mark(simple_strtoul(argv[1], NULL, 0), simple_strtoul(argv[2], NULL, 0));
++	if (*X4MARK_MAGIC != 0x4d41524b) {
++		for (i = 0; i < 64; i++)
++			X4MARK_TABLE[i] = 0;
++		*X4MARK_MAGIC = 0x4d41524b;
++	}
++	stage = simple_strtoul(argv[1], NULL, 0);
++	if (stage < 64)
++		X4MARK_TABLE[stage] = simple_strtoul(argv[2], NULL, 0);
++	for (i = 0; i < 64; i++)
++		if (X4MARK_TABLE[i])
++			vontar_x4_mark(i, X4MARK_TABLE[i]);
+ 	video_sync_all();
+ 
+ 	return 0;
+ }
+ 
+-U_BOOT_CMD(x4mark, 3, 0, do_x4mark, "paint a bring-up stage band", "<stage> <rgb565>");
++U_BOOT_CMD(x4mark, 3, 0, do_x4mark, "record and redraw bring-up stage bands", "<stage 0..63> <rgb565>");
+diff --git a/configs/vontar_x4_defconfig b/configs/vontar_x4_defconfig
+index 741681b7..c29c39bf 100644
+--- a/configs/vontar_x4_defconfig
++++ b/configs/vontar_x4_defconfig
+@@ -21,7 +21,7 @@ CONFIG_REMAKE_ELF=y
+ CONFIG_FIT=y
+ CONFIG_SYS_MAXARGS=32
+ CONFIG_BOOTDELAY=0
+-CONFIG_BOOTCOMMAND="x4mark 40 0xf800; setenv stdout serial,vidconsole; setenv stderr serial,vidconsole; x4mark 41 0x07e0; echo LiberNT X4 U-Boot; x4mark 42 0x001f; mmc list; x4mark 43 0xffe0; for i in 0 1 2; do echo == mmc $i; mmc dev $i; mmc info; mmc part; x4mark 44 0x07ff; done; x4mark 45 0xf81f; sleep 3; x4mark 46 0xffff; bootefi 0x20000000 ${fdtcontroladdr}; x4mark 47 0xf800"
++CONFIG_BOOTCOMMAND="x4mark 40 0xf800; setenv stdout serial,vidconsole; setenv stderr serial,vidconsole; x4mark 41 0x07e0; echo LiberNT X4 U-Boot; x4mark 42 0x001f; mmc list; x4mark 43 0xffe0; for i in 0 1 2; do echo == mmc $i; mmc dev $i; mmc info; mmc part; x4mark 44 0x07ff; done; x4mark 45 0xf81f; sleep 3; x4mark 46 0xffff; if bootefi 0x20000000 ${fdtcontroladdr}; then x4mark 47 0x07e0; else x4mark 48 0xf800; fi; while true; do sleep 1; done"
+ # CONFIG_DISPLAY_CPUINFO is not set
+ # CONFIG_DISPLAY_BOARDINFO is not set
+ CONFIG_SYS_PROMPT="x4 # "
+-- 
+2.54.0 (Apple Git-157)
+

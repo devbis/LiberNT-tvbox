@@ -1,0 +1,139 @@
+From 60b6468c888ba09b30dcbfdebce0b22b91af2cd7 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Fri, 11 Dec 2026 20:20:32 +0400
+Subject: [PATCH] bring-up: show exception ESR/FAR/ELR as bit bands on screen
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/lib/interrupts_64.c    | 15 +++++++++++++++
+ arch/arm/mach-meson/board-sc2.c | 32 ++++++++++++++++++++++++++++++++
+ 2 files changed, 47 insertions(+)
+
+diff --git a/arch/arm/lib/interrupts_64.c b/arch/arm/lib/interrupts_64.c
+index b3024ba5..9f89ce6e 100644
+--- a/arch/arm/lib/interrupts_64.c
++++ b/arch/arm/lib/interrupts_64.c
+@@ -31,6 +31,13 @@ int disable_interrupts(void)
+ 	return 0;
+ }
+ 
++#ifdef CONFIG_SC2_INITCALL_TRACE
++void sc2_exception(unsigned long esr, unsigned long elr, unsigned int kind);
++#define SC2_EXC(kind)	sc2_exception(pt_regs->esr, pt_regs->elr, kind)
++#else
++#define SC2_EXC(kind)
++#endif
++
+ static void show_efi_loaded_images(struct pt_regs *regs)
+ {
+ 	efi_print_image_infos((void *)regs->elr);
+@@ -145,6 +152,7 @@ static bool smh_emulate_trap(struct pt_regs *regs)
+  */
+ void do_bad_sync(struct pt_regs *pt_regs)
+ {
++	SC2_EXC(1);
+ 	efi_restore_gd();
+ 	printf("Bad mode in \"Synchronous Abort\" handler, esr 0x%08lx\n",
+ 	       pt_regs->esr);
+@@ -158,6 +166,7 @@ void do_bad_sync(struct pt_regs *pt_regs)
+  */
+ void do_bad_irq(struct pt_regs *pt_regs)
+ {
++	SC2_EXC(5);
+ 	efi_restore_gd();
+ 	printf("Bad mode in \"Irq\" handler, esr 0x%08lx\n", pt_regs->esr);
+ 	show_regs(pt_regs);
+@@ -170,6 +179,7 @@ void do_bad_irq(struct pt_regs *pt_regs)
+  */
+ void do_bad_fiq(struct pt_regs *pt_regs)
+ {
++	SC2_EXC(5);
+ 	efi_restore_gd();
+ 	printf("Bad mode in \"Fiq\" handler, esr 0x%08lx\n", pt_regs->esr);
+ 	show_regs(pt_regs);
+@@ -182,6 +192,7 @@ void do_bad_fiq(struct pt_regs *pt_regs)
+  */
+ void do_bad_error(struct pt_regs *pt_regs)
+ {
++	SC2_EXC(3);
+ 	efi_restore_gd();
+ 	printf("Bad mode in \"Error\" handler, esr 0x%08lx\n", pt_regs->esr);
+ 	show_regs(pt_regs);
+@@ -194,6 +205,7 @@ void do_bad_error(struct pt_regs *pt_regs)
+  */
+ void do_sync(struct pt_regs *pt_regs)
+ {
++	SC2_EXC(2);
+ 	if (CONFIG_IS_ENABLED(SEMIHOSTING_FALLBACK) &&
+ 	    smh_emulate_trap(pt_regs))
+ 		return;
+@@ -211,6 +223,7 @@ void do_sync(struct pt_regs *pt_regs)
+  */
+ void do_irq(struct pt_regs *pt_regs)
+ {
++	SC2_EXC(5);
+ 	efi_restore_gd();
+ 	printf("\"Irq\" handler, esr 0x%08lx\n", pt_regs->esr);
+ 	show_regs(pt_regs);
+@@ -223,6 +236,7 @@ void do_irq(struct pt_regs *pt_regs)
+  */
+ void do_fiq(struct pt_regs *pt_regs)
+ {
++	SC2_EXC(5);
+ 	efi_restore_gd();
+ 	printf("\"Fiq\" handler, esr 0x%08lx\n", pt_regs->esr);
+ 	show_regs(pt_regs);
+@@ -238,6 +252,7 @@ void do_fiq(struct pt_regs *pt_regs)
+  */
+ void __weak do_error(struct pt_regs *pt_regs)
+ {
++	SC2_EXC(4);
+ 	efi_restore_gd();
+ 	printf("\"Error\" handler, esr 0x%08lx\n", pt_regs->esr);
+ 	show_regs(pt_regs);
+diff --git a/arch/arm/mach-meson/board-sc2.c b/arch/arm/mach-meson/board-sc2.c
+index 6cc4d667..b612eb3d 100644
+--- a/arch/arm/mach-meson/board-sc2.c
++++ b/arch/arm/mach-meson/board-sc2.c
+@@ -168,6 +168,38 @@ void sc2_band(unsigned int row, unsigned short col)
+ 	asm volatile("dsb sy" : : : "memory");
+ }
+ 
++/*
++ * Exception report for a console-less board: ESR, FAR and ELR (low 32 bits each)
++ * as bit bands, MSB at the top, 6 rows apart. Bright band = 1, dim = 0.
++ * ESR red (rows 300..486), FAR green (560..746), ELR cyan (880..1066), and
++ * "kind" as that many yellow bands at rows 240.. (1 bad_sync, 2 sync, 3 bad_error,
++ * 4 error, 5 irq/fiq).
++ */
++static void sc2_bits(unsigned int row0, unsigned long v, unsigned short on)
++{
++	int i;
++
++	for (i = 31; i >= 0; i--)
++		sc2_band(row0 + (31 - i) * 6, (v >> i) & 1 ? on : 0x2104);
++}
++
++void sc2_exception(unsigned long esr, unsigned long elr, unsigned int kind)
++{
++	unsigned long el, far = 0;
++	unsigned int k;
++
++	asm volatile("mrs %0, CurrentEL" : "=r" (el));
++	switch (el >> 2) {
++	case 2: asm volatile("mrs %0, far_el2" : "=r" (far)); break;
++	case 1: asm volatile("mrs %0, far_el1" : "=r" (far)); break;
++	}
++	for (k = 0; k < kind; k++)
++		sc2_band(240 + k * 6, 0xffe0);
++	sc2_bits(300, esr, 0xf800);
++	sc2_bits(560, far, 0x07e0);
++	sc2_bits(880, elr, 0x07ff);
++}
++
+ void sc2_initcall_trace(int failed, int id, const char *file, const char *name)
+ {
+ 	char buf[48];
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,0 +1,93 @@
+From dac81329a297f72e7b326710378fbed035c87ecc Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Fri, 11 Dec 2026 17:02:41 +0400
+Subject: [PATCH] board: vontar-x4: use the usable RAM top 0xf0000000; row
+ pitch 3920 for diagnostics
+
+The live DT's linux,usable-memory ends at 0xf0000000; the top 8 MiB is
+not usable, and writing there (reserve_board) hung the board.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/dts/meson-sc2-vontar-x4.dts |  2 +-
+ arch/arm/mach-meson/board-sc2.c      | 14 +++++++-------
+ board/amlogic/vontar-x4/vontar-x4.c  |  2 +-
+ 3 files changed, 9 insertions(+), 9 deletions(-)
+
+diff --git a/arch/arm/dts/meson-sc2-vontar-x4.dts b/arch/arm/dts/meson-sc2-vontar-x4.dts
+index 4158c0c4..41da959b 100644
+--- a/arch/arm/dts/meson-sc2-vontar-x4.dts
++++ b/arch/arm/dts/meson-sc2-vontar-x4.dts
+@@ -42,7 +42,7 @@
+ 
+ 	memory@0 {
+ 		device_type = "memory";
+-		reg = <0x0 0x0 0x0 0xf0800000>;
++		reg = <0x0 0x0 0x0 0xf0000000>;
+ 	};
+ 
+ 	psci {
+diff --git a/arch/arm/mach-meson/board-sc2.c b/arch/arm/mach-meson/board-sc2.c
+index 53acb40a..ea76d25a 100644
+--- a/arch/arm/mach-meson/board-sc2.c
++++ b/arch/arm/mach-meson/board-sc2.c
+@@ -14,7 +14,7 @@
+ 
+ phys_size_t get_effective_memsize(void)
+ {
+-	return 0xf0800000UL;
++	return 0xf0000000UL;	/* linux,usable-memory; the top 8 MiB is not usable */
+ }
+ 
+ void meson_init_reserved_memory(__maybe_unused void *fdt)
+@@ -30,13 +30,13 @@ static struct mm_region sc2_mem_map[] = {
+ 	{
+ 		.virt = 0x00000000UL,
+ 		.phys = 0x00000000UL,
+-		.size = 0xf0800000UL,
++		.size = 0xf0000000UL,
+ 		.attrs = PTE_BLOCK_MEMTYPE(MT_NORMAL) |
+ 			PTE_BLOCK_INNER_SHARE
+ 	}, {
+-		.virt = 0xf0800000UL,
+-		.phys = 0xf0800000UL,
+-		.size = 0x0f800000UL,
++		.virt = 0xf0000000UL,
++		.phys = 0xf0000000UL,
++		.size = 0x10000000UL,
+ 		.attrs = PTE_BLOCK_MEMTYPE(MT_DEVICE_NGNRNE) |
+ 			PTE_BLOCK_NON_SHARE |
+ 			PTE_BLOCK_PXN | PTE_BLOCK_UXN
+@@ -60,7 +60,7 @@ struct mm_region *mem_map = sc2_mem_map;
+ #include <video_font_8x16.h>
+ 
+ #define TR_FB		0xdf800000UL
+-#define TR_STRIDE	3916	/* measured from marks: 1958 px per row */
++#define TR_STRIDE	3920	/* forced: 1960 px per row */
+ 
+ /*
+  * Draw text straight into the vendor OSD1 framebuffer (RGB565, stride 3840)
+@@ -111,6 +111,6 @@ void sc2_initcall_trace(int failed, int id, const char *file, const char *name)
+ 	while (name[n] && i < sizeof(buf) - 1)
+ 		buf[i++] = name[n++];
+ 	buf[i] = 0;
+-	sc2_text(8, 80, 2, buf, 0xffff, failed ? 0xf800 : 0x0000, 400, TR_STRIDE);
++	sc2_text(8, 80, 2, buf, 0xffff, failed ? 0xf800 : 0x0000, 960, TR_STRIDE);
+ }
+ #endif
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index 8d591983..2f7e3e00 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -97,7 +97,7 @@ static void __maybe_unused vontar_x4_fix_framebuffer(void)
+  * stage reached is visible on screen without a UART or any driver.
+  */
+ #define FB_BASE		0xdf800000UL
+-#define FB_STRIDE	3916	/* measured from marks: 1958 px per row */
++#define FB_STRIDE	3920	/* forced: 1960 px per row */
+ #define FB_BAND_ROWS	12
+ 
+ static void vontar_x4_mark(unsigned int stage, u16 colour)
+-- 
+2.54.0 (Apple Git-157)
+

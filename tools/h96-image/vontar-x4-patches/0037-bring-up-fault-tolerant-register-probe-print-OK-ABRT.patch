@@ -1,0 +1,134 @@
+From 292a4bf0062c697a0e01618366b58997acd4abd2 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Fri, 11 Dec 2026 22:57:18 +0400
+Subject: [PATCH] bring-up: fault-tolerant register probe; print OK/ABRT per
+ address as text
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/lib/interrupts_64.c        |  4 +++-
+ arch/arm/mach-meson/board-sc2.c     | 29 ++++++++++++++++++++++++
+ board/amlogic/vontar-x4/vontar-x4.c | 35 ++++++++++++++++++++---------
+ 3 files changed, 56 insertions(+), 12 deletions(-)
+
+diff --git a/arch/arm/lib/interrupts_64.c b/arch/arm/lib/interrupts_64.c
+index f0b3c2dd..37395408 100644
+--- a/arch/arm/lib/interrupts_64.c
++++ b/arch/arm/lib/interrupts_64.c
+@@ -33,7 +33,9 @@ int disable_interrupts(void)
+ 
+ #ifdef CONFIG_SC2_INITCALL_TRACE
+ void sc2_exception(const unsigned long *regs, unsigned long esr, unsigned long elr, unsigned int kind);
+-#define SC2_EXC(kind)	sc2_exception((const unsigned long *)pt_regs->regs, pt_regs->esr, pt_regs->elr, kind)
++int sc2_probe_skip(void);
++#define SC2_EXC(kind)	if ((kind) == 2 && sc2_probe_skip()) { pt_regs->elr += 4; return; } \
++			sc2_exception((const unsigned long *)pt_regs->regs, pt_regs->esr, pt_regs->elr, kind)
+ #else
+ #define SC2_EXC(kind)
+ #endif
+diff --git a/arch/arm/mach-meson/board-sc2.c b/arch/arm/mach-meson/board-sc2.c
+index dc3b097c..fc7996fb 100644
+--- a/arch/arm/mach-meson/board-sc2.c
++++ b/arch/arm/mach-meson/board-sc2.c
+@@ -174,6 +174,35 @@ void sc2_band(unsigned int row, unsigned short col)
+ 	asm volatile("dsb sy" : : : "memory");
+ }
+ 
++/*
++ * Fault-tolerant probe: the caller writes PROBE_MAGIC to PROBE_FLAG before a
++ * risky read; a synchronous abort then just records itself and skips the
++ * faulting instruction. Fixed RAM words, because .bss is not valid yet.
++ */
++#define PROBE_FLAG	((volatile unsigned int *)0x1f000000UL)
++#define PROBE_HIT	((volatile unsigned int *)0x1f000004UL)
++#define PROBE_MAGIC	0x50524f42
++
++int sc2_probe_skip(void)
++{
++	if (*PROBE_FLAG != PROBE_MAGIC)
++		return 0;
++	*PROBE_HIT = 1;
++	return 1;
++}
++
++/* Read one word; returns 0 and the value on success, -1 on a bus abort. */
++int sc2_probe_read(unsigned long addr, unsigned int *val)
++{
++	*PROBE_HIT = 0;
++	*PROBE_FLAG = PROBE_MAGIC;
++	asm volatile("dsb sy; isb" : : : "memory");
++	*val = *(volatile unsigned int *)addr;
++	asm volatile("dsb sy; isb" : : : "memory");
++	*PROBE_FLAG = 0;
++	return *PROBE_HIT ? -1 : 0;
++}
++
+ /* Exception report as text (lines from y=400, scale 2); stops afterwards. */
+ void sc2_exception(const unsigned long *regs, unsigned long esr, unsigned long elr, unsigned int kind)
+ {
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index 45405f09..88d0be19 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -209,15 +209,16 @@ static void __maybe_unused vontar_x4_stripes(void)
+ }
+ 
+ #ifdef CONFIG_SC2_INITCALL_TRACE
+-void sc2_band(unsigned int row, unsigned short col);
+-
+ /*
+- * Register read ladder: slot i gets a white band before the read of addrs[i]
+- * and a green one after it. A slot that stays white is the read that hangs.
++ * Register read probe: each address is read with the abort handler told to
++ * skip a faulting load; the result is printed as text ("ADDR OK VALUE" or "ADDR ABRT").
+  */
++int sc2_probe_read(unsigned long addr, unsigned int *val);
++
+ static void vontar_x4_read_ladder(void)
+ {
+ 	static const unsigned long addrs[] = {
++		0xfe07a000,		/* UART (vendor console): must work */
+ 		0xff63c000,		/* HHI (clock gates) */
+ 		0xff638000,		/* DMC */
+ 		0xff900000,		/* VPU "base" window start */
+@@ -225,18 +226,30 @@ static void vontar_x4_read_ladder(void)
+ 		0xff907484,		/* VPU: VPP_POSTBLEND_H_SIZE (0x1d21) */
+ 		0xff000000,		/* codec_io "vcbus" start */
+ 		0xff006840,		/* same offset in that window */
+-		0xfe000000,		/* vpu node, first window */
++		0xfe000000,		/* clkctrl */
+ 		0xfe00c000,		/* vpu node, second window */
++		0xfe440000,		/* rng (control) */
++		0xfe010288,		/* rtc */
+ 	};
+-	unsigned int i;
+-	volatile unsigned int v;
++	unsigned int i, k, val;
++	char buf[40];
+ 
+ 	for (i = 0; i < ARRAY_SIZE(addrs); i++) {
+-		sc2_band(800 + i * 6, 0xffff);
+-		v = readl(addrs[i]);
+-		sc2_band(800 + i * 6, 0x07e0);
++		int bad = sc2_probe_read(addrs[i], &val);
++
++		for (k = 0; k < 8; k++)
++			buf[k] = "0123456789ABCDEF"[(addrs[i] >> (28 - 4 * k)) & 0xf];
++		buf[8] = ' ';
++		if (bad) {
++			buf[9] = 'A'; buf[10] = 'B'; buf[11] = 'R'; buf[12] = 'T'; buf[13] = 0;
++		} else {
++			buf[9] = 'O'; buf[10] = 'K'; buf[11] = ' ';
++			for (k = 0; k < 8; k++)
++				buf[12 + k] = "0123456789ABCDEF"[(val >> (28 - 4 * k)) & 0xf];
++			buf[20] = 0;
++		}
++		sc2_text(8, 700 + i * 20, 1, buf, 0xffff, 0x0000, 400, 3840);
+ 	}
+-	(void)v;
+ }
+ #endif
+ 
+-- 
+2.54.0 (Apple Git-157)
+

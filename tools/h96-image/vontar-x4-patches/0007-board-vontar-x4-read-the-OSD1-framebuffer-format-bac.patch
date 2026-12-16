@@ -1,0 +1,144 @@
+From 1b4d34f1e4336ecf2d680cd2fda7aba5eb8a943c Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Fri, 11 Dec 2026 12:34:56 +0400
+Subject: [PATCH] board: vontar-x4: read the OSD1 framebuffer format back from
+ the VPU
+
+The vendor environment and DT disagree on the framebuffer format. Read
+the block mode, colour matrix and size from VIU_OSD1_BLK0_CFG_W0..W2 at
+board_init and patch the simple-framebuffer node before video probes.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/dts/meson-sc2-vontar-x4.dts |  6 +-
+ board/amlogic/vontar-x4/vontar-x4.c  | 92 ++++++++++++++++++++++++++++
+ 2 files changed, 95 insertions(+), 3 deletions(-)
+
+diff --git a/arch/arm/dts/meson-sc2-vontar-x4.dts b/arch/arm/dts/meson-sc2-vontar-x4.dts
+index 82bd435e..4d9e665b 100644
+--- a/arch/arm/dts/meson-sc2-vontar-x4.dts
++++ b/arch/arm/dts/meson-sc2-vontar-x4.dts
+@@ -27,11 +27,11 @@
+ 
+ 		framebuffer0: framebuffer@300000 {
+ 			compatible = "simple-framebuffer";
+-			reg = <0x0 0x00300000 0x0 0x3f4800>;
++			reg = <0x0 0x00300000 0x0 0x7e9000>;
+ 			width = <1920>;
+ 			height = <1080>;
+-			stride = <3840>;
+-			format = "r5g6b5";
++			stride = <7680>;
++			format = "a8r8g8b8";
+ 		};
+ 	};
+ 
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index fae6902f..322d248e 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -1,9 +1,101 @@
+ // SPDX-License-Identifier: GPL-2.0+
+ /*
+  * Vontar X4 (Amlogic S905X4 / SC2) chain-loaded U-Boot board file.
++ *
++ * The vendor U-Boot has already configured OSD1 to scan out its framebuffer.
++ * Read the pixel format and size back from the OSD registers and patch the
++ * simple-framebuffer node accordingly, so the console matches the hardware
++ * regardless of what the vendor environment claims.
+  */
+ 
++#include <dm.h>
++#include <env.h>
+ #include <init.h>
++#include <log.h>
++#include <asm/global_data.h>
++#include <asm/io.h>
++#include <linux/libfdt.h>
++
++DECLARE_GLOBAL_DATA_PTR;
++
++/* VPU register window; registers are indexed in 32-bit words */
++#define VPU_BASE		0xff900000UL
++#define VPU_REG(r)		(VPU_BASE + ((r) << 2))
++
++#define VIU_OSD1_CTRL_STAT	0x1a10
++#define VIU_OSD1_BLK0_CFG_W0	0x1a1b
++#define VIU_OSD1_BLK0_CFG_W1	0x1a1c
++#define VIU_OSD1_BLK0_CFG_W2	0x1a1d
++
++/* W0: block mode in bits 11:8, colour matrix in bits 5:2 */
++#define OSD_BLKMODE_16		4
++#define OSD_BLKMODE_24		7
++#define OSD_BLKMODE_32		5
++
++static const char *osd_format(u32 blkmode, u32 colormat, u32 *bytes)
++{
++	switch (blkmode) {
++	case OSD_BLKMODE_16:
++		*bytes = 2;
++		return colormat == 4 ? "r5g6b5" : NULL;
++	case OSD_BLKMODE_32:
++		*bytes = 4;
++		if (colormat == 1)
++			return "x8r8g8b8";
++		if (colormat == 2)
++			return "x8b8g8r8";
++		return NULL;
++	default:
++		return NULL;
++	}
++}
++
++static void vontar_x4_fix_framebuffer(void)
++{
++	void *fdt = (void *)gd->fdt_blob;
++	u32 ctrl, w0, w1, w2, blkmode, colormat, width, height, bytes = 0;
++	const char *format;
++	int node;
++
++	ctrl = readl(VPU_REG(VIU_OSD1_CTRL_STAT));
++	w0 = readl(VPU_REG(VIU_OSD1_BLK0_CFG_W0));
++	w1 = readl(VPU_REG(VIU_OSD1_BLK0_CFG_W1));
++	w2 = readl(VPU_REG(VIU_OSD1_BLK0_CFG_W2));
++
++	blkmode = (w0 >> 8) & 0xf;
++	colormat = (w0 >> 2) & 0xf;
++	width = ((w1 >> 16) & 0x1fff) - (w1 & 0x1fff) + 1;
++	height = ((w2 >> 16) & 0x1fff) - (w2 & 0x1fff) + 1;
++
++	printf("OSD1: ctrl %08x w0 %08x w1 %08x w2 %08x -> mode %u mat %u %ux%u\n",
++	       ctrl, w0, w1, w2, blkmode, colormat, width, height);
++
++	format = osd_format(blkmode, colormat, &bytes);
++	if (!format || width < 64 || width > 4096 || height < 64 ||
++	    height > 4096) {
++		printf("OSD1: unrecognised, keeping DT framebuffer settings\n");
++		return;
++	}
++
++	node = fdt_path_offset(fdt, "/chosen/framebuffer@300000");
++	if (node < 0)
++		return;
++
++	fdt_setprop_u32(fdt, node, "width", width);
++	fdt_setprop_u32(fdt, node, "height", height);
++	fdt_setprop_u32(fdt, node, "stride", width * bytes);
++	fdt_setprop_string(fdt, node, "format", format);
++
++	printf("OSD1: framebuffer %ux%u %s stride %u\n", width, height, format,
++	       width * bytes);
++}
++
++int board_init(void)
++{
++	vontar_x4_fix_framebuffer();
++
++	return 0;
++}
+ 
+ int misc_init_r(void)
+ {
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,4 +1,4 @@
-From 07182ab2bcd26382f2b2a61d8a25471211052be7 Mon Sep 17 00:00:00 2001
+From 9171324f9490fe84265ca6d375d2209fe9ee8ef5 Mon Sep 17 00:00:00 2001
 From: Ivan Belokobylskiy <belokobylskij@gmail.com>
 Date: Tue, 1 Dec 2026 22:19:55 +0400
 Subject: [PATCH] Disable malloc clear for RK3318 handoff

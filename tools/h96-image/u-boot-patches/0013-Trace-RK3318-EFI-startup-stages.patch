@@ -1,4 +1,4 @@
-From 695cba51b7e22a137e406e8fa22b1f6a2f790145 Mon Sep 17 00:00:00 2001
+From 665cd015ba80f112d79afdc9a6056d7ce013af53 Mon Sep 17 00:00:00 2001
 From: Ivan Belokobylskiy <belokobylskij@gmail.com>
 Date: Tue, 1 Dec 2026 21:44:14 +0400
 Subject: [PATCH] Trace RK3318 EFI startup stages
@@ -9,10 +9,10 @@ Subject: [PATCH] Trace RK3318 EFI startup stages
  2 files changed, 57 insertions(+)
 
 diff --git a/common/board_r.c b/common/board_r.c
-index 972b9116..e7372bae 100644
+index 8ba42bf1..1e7e42d6 100644
 --- a/common/board_r.c
 +++ b/common/board_r.c
-@@ -669,11 +669,20 @@ static void initcall_run_r(void)
+@@ -663,11 +663,20 @@ static void initcall_run_r(void)
  	INITCALL(serial_initialize);
  	INITCALL(initr_announce);
  	INITCALL(dm_announce);
@@ -33,7 +33,7 @@ index 972b9116..e7372bae 100644
  #if CONFIG_IS_ENABLED(BOARD_EARLY_INIT_R)
  	INITCALL(board_early_init_r);
  #endif
-@@ -691,8 +700,14 @@ static void initcall_run_r(void)
+@@ -685,8 +694,14 @@ static void initcall_run_r(void)
  #endif
  #if CONFIG_IS_ENABLED(ARCH_EARLY_INIT_R)
  	INITCALL(arch_early_init_r);
@@ -48,7 +48,7 @@ index 972b9116..e7372bae 100644
  #if CONFIG_IS_ENABLED(MTD_NOR_FLASH)
  	INITCALL(initr_flash);
  #endif
-@@ -702,7 +717,13 @@ static void initcall_run_r(void)
+@@ -696,7 +711,13 @@ static void initcall_run_r(void)
  	INITCALL(cpu_init_r);
  #endif
  #if CONFIG_IS_ENABLED(EFI_LOADER)
@@ -62,7 +62,7 @@ index 972b9116..e7372bae 100644
  #endif
  #if CONFIG_IS_ENABLED(CMD_NAND)
  	INITCALL(initr_nand);
-@@ -711,15 +732,27 @@ static void initcall_run_r(void)
+@@ -705,15 +726,27 @@ static void initcall_run_r(void)
  	INITCALL(initr_onenand);
  #endif
  #if CONFIG_IS_ENABLED(MMC)
@@ -90,7 +90,7 @@ index 972b9116..e7372bae 100644
  #if CONFIG_IS_ENABLED(SYS_MALLOC_BOOTPARAMS)
  	INITCALL(initr_malloc_bootparams);
  #endif
-@@ -740,8 +773,14 @@ static void initcall_run_r(void)
+@@ -734,8 +767,14 @@ static void initcall_run_r(void)
  	INITCALL(jumptable_init);
  #if CONFIG_IS_ENABLED(API)
  	INITCALL(api_init);
@@ -106,7 +106,7 @@ index 972b9116..e7372bae 100644
  	INITCALL(console_announce_r);
  	INITCALL(show_board_info);
 diff --git a/lib/efi_loader/efi_setup.c b/lib/efi_loader/efi_setup.c
-index f06cf49e..49feb969 100644
+index f302bb62..c815ef0a 100644
 --- a/lib/efi_loader/efi_setup.c
 +++ b/lib/efi_loader/efi_setup.c
 @@ -192,18 +192,36 @@ int efi_init_early(void)

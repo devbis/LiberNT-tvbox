@@ -1,0 +1,84 @@
+From 5ee9d558532f3f7b3b272feb41da44df524c3729 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 12 Dec 2026 00:22:07 +0400
+Subject: [PATCH] board: vontar-x4: bootefi needs an explicit size for an
+ externally loaded image; record console output and paint it with x4log
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ board/amlogic/vontar-x4/vontar-x4.c | 34 +++++++++++++++++++++++++++++
+ configs/vontar_x4_defconfig         |  5 ++++-
+ 2 files changed, 38 insertions(+), 1 deletion(-)
+
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index 06fc5e26..1ba5bd3e 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -15,6 +15,7 @@
+ #include <asm/global_data.h>
+ #include <asm/io.h>
+ #include <command.h>
++#include <console.h>
+ #include <video.h>
+ #include <cpu_func.h>
+ #include <linux/libfdt.h>
+@@ -363,3 +364,36 @@ static int do_x4mark(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv
+ }
+ 
+ U_BOOT_CMD(x4mark, 3, 0, do_x4mark, "record and redraw bring-up stage bands", "<stage 0..63> <rgb565>");
++
++/*
++ * x4rec starts recording console output; x4log prints what was recorded as text
++ * straight into the framebuffer (right of the stage bands), bypassing the video
++ * console. For reading error messages on a board without a serial console.
++ */
++static int do_x4rec(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
++{
++	return console_record_reset_enable() ? CMD_RET_FAILURE : 0;
++}
++
++U_BOOT_CMD(x4rec, 1, 0, do_x4rec, "start recording console output", "");
++
++#ifdef CONFIG_SC2_INITCALL_TRACE
++static int do_x4log(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
++{
++	char line[200];
++	unsigned int y = 8, guard;
++
++	for (guard = 0; guard < 120 && y < 1060 && console_record_avail() > 0; guard++) {
++		if (console_record_readline(line, sizeof(line) - 1) < 0)
++			break;
++		line[sizeof(line) - 1] = 0;
++		sc2_text(240, y, 1, line, 0xffff, 0x0000, 1500, 3840);
++		y += 18;
++	}
++	video_sync_all();
++
++	return 0;
++}
++
++U_BOOT_CMD(x4log, 1, 0, do_x4log, "paint recorded console output onto the framebuffer", "");
++#endif
+diff --git a/configs/vontar_x4_defconfig b/configs/vontar_x4_defconfig
+index c29c39bf..920a0395 100644
+--- a/configs/vontar_x4_defconfig
++++ b/configs/vontar_x4_defconfig
+@@ -21,7 +21,7 @@ CONFIG_REMAKE_ELF=y
+ CONFIG_FIT=y
+ CONFIG_SYS_MAXARGS=32
+ CONFIG_BOOTDELAY=0
+-CONFIG_BOOTCOMMAND="x4mark 40 0xf800; setenv stdout serial,vidconsole; setenv stderr serial,vidconsole; x4mark 41 0x07e0; echo LiberNT X4 U-Boot; x4mark 42 0x001f; mmc list; x4mark 43 0xffe0; for i in 0 1 2; do echo == mmc $i; mmc dev $i; mmc info; mmc part; x4mark 44 0x07ff; done; x4mark 45 0xf81f; sleep 3; x4mark 46 0xffff; if bootefi 0x20000000 ${fdtcontroladdr}; then x4mark 47 0x07e0; else x4mark 48 0xf800; fi; while true; do sleep 1; done"
++CONFIG_BOOTCOMMAND="x4rec; x4mark 40 0xf800; echo LiberNT X4 U-Boot; mmc list; for i in 0 1 2; do echo == mmc $i; mmc dev $i; mmc info; mmc part; done; x4mark 45 0xf81f; x4mark 46 0xffff; if bootefi 0x20000000:126a00 ${fdtcontroladdr}; then x4mark 47 0x07e0; else x4mark 48 0xf800; fi; x4log; while true; do sleep 1; done"
+ # CONFIG_DISPLAY_CPUINFO is not set
+ # CONFIG_DISPLAY_BOARDINFO is not set
+ CONFIG_SYS_PROMPT="x4 # "
+@@ -60,3 +60,6 @@ CONFIG_EFI_PARTITION=y
+ CONFIG_DOS_PARTITION=y
+ CONFIG_PARTITION_UUIDS=y
+ CONFIG_CMD_PART=y
++CONFIG_CONSOLE_RECORD=y
++# CONFIG_CONSOLE_RECORD_INIT_F is not set
++CONFIG_CONSOLE_RECORD_OUT_SIZE=0x10000
+-- 
+2.54.0 (Apple Git-157)
+

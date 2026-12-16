@@ -1,0 +1,205 @@
+From a8351df1376e9b169a3adb53d45e26194c830808 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 12 Dec 2026 12:24:18 +0400
+Subject: [PATCH] board: vontar-x4: stop before the boot manager (efiboot on
+ demand), USB keyboard, Ethernet probe diagnostics; drop the USB debug trace
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ board/amlogic/vontar-x4/vontar-x4.c   | 14 ++++++++++++++
+ board/amlogic/vontar-x4/vontar-x4.env |  3 +++
+ common/usb.c                          |  3 +--
+ common/usb_hub.c                      |  1 -
+ common/usb_storage.c                  |  1 -
+ configs/vontar_x4_defconfig           |  4 +++-
+ drivers/net/designware.c              |  1 +
+ drivers/net/dwmac_meson8b.c           |  1 +
+ drivers/usb/host/xhci-dwc3.c          |  1 -
+ drivers/usb/host/xhci-ring.c          | 18 ------------------
+ drivers/usb/host/xhci.c               |  1 -
+ 11 files changed, 23 insertions(+), 25 deletions(-)
+
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index 56ae570a..4cac693a 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -581,3 +581,17 @@ static int do_x4usbphy(struct cmd_tbl *cmdtp, int flag, int argc, char *const ar
+ }
+ 
+ U_BOOT_CMD(x4usbphy, 1, 0, do_x4usbphy, "initialise the SC2 USB2 PHYs", "");
++
++/* x4eth: probe the first Ethernet device and report; fails (non-zero) if there is none. */
++static int do_x4eth(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
++{
++	struct udevice *dev;
++	int ret;
++
++	ret = uclass_first_device_err(UCLASS_ETH, &dev);
++	printf("eth probe: ret=%d dev=%s\n", ret, ret ? "-" : dev->name);
++
++	return ret ? CMD_RET_FAILURE : 0;
++}
++
++U_BOOT_CMD(x4eth, 1, 0, do_x4eth, "probe the Ethernet device and report", "");
+diff --git a/board/amlogic/vontar-x4/vontar-x4.env b/board/amlogic/vontar-x4/vontar-x4.env
+index cbd0d242..594a09e1 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.env
++++ b/board/amlogic/vontar-x4/vontar-x4.env
+@@ -6,3 +6,6 @@ stderr=serial,vidconsole
+ /* USB experiments, run from the UART during the autoboot delay: "run usbtest" / "run usbboot" */
+ usbtest=x4usbphy; usb start; usb tree; fatls usb 0:1
+ usbboot=x4usbphy; usb start; fatload usb 0:1 0x20000000 EFI/BOOT/BOOTAA64.EFI && fatload usb 0:1 0x1e000000 dtb/amlogic/vontar-x4.dtb && fdt addr 0x1e000000 && fdt resize 0x10000 && bootefi 0x20000000 0x1e000000
++
++/* Start the boot manager from the RAM-mapped ESP (esp.img preloaded at 0x30000000): "run efiboot" */
++efiboot=blkmap create esp; blkmap map esp 0 0x8000 mem 0x30000000; blkmap get esp dev esp_dev; fatload blkmap ${esp_dev} 0x20000000 EFI/BOOT/BOOTAA64.EFI && fatload blkmap ${esp_dev} 0x1e000000 dtb/amlogic/vontar-x4.dtb && fdt addr 0x1e000000 && fdt resize 0x10000 && bootefi 0x20000000 0x1e000000
+diff --git a/common/usb.c b/common/usb.c
+index 40dbfc01..6a4ad346 100644
+--- a/common/usb.c
++++ b/common/usb.c
+@@ -25,7 +25,6 @@
+  *
+  * For each transfer (except "Interrupt") we wait for completion.
+  */
+-#define DEBUG /* TEMP: USB bring-up trace */
+ #include <command.h>
+ #include <dm.h>
+ #include <dm/device_compat.h>
+@@ -93,7 +92,7 @@ int usb_init(void)
+ 		 */
+ 		controllers_initialized++;
+ 		start_index = dev_index;
+-		printf("scanning bus %d for devices...\n", i);
++		printf("scanning bus %d for devices... ", i);
+ 		ret = usb_alloc_new_device(ctrl, &dev);
+ 		if (ret)
+ 			break;
+diff --git a/common/usb_hub.c b/common/usb_hub.c
+index efe0927b..6a4bcec0 100644
+--- a/common/usb_hub.c
++++ b/common/usb_hub.c
+@@ -21,7 +21,6 @@
+  * Probes device for being a hub and configurate it
+  */
+ 
+-#define DEBUG /* TEMP: USB bring-up trace */
+ #include <command.h>
+ #include <dm.h>
+ #include <env.h>
+diff --git a/common/usb_storage.c b/common/usb_storage.c
+index 077b48e3..ac331f1c 100644
+--- a/common/usb_storage.c
++++ b/common/usb_storage.c
+@@ -31,7 +31,6 @@
+  * only been tested with USB memory sticks.
+  */
+ 
+-#define DEBUG /* TEMP: USB bulk bring-up trace */
+ #include <blk.h>
+ #include <bootdev.h>
+ #include <command.h>
+diff --git a/configs/vontar_x4_defconfig b/configs/vontar_x4_defconfig
+index c396e00a..d302ffe7 100644
+--- a/configs/vontar_x4_defconfig
++++ b/configs/vontar_x4_defconfig
+@@ -21,7 +21,7 @@ CONFIG_REMAKE_ELF=y
+ CONFIG_FIT=y
+ CONFIG_SYS_MAXARGS=32
+ CONFIG_BOOTDELAY=3
+-CONFIG_BOOTCOMMAND="version; rng 10; blkmap create esp; blkmap map esp 0 0x8000 mem 0x30000000; blkmap get esp dev esp_dev; fatload blkmap ${esp_dev} 0x20000000 EFI/BOOT/BOOTAA64.EFI && fatload blkmap ${esp_dev} 0x1e000000 dtb/amlogic/vontar-x4.dtb && fdt addr 0x1e000000 && fdt resize 0x10000 && echo starting EFI application from the preloaded ESP && bootefi 0x20000000 0x1e000000; echo ESP boot failed, starting the preloaded EFI image; bootefi 0x20000000:126a00 ${fdtcontroladdr}; echo EFI start failed; while true; do sleep 1; done"
++CONFIG_BOOTCOMMAND="version; rng 10; x4usbphy; usb start; setenv stdin serial,usbkbd; usb tree; x4rd fdc00020 1; x4rd fe024000 2; if x4eth; then dhcp; fi; echo; echo Initialisation finished. The boot manager is NOT started.; echo Run efiboot from the UART to start it.; while true; do sleep 1; done"
+ # CONFIG_DISPLAY_CPUINFO is not set
+ # CONFIG_DISPLAY_BOARDINFO is not set
+ CONFIG_SYS_PROMPT="x4 # "
+@@ -78,3 +78,5 @@ CONFIG_CMD_RNG=y
+ CONFIG_PHYLIB=y
+ CONFIG_BLKMAP=y
+ CONFIG_CMD_BLKMAP=y
++CONFIG_USB_KEYBOARD=y
++CONFIG_USB_KEYBOARD_FN_KEYS=y
+diff --git a/drivers/net/designware.c b/drivers/net/designware.c
+index 6ed9c6d5..45964ce0 100644
+--- a/drivers/net/designware.c
++++ b/drivers/net/designware.c
+@@ -8,6 +8,7 @@
+  * Designware ethernet IP driver for U-Boot
+  */
+ 
++#define DEBUG /* TEMP: Ethernet bring-up trace */
+ #include <clk.h>
+ #include <cpu_func.h>
+ #include <dm.h>
+diff --git a/drivers/net/dwmac_meson8b.c b/drivers/net/dwmac_meson8b.c
+index fde4aabb..36681b9e 100644
+--- a/drivers/net/dwmac_meson8b.c
++++ b/drivers/net/dwmac_meson8b.c
+@@ -3,6 +3,7 @@
+  * Copyright (C) 2021 BayLibre, SAS
+  */
+ 
++#define DEBUG /* TEMP: Ethernet bring-up trace */
+ #include <asm/io.h>
+ #include <dm.h>
+ #include <phy.h>
+diff --git a/drivers/usb/host/xhci-dwc3.c b/drivers/usb/host/xhci-dwc3.c
+index 6c7f4737..827e859e 100644
+--- a/drivers/usb/host/xhci-dwc3.c
++++ b/drivers/usb/host/xhci-dwc3.c
+@@ -7,7 +7,6 @@
+  * Author: Ramneek Mehresh<ramneek.mehresh@freescale.com>
+  */
+ 
+-#define DEBUG /* TEMP: USB bring-up trace */
+ #include <clk.h>
+ #include <dm.h>
+ #include <generic-phy.h>
+diff --git a/drivers/usb/host/xhci-ring.c b/drivers/usb/host/xhci-ring.c
+index 3362575a..6f5c4ec9 100644
+--- a/drivers/usb/host/xhci-ring.c
++++ b/drivers/usb/host/xhci-ring.c
+@@ -13,7 +13,6 @@
+  *	    Vikas Sajjan <vikas.sajjan@samsung.com>
+  */
+ 
+-#define DEBUG /* TEMP: USB bulk bring-up trace */
+ #include <cpu_func.h>
+ #include <log.h>
+ #include <asm/byteorder.h>
+@@ -825,23 +824,6 @@ again:
+ 	BUG_ON(TRB_TO_EP_INDEX(field) != ep_index);
+ 
+ 	record_transfer_result(udev, event, available_length);
+-	{
+-		/* TEMP bring-up trace: show every bulk result, freeze on the first bad one */
+-		int comp = GET_COMP_CODE(le32_to_cpu(event->trans_event.transfer_len));
+-		unsigned char *b = buffer;
+-		int i;
+-
+-		printf("BULK ep=%d %s len=%d comp=%d act=%d buf=",
+-		       ep_index, (pipe & USB_DIR_IN) ? "IN" : "OUT", length, comp, udev->act_len);
+-		for (i = 0; i < length && i < 16; i++)
+-			printf("%02x", b[i]);
+-		printf("\n");
+-		if (comp != COMP_SUCCESS && comp != COMP_SHORT_TX) {
+-			printf("BULK FAILED comp=%d, halting here\n", comp);
+-			for (;;)
+-				;
+-		}
+-	}
+ 	xhci_acknowledge_event(ctrl);
+ 	xhci_inval_cache((uintptr_t)buffer, length);
+ 	xhci_dma_unmap(ctrl, buf_64, length);
+diff --git a/drivers/usb/host/xhci.c b/drivers/usb/host/xhci.c
+index 09e4ec23..c3986dac 100644
+--- a/drivers/usb/host/xhci.c
++++ b/drivers/usb/host/xhci.c
+@@ -19,7 +19,6 @@
+  * The quirk devices support hasn't been given yet.
+  */
+ 
+-#define DEBUG /* TEMP: USB bring-up trace */
+ #include <cpu_func.h>
+ #include <dm.h>
+ #include <dm/device_compat.h>
+-- 
+2.54.0 (Apple Git-157)
+

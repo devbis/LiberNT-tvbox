@@ -1,0 +1,38 @@
+From 16506814117aad4b80988d11eeff6c015da0fa23 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Fri, 11 Dec 2026 23:05:39 +0400
+Subject: [PATCH] bring-up: drop the register read ladder (0xff... aborts from
+ this state)
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ board/amlogic/vontar-x4/vontar-x4.c | 6 ++----
+ 1 file changed, 2 insertions(+), 4 deletions(-)
+
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index 88d0be19..2afa20b2 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -215,7 +215,7 @@ static void __maybe_unused vontar_x4_stripes(void)
+  */
+ int sc2_probe_read(unsigned long addr, unsigned int *val);
+ 
+-static void vontar_x4_read_ladder(void)
++static void __maybe_unused vontar_x4_read_ladder(void)
+ {
+ 	static const unsigned long addrs[] = {
+ 		0xfe07a000,		/* UART (vendor console): must work */
+@@ -255,9 +255,7 @@ static void vontar_x4_read_ladder(void)
+ 
+ int board_early_init_f(void)
+ {
+-#ifdef CONFIG_SC2_INITCALL_TRACE
+-	vontar_x4_read_ladder();
+-#endif
++	/* vontar_x4_read_ladder(): results recorded; 0xff... registers abort from here */
+ 	vontar_x4_marks();
+ 	vontar_x4_mark(0, 0xf800);	/* red: early init, pre-relocation */
+ 	/* vontar_x4_show_regs(): reading the VPU registers aborts/hangs here */
+-- 
+2.54.0 (Apple Git-157)
+

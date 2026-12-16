@@ -1,7 +1,7 @@
-From 83fe6e6de4edd88057ffad74eedb8029ff013a8f Mon Sep 17 00:00:00 2001
+From 9a3c201dd1d34f49ef882a57db1a6989fe907538 Mon Sep 17 00:00:00 2001
 From: Ivan Belokobylskiy <belokobylskij@gmail.com>
 Date: Tue, 1 Dec 2026 22:35:10 +0400
-Subject: [PATCH] [U-Boot] Set RK3318 UART baudrate to 115200
+Subject: [PATCH] Set RK3318 UART baudrate to 115200
 
 Problem: The OS loader selects 115200 from the SPCR, while chain U-Boot used 1500000, garbling serial output at kernel handoff.
 

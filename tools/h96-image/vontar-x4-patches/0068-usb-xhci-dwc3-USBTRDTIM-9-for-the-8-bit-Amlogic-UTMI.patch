@@ -1,0 +1,126 @@
+From e68d2c18f66fb58cab5366b17d9313ae3d89fcf9 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 12 Dec 2026 12:57:46 +0400
+Subject: [PATCH] usb: xhci-dwc3: USBTRDTIM=9 for the 8-bit Amlogic UTMI;
+ board: x4eth lists/probes every bound ETH device; limited bulk trace
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ board/amlogic/vontar-x4/vontar-x4.c | 23 ++++++++++++++++++-----
+ configs/vontar_x4_defconfig         |  2 +-
+ drivers/usb/host/xhci-dwc3.c        |  3 +++
+ drivers/usb/host/xhci-ring.c        | 21 +++++++++++++--------
+ 4 files changed, 35 insertions(+), 14 deletions(-)
+
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index 05de7697..3b01c1d6 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -9,6 +9,7 @@
+  */
+ 
+ #include <dm.h>
++#include <dm/device-internal.h>
+ #include <dm/uclass.h>
+ #include <env.h>
+ #include <event.h>
+@@ -582,16 +583,28 @@ static int do_x4usbphy(struct cmd_tbl *cmdtp, int flag, int argc, char *const ar
+ 
+ U_BOOT_CMD(x4usbphy, 1, 0, do_x4usbphy, "initialise the SC2 USB2 PHYs", "");
+ 
+-/* x4eth: probe the first Ethernet device and report; fails (non-zero) if there is none. */
++/* x4eth: list the bound Ethernet devices, probing each; fails if there is none or a probe fails. */
+ static int do_x4eth(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
+ {
+ 	struct udevice *dev;
+-	int ret;
++	struct uclass *uc;
++	int ret, n = 0, bad = 0;
+ 
+-	ret = uclass_first_device_err(UCLASS_ETH, &dev);
+-	printf("eth probe: ret=%d dev=%s\n", ret, ret ? "-" : dev->name);
++	ret = uclass_get(UCLASS_ETH, &uc);
++	if (ret) {
++		printf("eth: no ETH uclass (%d)\n", ret);
++		return CMD_RET_FAILURE;
++	}
++	uclass_foreach_dev(dev, uc) {
++		ret = device_probe(dev);
++		printf("eth: %s driver=%s probe=%d\n", dev->name, dev->driver->name, ret);
++		n++;
++		bad |= ret != 0;
++	}
++	if (!n)
++		printf("eth: no Ethernet device is bound\n");
+ 
+-	return ret ? CMD_RET_FAILURE : 0;
++	return (!n || bad) ? CMD_RET_FAILURE : 0;
+ }
+ 
+ U_BOOT_CMD(x4eth, 1, 0, do_x4eth, "probe the Ethernet device and report", "");
+diff --git a/configs/vontar_x4_defconfig b/configs/vontar_x4_defconfig
+index be88c37d..9baa58e7 100644
+--- a/configs/vontar_x4_defconfig
++++ b/configs/vontar_x4_defconfig
+@@ -21,7 +21,7 @@ CONFIG_REMAKE_ELF=y
+ CONFIG_FIT=y
+ CONFIG_SYS_MAXARGS=32
+ CONFIG_BOOTDELAY=3
+-CONFIG_BOOTCOMMAND="version; x4rng; rng 8; x4rd fdc00020 1; x4rd fe024000 2; x4eth; x4usbphy; usb start; setenv stdin serial,usbkbd; usb tree; echo; echo Initialisation finished. The boot manager is NOT started.; echo Run efiboot from the UART to start it.; while true; do sleep 1; done"
++CONFIG_BOOTCOMMAND="version; x4rng; rng 0 8; x4rd fdc00020 1; x4eth; x4usbphy; x4rd fde0c200 3; x4rd fde0c630 1; usb start; setenv stdin serial,usbkbd; usb tree; usb part 0; x4rd fde0c200 3; echo; echo Initialisation finished. The boot manager is NOT started.; echo Run efiboot from the UART to start it.; while true; do sleep 1; done"
+ # CONFIG_DISPLAY_CPUINFO is not set
+ # CONFIG_DISPLAY_BOARDINFO is not set
+ CONFIG_SYS_PROMPT="x4 # "
+diff --git a/drivers/usb/host/xhci-dwc3.c b/drivers/usb/host/xhci-dwc3.c
+index 827e859e..dbe06abd 100644
+--- a/drivers/usb/host/xhci-dwc3.c
++++ b/drivers/usb/host/xhci-dwc3.c
+@@ -228,6 +228,9 @@ static int xhci_dwc3_probe(struct udevice *dev)
+ 			reg &= ~(DWC3_GUSB2PHYCFG_PHYSOFTRST |
+ 				 DWC3_GUSB2PHYCFG_SUSPHY |
+ 				 DWC3_GUSB2PHYCFG_PHYIF);
++			/* 8-bit UTMI: turnaround time must be 9 (the reset value is for 16-bit) */
++			reg &= ~DWC3_GUSB2PHYCFG_USBTRDTIM_MASK;
++			reg |= DWC3_GUSB2PHYCFG_USBTRDTIM_8BIT;
+ 			if (dev_read_bool(dev, "snps,dis_enblslpm_quirk"))
+ 				reg &= ~DWC3_GUSB2PHYCFG_ENBLSLPM;
+ 			if (dev_read_bool(dev, "snps,dis-u2-freeclk-exists-quirk"))
+diff --git a/drivers/usb/host/xhci-ring.c b/drivers/usb/host/xhci-ring.c
+index 14df41ba..a3d2113f 100644
+--- a/drivers/usb/host/xhci-ring.c
++++ b/drivers/usb/host/xhci-ring.c
+@@ -826,18 +826,23 @@ again:
+ 
+ 	record_transfer_result(udev, event, available_length);
+ 	{
+-		/* TEMP bring-up trace: show every bulk result, freeze on the first bad one */
++		/* TEMP bring-up trace: first transfers and every failure; freeze after 8 failures */
++		static int traced, failures;
+ 		int comp = GET_COMP_CODE(le32_to_cpu(event->trans_event.transfer_len));
+ 		unsigned char *b = buffer;
+ 		int i;
+ 
+-		printf("BULK ep=%d %s len=%d comp=%d act=%d buf=",
+-		       ep_index, (pipe & USB_DIR_IN) ? "IN" : "OUT", length, comp, udev->act_len);
+-		for (i = 0; i < length && i < 16; i++)
+-			printf("%02x", b[i]);
+-		printf("\n");
+-		if (comp != COMP_SUCCESS && comp != COMP_SHORT_TX) {
+-			printf("BULK FAILED comp=%d, halting here\n", comp);
++		if (traced < 24 || (comp != COMP_SUCCESS && comp != COMP_SHORT_TX)) {
++			traced++;
++			printf("BULK ep=%d %s len=%d comp=%d act=%d buf=",
++			       ep_index, (pipe & USB_DIR_IN) ? "IN" : "OUT", length, comp,
++			       udev->act_len);
++			for (i = 0; i < length && i < 16; i++)
++				printf("%02x", b[i]);
++			printf("\n");
++		}
++		if (comp != COMP_SUCCESS && comp != COMP_SHORT_TX && ++failures >= 8) {
++			printf("BULK FAILED %d times, last comp=%d, halting here\n", failures, comp);
+ 			for (;;)
+ 				;
+ 		}
+-- 
+2.54.0 (Apple Git-157)
+

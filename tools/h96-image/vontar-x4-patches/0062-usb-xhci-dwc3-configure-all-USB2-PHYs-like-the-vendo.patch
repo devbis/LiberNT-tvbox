@@ -1,0 +1,67 @@
+From 1c1f7309e2dc7f0fab0027e277afe7e1392e8b28 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 12 Dec 2026 11:14:23 +0400
+Subject: [PATCH] usb: xhci-dwc3: configure all USB2 PHYs like the vendor
+ (reset each, clear PHYIF/SUSPHY); amlogic,usb2-phy-ports
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/dts/meson-sc2-vontar-x4.dts |  1 +
+ drivers/usb/host/xhci-dwc3.c         | 29 ++++++++++++++++++++++++++++
+ 2 files changed, 30 insertions(+)
+
+diff --git a/arch/arm/dts/meson-sc2-vontar-x4.dts b/arch/arm/dts/meson-sc2-vontar-x4.dts
+index 4a159491..1c909e2a 100644
+--- a/arch/arm/dts/meson-sc2-vontar-x4.dts
++++ b/arch/arm/dts/meson-sc2-vontar-x4.dts
+@@ -275,6 +275,7 @@
+ 		reg = <0x0 0xfde00000 0x0 0x100000>;
+ 		dr_mode = "host";
+ 		maximum-speed = "high-speed";
++		amlogic,usb2-phy-ports = <2>;	/* two USB2 PHYs, see xhci-dwc3.c */
+ 		snps,dis-del-phy-power-chg-quirk;
+ 		snps,dis-u2-freeclk-exists-quirk;
+ 		snps,dis-u3-autosuspend-quirk;
+diff --git a/drivers/usb/host/xhci-dwc3.c b/drivers/usb/host/xhci-dwc3.c
+index a8a493dc..6c7f4737 100644
+--- a/drivers/usb/host/xhci-dwc3.c
++++ b/drivers/usb/host/xhci-dwc3.c
+@@ -208,6 +208,35 @@ static int xhci_dwc3_probe(struct udevice *dev)
+ 
+ 	writel(reg, &dwc3_reg->g_usb2phycfg[0]);
+ 
++	/*
++	 * Amlogic (SC2 and friends): the controller has several USB2 PHYs, each with
++	 * its own GUSB2PHYCFG. The vendor U-Boot resets every one of them and clears
++	 * PHYIF (the Amlogic UTMI interface is 8 bits wide: "otherwise the sof would
++	 * occur many errors") and SUSPHY. Without this a device on any port but the
++	 * first enumerates, then fails bulk transfers with STALL.
++	 */
++	{
++		u32 nports = dev_read_u32_default(dev, "amlogic,usb2-phy-ports", 0);
++		u32 i;
++
++		for (i = 1; i < nports; i++)
++			setbits_le32(&dwc3_reg->g_usb2phycfg[i],
++				     DWC3_GUSB2PHYCFG_PHYSOFTRST);
++		if (nports > 1)
++			mdelay(100);
++		for (i = 0; i < nports; i++) {
++			reg = readl(&dwc3_reg->g_usb2phycfg[i]);
++			reg &= ~(DWC3_GUSB2PHYCFG_PHYSOFTRST |
++				 DWC3_GUSB2PHYCFG_SUSPHY |
++				 DWC3_GUSB2PHYCFG_PHYIF);
++			if (dev_read_bool(dev, "snps,dis_enblslpm_quirk"))
++				reg &= ~DWC3_GUSB2PHYCFG_ENBLSLPM;
++			if (dev_read_bool(dev, "snps,dis-u2-freeclk-exists-quirk"))
++				reg &= ~DWC3_GUSB2PHYCFG_U2_FREECLK_EXISTS;
++			writel(reg, &dwc3_reg->g_usb2phycfg[i]);
++		}
++	}
++
+ 	dr_mode = usb_get_dr_mode(dev_ofnode(dev));
+ 	if (dr_mode == USB_DR_MODE_OTG &&
+ 	    dev_read_bool(dev, "usb-role-switch")) {
+-- 
+2.54.0 (Apple Git-157)
+

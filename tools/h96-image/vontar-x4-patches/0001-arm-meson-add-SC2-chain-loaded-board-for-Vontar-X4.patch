@@ -1,0 +1,326 @@
+From 4afa664916418ed1afe81e180240dc2fc1bd18ac Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Fri, 11 Dec 2026 00:58:22 +0400
+Subject: [PATCH] arm: meson: add SC2 chain-loaded board for Vontar X4
+
+Minimal control DT (UART, simple-framebuffer, PSCI), 4 GiB memory map and
+a defconfig whose bootcommand runs bootefi on an image preloaded by the
+vendor U-Boot.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/dts/Makefile                |  3 +-
+ arch/arm/dts/meson-sc2-vontar-x4.dts | 94 ++++++++++++++++++++++++++++
+ arch/arm/mach-meson/Kconfig          |  8 +++
+ arch/arm/mach-meson/Makefile         |  1 +
+ arch/arm/mach-meson/board-sc2.c      | 56 +++++++++++++++++
+ board/amlogic/vontar-x4/MAINTAINERS  |  5 ++
+ board/amlogic/vontar-x4/Makefile     |  3 +
+ board/amlogic/vontar-x4/vontar-x4.c  | 11 ++++
+ configs/vontar_x4_defconfig          | 41 ++++++++++++
+ 9 files changed, 221 insertions(+), 1 deletion(-)
+ create mode 100644 arch/arm/dts/meson-sc2-vontar-x4.dts
+ create mode 100644 arch/arm/mach-meson/board-sc2.c
+ create mode 100644 board/amlogic/vontar-x4/MAINTAINERS
+ create mode 100644 board/amlogic/vontar-x4/Makefile
+ create mode 100644 board/amlogic/vontar-x4/vontar-x4.c
+ create mode 100644 configs/vontar_x4_defconfig
+
+diff --git a/arch/arm/dts/Makefile b/arch/arm/dts/Makefile
+index 2b65cd91..229bc566 100644
+--- a/arch/arm/dts/Makefile
++++ b/arch/arm/dts/Makefile
+@@ -54,7 +54,8 @@ dtb-$(CONFIG_ARCH_S5P4418) += \
+ 	s5p4418-nanopi2.dtb
+ 
+ dtb-$(CONFIG_ARCH_MESON) += \
+-	meson-a1-ad401.dtb
++	meson-a1-ad401.dtb \
++	meson-sc2-vontar-x4.dtb
+ 
+ dtb-$(CONFIG_ARCH_TEGRA) += \
+ 	tegra20-acer-a500-picasso.dtb \
+diff --git a/arch/arm/dts/meson-sc2-vontar-x4.dts b/arch/arm/dts/meson-sc2-vontar-x4.dts
+new file mode 100644
+index 00000000..0d1ea2e5
+--- /dev/null
++++ b/arch/arm/dts/meson-sc2-vontar-x4.dts
+@@ -0,0 +1,94 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * Minimal control DT for the chain-loaded U-Boot on the Vontar X4
++ * (Amlogic S905X4 / SC2). Addresses come from the vendor Android DT.
++ */
++
++/dts-v1/;
++
++/ {
++	compatible = "vontar,x4", "amlogic,sc2";
++	model = "Vontar X4 (Amlogic S905X4)";
++	#address-cells = <2>;
++	#size-cells = <2>;
++	interrupt-parent = <&gic>;
++
++	aliases {
++		serial0 = &uart_ao_a;
++	};
++
++	chosen {
++		stdout-path = "serial0:921600n8";
++		#address-cells = <2>;
++		#size-cells = <2>;
++		ranges;
++
++		framebuffer0: framebuffer@300000 {
++			compatible = "simple-framebuffer";
++			reg = <0x0 0x00300000 0x0 0x3f4800>;
++			width = <1920>;
++			height = <1080>;
++			stride = <3840>;
++			format = "r5g6b5";
++		};
++	};
++
++	memory@0 {
++		device_type = "memory";
++		reg = <0x0 0x0 0x0 0xf0800000>;
++	};
++
++	psci {
++		compatible = "arm,psci-0.2";
++		method = "smc";
++	};
++
++	cpus {
++		#address-cells = <2>;
++		#size-cells = <0>;
++
++		cpu@0 {
++			device_type = "cpu";
++			compatible = "arm,cortex-a55";
++			reg = <0x0 0x0>;
++			enable-method = "psci";
++		};
++	};
++
++	gic: interrupt-controller@fff01000 {
++		compatible = "arm,gic-400";
++		#interrupt-cells = <3>;
++		#address-cells = <0>;
++		interrupt-controller;
++		reg = <0x0 0xfff01000 0x0 0x1000>,
++		      <0x0 0xfff02000 0x0 0x2000>;
++	};
++
++	timer {
++		compatible = "arm,armv8-timer";
++		interrupts = <1 13 0xff08>, <1 14 0xff08>,
++			     <1 11 0xff08>, <1 10 0xff08>;
++	};
++
++	xtal: xtal-clk {
++		compatible = "fixed-clock";
++		clock-frequency = <24000000>;
++		clock-output-names = "xtal";
++		#clock-cells = <0>;
++	};
++
++	soc {
++		compatible = "simple-bus";
++		#address-cells = <2>;
++		#size-cells = <2>;
++		ranges;
++
++		uart_ao_a: serial@fe07a000 {
++			compatible = "amlogic,meson-uart";
++			reg = <0x0 0xfe07a000 0x0 0x18>;
++			clocks = <&xtal>, <&xtal>, <&xtal>;
++			clock-names = "xtal", "pclk", "baud";
++			status = "okay";
++		};
++	};
++};
+diff --git a/arch/arm/mach-meson/Kconfig b/arch/arm/mach-meson/Kconfig
+index c687ef82..081eceb5 100644
+--- a/arch/arm/mach-meson/Kconfig
++++ b/arch/arm/mach-meson/Kconfig
+@@ -67,6 +67,13 @@ config MESON_A1
+ 	help
+ 	  Select this if your SoC is an A113L
+ 
++config MESON_SC2
++	bool "SC2"
++	select MESON64_COMMON
++	help
++	  Select this if your SoC is an S905X4 (SC2). This is a chain-loaded
++	  U-Boot that runs after the vendor U-Boot has brought up DRAM and BL31.
++
+ endchoice
+ 
+ config SYS_SOC
+@@ -86,6 +93,7 @@ config SYS_VENDOR
+ config SYS_BOARD
+ 	string "Board name"
+ 	default "ad401" if MESON_A1
++	default "vontar-x4" if MESON_SC2
+ 	default "p200" if MESON_GXBB
+ 	default "p212" if MESON_GXL
+ 	default "q200" if MESON_GXM
+diff --git a/arch/arm/mach-meson/Makefile b/arch/arm/mach-meson/Makefile
+index 08a24d4b..8eb68835 100644
+--- a/arch/arm/mach-meson/Makefile
++++ b/arch/arm/mach-meson/Makefile
+@@ -17,3 +17,4 @@ endif
+ obj-$(CONFIG_MESON_AXG) += board-axg.o
+ obj-$(CONFIG_MESON_G12A) += board-g12a.o
+ obj-$(CONFIG_MESON_A1) += board-a1.o
++obj-$(CONFIG_MESON_SC2) += board-sc2.o
+diff --git a/arch/arm/mach-meson/board-sc2.c b/arch/arm/mach-meson/board-sc2.c
+new file mode 100644
+index 00000000..91c28be4
+--- /dev/null
++++ b/arch/arm/mach-meson/board-sc2.c
+@@ -0,0 +1,56 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * Amlogic S905X4 (SC2) chain-loaded U-Boot.
++ *
++ * The vendor U-Boot has already initialised DRAM, BL31 and the display, so
++ * only the memory map is needed here. RAM size comes from the /memory node.
++ */
++
++#include <asm/armv8/mmu.h>
++#include <asm/io.h>
++#include <linux/compiler.h>
++#include <linux/errno.h>
++#include <linux/sizes.h>
++
++phys_size_t get_effective_memsize(void)
++{
++	return 0xf0800000UL;
++}
++
++void meson_init_reserved_memory(__maybe_unused void *fdt)
++{
++}
++
++int meson_get_boot_device(void)
++{
++	return -ENOSYS;
++}
++
++static struct mm_region sc2_mem_map[] = {
++	{
++		.virt = 0x00000000UL,
++		.phys = 0x00000000UL,
++		.size = 0xf0800000UL,
++		.attrs = PTE_BLOCK_MEMTYPE(MT_NORMAL) |
++			PTE_BLOCK_INNER_SHARE
++	}, {
++		.virt = 0xf0800000UL,
++		.phys = 0xf0800000UL,
++		.size = 0x0f800000UL,
++		.attrs = PTE_BLOCK_MEMTYPE(MT_DEVICE_NGNRNE) |
++			PTE_BLOCK_NON_SHARE |
++			PTE_BLOCK_PXN | PTE_BLOCK_UXN
++	}, {
++		.virt = 0xff000000UL,
++		.phys = 0xff000000UL,
++		.size = 0x01000000UL,
++		.attrs = PTE_BLOCK_MEMTYPE(MT_DEVICE_NGNRNE) |
++			PTE_BLOCK_NON_SHARE |
++			PTE_BLOCK_PXN | PTE_BLOCK_UXN
++	}, {
++		/* List terminator */
++		0,
++	}
++};
++
++struct mm_region *mem_map = sc2_mem_map;
+diff --git a/board/amlogic/vontar-x4/MAINTAINERS b/board/amlogic/vontar-x4/MAINTAINERS
+new file mode 100644
+index 00000000..bff3f79a
+--- /dev/null
++++ b/board/amlogic/vontar-x4/MAINTAINERS
+@@ -0,0 +1,5 @@
++VONTAR X4
++S:	Maintained
++F:	board/amlogic/vontar-x4/
++F:	configs/vontar_x4_defconfig
++F:	arch/arm/dts/meson-sc2-vontar-x4.dts
+diff --git a/board/amlogic/vontar-x4/Makefile b/board/amlogic/vontar-x4/Makefile
+new file mode 100644
+index 00000000..c8b67987
+--- /dev/null
++++ b/board/amlogic/vontar-x4/Makefile
+@@ -0,0 +1,3 @@
++# SPDX-License-Identifier: GPL-2.0+
++
++obj-y	:= vontar-x4.o
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+new file mode 100644
+index 00000000..fae6902f
+--- /dev/null
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -0,0 +1,11 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * Vontar X4 (Amlogic S905X4 / SC2) chain-loaded U-Boot board file.
++ */
++
++#include <init.h>
++
++int misc_init_r(void)
++{
++	return 0;
++}
+diff --git a/configs/vontar_x4_defconfig b/configs/vontar_x4_defconfig
+new file mode 100644
+index 00000000..81e632f7
+--- /dev/null
++++ b/configs/vontar_x4_defconfig
+@@ -0,0 +1,41 @@
++CONFIG_ARM=y
++CONFIG_ARCH_MESON=y
++CONFIG_TEXT_BASE=0x10000000
++CONFIG_NR_DRAM_BANKS=1
++CONFIG_HAS_CUSTOM_SYS_INIT_SP_ADDR=y
++CONFIG_CUSTOM_SYS_INIT_SP_ADDR=0x18000000
++CONFIG_ENV_SIZE=0x2000
++CONFIG_DM_GPIO=y
++CONFIG_DEFAULT_DEVICE_TREE="meson-sc2-vontar-x4"
++CONFIG_OF_LIBFDT_OVERLAY=y
++CONFIG_MESON_SC2=y
++CONFIG_SYS_LOAD_ADDR=0x20000000
++CONFIG_DEBUG_UART_BASE=0xfe07a000
++CONFIG_DEBUG_UART_CLOCK=24000000
++CONFIG_IDENT_STRING=" vontar-x4"
++CONFIG_DEBUG_UART=y
++CONFIG_REMAKE_ELF=y
++CONFIG_FIT=y
++CONFIG_SYS_MAXARGS=32
++CONFIG_BOOTDELAY=0
++CONFIG_BOOTCOMMAND="bootefi 0x20000000 ${fdtcontroladdr}"
++# CONFIG_DISPLAY_CPUINFO is not set
++# CONFIG_DISPLAY_BOARDINFO is not set
++CONFIG_SYS_PROMPT="x4 # "
++# CONFIG_CMD_BDI is not set
++# CONFIG_CMD_IMI is not set
++# CONFIG_CMD_LOADS is not set
++CONFIG_CMD_GPIO=y
++CONFIG_CMD_CACHE=y
++CONFIG_OF_CONTROL=y
++CONFIG_ENV_RELOC_GD_ENV_ADDR=y
++CONFIG_CLK_FIXED_RATE=y
++CONFIG_DEBUG_UART_ANNOUNCE=y
++CONFIG_DEBUG_UART_SKIP_INIT=y
++CONFIG_MESON_SERIAL=y
++CONFIG_VIDEO=y
++CONFIG_VIDEO_SIMPLE=y
++CONFIG_VIDEO_DT_SIMPLEFB=y
++# CONFIG_VIDEO_BPP8 is not set
++CONFIG_SYS_WHITE_ON_BLACK=y
++# CONFIG_TOOLS_MKEFICAPSULE is not set
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,0 +1,33 @@
+From 5613a5a9c95cb85eed9d3fbee3f2be327c1d0420 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Fri, 11 Dec 2026 22:37:56 +0400
+Subject: [PATCH] bring-up: stop after painting the exception report
+ (efi_restore_gd corrupts x18 pre-reloc)
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/mach-meson/board-sc2.c | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/arch/arm/mach-meson/board-sc2.c b/arch/arm/mach-meson/board-sc2.c
+index b612eb3d..ceeb0109 100644
+--- a/arch/arm/mach-meson/board-sc2.c
++++ b/arch/arm/mach-meson/board-sc2.c
+@@ -198,6 +198,14 @@ void sc2_exception(unsigned long esr, unsigned long elr, unsigned int kind)
+ 	sc2_bits(300, esr, 0xf800);
+ 	sc2_bits(560, far, 0x07e0);
+ 	sc2_bits(880, elr, 0x07ff);
++
++	/*
++	 * Stop here: the normal handler calls efi_restore_gd(), which before
++	 * relocation loads x18 from an uninitialised variable, and the next
++	 * printf then faults again and overwrites this report.
++	 */
++	for (;;)
++		asm volatile("wfe");
+ }
+ 
+ void sc2_initcall_trace(int failed, int id, const char *file, const char *name)
+-- 
+2.54.0 (Apple Git-157)
+

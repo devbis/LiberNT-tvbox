@@ -1,0 +1,59 @@
+From 46acc4c0282a8f843fb52c65e8a4517e4cc20d0a Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Fri, 11 Dec 2026 13:06:51 +0400
+Subject: [PATCH] arm: dts: vontar-x4: use the DTB-provided OSD framebuffer at
+ 0xdf800000
+
+The vendor U-Boot reads the framebuffer address from the /fb node of its
+DTB (logo_addr), overriding the fb_addr variable.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/dts/meson-sc2-vontar-x4.dts | 14 ++++++++------
+ board/amlogic/vontar-x4/vontar-x4.c  |  2 +-
+ 2 files changed, 9 insertions(+), 7 deletions(-)
+
+diff --git a/arch/arm/dts/meson-sc2-vontar-x4.dts b/arch/arm/dts/meson-sc2-vontar-x4.dts
+index 9f52f488..bc1e2dc3 100644
+--- a/arch/arm/dts/meson-sc2-vontar-x4.dts
++++ b/arch/arm/dts/meson-sc2-vontar-x4.dts
+@@ -25,15 +25,17 @@
+ 		#size-cells = <2>;
+ 		ranges;
+ 
+-		framebuffer0: framebuffer@300000 {
++		/*
++		 * The vendor U-Boot takes the OSD1 framebuffer address from the DTB
++		 * (/fb logo_addr = 0xdf800000), not from the fb_addr variable.
++		 */
++		framebuffer0: framebuffer@df800000 {
+ 			compatible = "simple-framebuffer";
+-			reg = <0x0 0x00300000 0x0 0x7e9000>;
++			reg = <0x0 0xdf800000 0x0 0x7e9000>;
+ 			width = <1920>;
+ 			height = <1080>;
+-			stride = <7680>;
+-			format = "a8r8g8b8";
+-			/* disabled until the vendor framebuffer address/stride is known */
+-			status = "disabled";
++			stride = <3840>;
++			format = "r5g6b5";
+ 		};
+ 	};
+ 
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index 322d248e..0a2fdcae 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -77,7 +77,7 @@ static void vontar_x4_fix_framebuffer(void)
+ 		return;
+ 	}
+ 
+-	node = fdt_path_offset(fdt, "/chosen/framebuffer@300000");
++	node = fdt_path_offset(fdt, "/chosen/framebuffer@df800000");
+ 	if (node < 0)
+ 		return;
+ 
+-- 
+2.54.0 (Apple Git-157)
+

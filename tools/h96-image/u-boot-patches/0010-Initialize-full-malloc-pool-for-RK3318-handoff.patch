@@ -1,4 +1,4 @@
-From 5ab7f66600e772ea85f30733b0fbdfc40e5e4fc3 Mon Sep 17 00:00:00 2001
+From b9cce6d04ae41836cba30e90c72448f9c1e2c2dc Mon Sep 17 00:00:00 2001
 From: Ivan Belokobylskiy <belokobylskij@gmail.com>
 Date: Tue, 1 Dec 2026 21:17:32 +0400
 Subject: [PATCH] Initialize full malloc pool for RK3318 handoff

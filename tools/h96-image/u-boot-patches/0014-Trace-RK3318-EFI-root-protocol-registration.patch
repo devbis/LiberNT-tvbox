@@ -1,4 +1,4 @@
-From f90b5aa92087f3fe934a41ebb3ddde8892628e7f Mon Sep 17 00:00:00 2001
+From 2e7444234c85c5e2baefa80ec29f3eeeabf73813 Mon Sep 17 00:00:00 2001
 From: Ivan Belokobylskiy <belokobylskij@gmail.com>
 Date: Tue, 1 Dec 2026 21:55:05 +0400
 Subject: [PATCH] Trace RK3318 EFI root protocol registration

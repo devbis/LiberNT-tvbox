@@ -1,0 +1,153 @@
+From 2a53d1819218d1ec232c14f1183ed98c6f6f8e6f Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Fri, 11 Dec 2026 17:37:30 +0400
+Subject: [PATCH] bring-up: probe RAM writes at several addresses before
+ relocation
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/mach-meson/board-sc2.c     | 17 +++++----
+ board/amlogic/vontar-x4/vontar-x4.c | 53 ++++++++++++++++++++++++++---
+ 2 files changed, 59 insertions(+), 11 deletions(-)
+
+diff --git a/arch/arm/mach-meson/board-sc2.c b/arch/arm/mach-meson/board-sc2.c
+index 42292ee4..8fb9d92a 100644
+--- a/arch/arm/mach-meson/board-sc2.c
++++ b/arch/arm/mach-meson/board-sc2.c
+@@ -64,8 +64,13 @@ DECLARE_GLOBAL_DATA_PTR;
+ 
+ #define TR_FB		0xdf800000UL
+ #define TR_STRIDE	3917	/* measured: between 3916 and 3918 bytes per row */
+-/* row start, rounded down to an even address (16-bit stores must be aligned) */
+-#define TR_ROW(y)	((((unsigned long)(y)) * TR_STRIDE) & ~1UL)
++
++/* byte-wise RGB565 store: the row start may be odd and the MMU is off */
++static inline void tr_put(volatile unsigned char *p, unsigned short v)
++{
++	p[0] = v & 0xff;
++	p[1] = v >> 8;
++}
+ 
+ /*
+  * Draw text straight into the vendor OSD1 framebuffer (RGB565, stride 3840)
+@@ -81,8 +86,8 @@ void sc2_text(unsigned int x, unsigned int y, unsigned int scale,
+ 
+ 	for (row = 0; row < 16; row++) {
+ 		for (sy = 0; sy < scale; sy++) {
+-			volatile unsigned short *l = (volatile unsigned short *)
+-				(TR_FB + ((((unsigned long)(y + row * scale + sy)) * stride) & ~1UL) + x * 2);
++			volatile unsigned char *l = (volatile unsigned char *)
++				(TR_FB + ((unsigned long)(y + row * scale + sy)) * stride + x * 2);
+ 			unsigned int px = 0;
+ 
+ 			for (c = str; *c; c++) {
+@@ -91,10 +96,10 @@ void sc2_text(unsigned int x, unsigned int y, unsigned int scale,
+ 
+ 				for (col = 0; col < 8; col++)
+ 					for (sx = 0; sx < scale; sx++)
+-						l[px++] = (bits >> (7 - col)) & 1 ? fg : bg;
++						{ tr_put(l + px * 2, (bits >> (7 - col)) & 1 ? fg : bg); px++; }
+ 			}
+ 			while (px < clear_px)
+-				l[px++] = bg;
++				{ tr_put(l + px * 2, bg); px++; }
+ 			for (col = 0; col < px * 2; col += 64)
+ 				asm volatile("dc civac, %0" : : "r" ((unsigned long)l + col) : "memory");
+ 		}
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index 4f97f35b..ef0d4e94 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -98,7 +98,13 @@ static void __maybe_unused vontar_x4_fix_framebuffer(void)
+  */
+ #define FB_BASE		0xdf800000UL
+ #define FB_STRIDE	3917	/* measured: between 3916 and 3918 */
+-#define FB_ROW(y)	((((unsigned long)(y)) * FB_STRIDE) & ~1UL)
++#define FB_ROW(y)	(((unsigned long)(y)) * FB_STRIDE)
++
++static inline void fb_put(volatile u8 *p, u16 v)
++{
++	p[0] = v & 0xff;
++	p[1] = v >> 8;
++}
+ #define FB_BAND_ROWS	12
+ 
+ static void vontar_x4_mark(unsigned int stage, u16 colour)
+@@ -107,11 +113,11 @@ static void vontar_x4_mark(unsigned int stage, u16 colour)
+ 
+ 	/* 12 rows x 200 px per stage, stacked in the top-left corner */
+ 	for (r = 0; r < FB_BAND_ROWS; r++) {
+-		volatile u16 *l = (volatile u16 *)(FB_BASE +
++		volatile u8 *l = (volatile u8 *)(FB_BASE +
+ 			FB_ROW(stage * FB_BAND_ROWS + r));
+ 
+ 		for (x = 0; x < 200; x++)
+-			l[x] = colour;
++			fb_put(l + x * 2, colour);
+ 		for (x = 0; x < 400; x += 64)
+ 			asm volatile("dc civac, %0" : : "r" ((unsigned long)l + x) : "memory");
+ 	}
+@@ -168,11 +174,11 @@ static void vontar_x4_marks(void)
+ 
+ 	for (i = 0; i < 7; i++) {
+ 		for (r = 0; r < 3; r++) {
+-			volatile u16 *l = (volatile u16 *)(FB_BASE +
++			volatile u8 *l = (volatile u8 *)(FB_BASE +
+ 				FB_ROW(rows[i] + r) + 800 * 2);
+ 
+ 			for (x = 0; x < 64; x++)
+-				l[x] = col[i];
++				fb_put(l + x * 2, col[i]);
+ 			asm volatile("dc civac, %0" : : "r" ((unsigned long)l) : "memory");
+ 			asm volatile("dc civac, %0" : : "r" ((unsigned long)l + 64) : "memory");
+ 		}
+@@ -189,9 +195,46 @@ int board_early_init_f(void)
+ 	return 0;
+ }
+ 
++#ifdef CONFIG_SC2_INITCALL_TRACE
++void sc2_text(unsigned int x, unsigned int y, unsigned int scale,
++	      const char *str, unsigned short fg, unsigned short bg,
++	      unsigned int clear_px, unsigned int stride);
++
++/* Write+read back a word at several RAM addresses; the last line without OK is where it dies. */
++static void vontar_x4_ram_probe(void)
++{
++	static const unsigned long addrs[] = {
++		0x20000000, 0x80000000, 0xc0000000, 0xd0000000, 0xe0000000,
++		0xe8000000, 0xedff2000, 0xeffff000
++	};
++	unsigned int i, k;
++	char buf[24];
++
++	for (i = 0; i < ARRAY_SIZE(addrs); i++) {
++		volatile unsigned int *p = (volatile unsigned int *)addrs[i];
++
++		buf[0] = 'T'; buf[1] = ' ';
++		for (k = 0; k < 8; k++)
++			buf[2 + k] = "0123456789ABCDEF"[(addrs[i] >> (28 - 4 * k)) & 0xf];
++		buf[10] = 0;
++		sc2_text(8, 520 + i * 36, 2, buf, 0xffff, 0x0000, 600, FB_STRIDE);
++		*p = 0x5a5a1234 + i;
++		if (*p != 0x5a5a1234 + i)
++			buf[10] = '!';
++		else
++			buf[10] = ' ';
++		buf[11] = 'O'; buf[12] = 'K'; buf[13] = 0;
++		sc2_text(8, 520 + i * 36, 2, buf, 0xffff, 0x0000, 600, FB_STRIDE);
++	}
++}
++#endif
++
+ phys_addr_t board_get_usable_ram_top(phys_size_t total_size)
+ {
+ 	vontar_x4_mark(1, 0xfd20);	/* orange: dram_init done, picking ram_top */
++#ifdef CONFIG_SC2_INITCALL_TRACE
++	vontar_x4_ram_probe();
++#endif
+ 
+ 	return gd->ram_top;
+ }
+-- 
+2.54.0 (Apple Git-157)
+

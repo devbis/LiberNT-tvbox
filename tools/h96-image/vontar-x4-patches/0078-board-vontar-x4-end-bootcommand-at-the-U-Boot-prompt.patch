@@ -1,0 +1,27 @@
+From 0577360233a3bf8ba2512efcadb92657b44bf399 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 12 Dec 2026 15:13:15 +0400
+Subject: [PATCH] board: vontar-x4: end bootcommand at the U-Boot prompt (USB
+ keyboard + UART)
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ configs/vontar_x4_defconfig | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/configs/vontar_x4_defconfig b/configs/vontar_x4_defconfig
+index 085376a8..05457bba 100644
+--- a/configs/vontar_x4_defconfig
++++ b/configs/vontar_x4_defconfig
+@@ -21,7 +21,7 @@ CONFIG_REMAKE_ELF=y
+ CONFIG_FIT=y
+ CONFIG_SYS_MAXARGS=32
+ CONFIG_BOOTDELAY=3
+-CONFIG_BOOTCOMMAND="version; rng 0 8; x4usbphy; usb start; setenv stdin serial,usbkbd; usb tree; echo; echo Initialisation finished. The boot manager is NOT started.; echo Run efiboot from the UART to start it.; while true; do sleep 1; done"
++CONFIG_BOOTCOMMAND="version; rng 0 8; x4usbphy; usb start; setenv stdin serial,usbkbd; usb tree; echo; echo Initialisation finished: type  run efiboot  to start the boot manager,; echo  dhcp  to test the network, or any other U-Boot command."
+ # CONFIG_DISPLAY_CPUINFO is not set
+ # CONFIG_DISPLAY_BOARDINFO is not set
+ CONFIG_SYS_PROMPT="x4 # "
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,0 +1,113 @@
+From 63ddd9242929778a962d71f5ba1f5bcedb588c91 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 12 Dec 2026 13:47:51 +0400
+Subject: [PATCH] TEMP: dump DWC3/port state on bulk failure, MDIO address scan
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ configs/vontar_x4_defconfig  |  2 +-
+ drivers/net/designware.c     | 14 ++++++++++++++
+ drivers/usb/host/xhci-ring.c | 32 ++++++++++++++++++++++++++++++++
+ 3 files changed, 47 insertions(+), 1 deletion(-)
+
+diff --git a/configs/vontar_x4_defconfig b/configs/vontar_x4_defconfig
+index 3f8539d4..26384bfd 100644
+--- a/configs/vontar_x4_defconfig
++++ b/configs/vontar_x4_defconfig
+@@ -21,7 +21,7 @@ CONFIG_REMAKE_ELF=y
+ CONFIG_FIT=y
+ CONFIG_SYS_MAXARGS=32
+ CONFIG_BOOTDELAY=3
+-CONFIG_BOOTCOMMAND="version; x4gpio; x4eth; x4rng; rng 0 8; x4usbphy; echo OUR PLL0 fe03c000; x4rd fe03c000 24; echo OUR GUSB2PHYCFG; x4rd fde0c200 2; usb start; setenv stdin serial,usbkbd; usb tree; usb part 0; echo OUR GUSB2PHYCFG after; x4rd fde0c200 2; echo; echo Initialisation finished. The boot manager is NOT started.; echo Run efiboot from the UART to start it.; while true; do sleep 1; done"
++CONFIG_BOOTCOMMAND="version; x4rd fe028080 4; x4usbphy; echo OUR PLL0 fe03c000; x4rd fe03c000 24; echo OUR GUSB2PHYCFG; x4rd fde0c200 2; usb start; setenv stdin serial,usbkbd; usb tree; usb part 0; echo OUR GUSB2PHYCFG after; x4rd fde0c200 2; echo; echo Initialisation finished. The boot manager is NOT started.; echo Run efiboot from the UART to start it.; while true; do sleep 1; done"
+ # CONFIG_DISPLAY_CPUINFO is not set
+ # CONFIG_DISPLAY_BOARDINFO is not set
+ CONFIG_SYS_PROMPT="x4 # "
+diff --git a/drivers/net/designware.c b/drivers/net/designware.c
+index 5233dbb6..830394a1 100644
+--- a/drivers/net/designware.c
++++ b/drivers/net/designware.c
+@@ -758,6 +758,20 @@ static int dw_phy_init(struct dw_eth_dev *priv, void *dev)
+ 	if (IS_ENABLED(CONFIG_DM_ETH_PHY))
+ 		eth_phy_set_mdio_bus(dev, NULL);
+ 
++	{
++		/* TEMP bring-up: which MDIO addresses answer, as seen on the parent bus */
++		int a, v, found = 0;
++
++		for (a = 0; a < 32; a++) {
++			v = priv->bus->read(priv->bus, a, MDIO_DEVAD_NONE, MII_PHYSID1);
++			if (v > 0 && v != 0xffff) {
++				printf("dw: mdio addr %d PHYSID1=%04x\n", a, v);
++				found++;
++			}
++		}
++		printf("dw: mdio scan found %d\n", found);
++	}
++
+ #if IS_ENABLED(CONFIG_DM_MDIO)
+ 	phydev = dm_eth_phy_connect(dev);
+ 	if (!phydev)
+diff --git a/drivers/usb/host/xhci-ring.c b/drivers/usb/host/xhci-ring.c
+index a3d2113f..be21f97f 100644
+--- a/drivers/usb/host/xhci-ring.c
++++ b/drivers/usb/host/xhci-ring.c
+@@ -622,6 +622,27 @@ static void record_transfer_result(struct usb_device *udev,
+ }
+ 
+ /**** Bulk and Control transfer methods ****/
++
++/* TEMP bring-up: dump the DWC3 and port state when a bulk transfer keeps failing. */
++static void xhci_dump_state(struct xhci_ctrl *ctrl)
++{
++	uintptr_t b = (uintptr_t)ctrl->hccr;
++	int i;
++
++	printf("DWC3 c100:");
++	for (i = 0; i < 16; i++)
++		printf(" %08x", readl(b + 0xc100 + 4 * i));
++	printf("\nGUSB2PHYCFG:");
++	for (i = 0; i < 3; i++)
++		printf(" %08x", readl(b + 0xc200 + 4 * i));
++	printf(" GFLADJ %08x\n", readl(b + 0xc630));
++	printf("USBCMD %08x USBSTS %08x PORTSC:", readl(&ctrl->hcor->or_usbcmd),
++	       readl(&ctrl->hcor->or_usbsts));
++	for (i = 0; i < 3; i++)
++		printf(" %08x", readl(&ctrl->hcor->portregs[i].or_portsc));
++	printf("\n");
++}
++
+ /**
+  * Queues up the BULK Request
+  *
+@@ -804,8 +825,16 @@ int xhci_bulk_tx(struct usb_device *udev, unsigned long pipe,
+ again:
+ 	event = xhci_wait_for_event(ctrl, TRB_TRANSFER);
+ 	if (!event) {
++		static int timeouts;
++
+ 		printf("BULK TIMEOUT ep=%d %s len=%d\n", ep_index,
+ 		       (pipe & USB_DIR_IN) ? "IN" : "OUT", length);
++		if (++timeouts == 3) {
++			xhci_dump_state(ctrl);
++			printf("BULK: 3 timeouts, halting here\n");
++			for (;;)
++				;
++		}
+ 		abort_td(udev, ep_index);
+ 		udev->status = USB_ST_NAK_REC;  /* closest thing to a timeout */
+ 		udev->act_len = 0;
+@@ -841,7 +870,10 @@ again:
+ 				printf("%02x", b[i]);
+ 			printf("\n");
+ 		}
++		if (comp != COMP_SUCCESS && comp != COMP_SHORT_TX && failures == 0)
++			xhci_dump_state(ctrl);
+ 		if (comp != COMP_SUCCESS && comp != COMP_SHORT_TX && ++failures >= 8) {
++			xhci_dump_state(ctrl);
+ 			printf("BULK FAILED %d times, last comp=%d, halting here\n", failures, comp);
+ 			for (;;)
+ 				;
+-- 
+2.54.0 (Apple Git-157)
+

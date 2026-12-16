@@ -1,4 +1,4 @@
-From da335a899898f1ca122bbc7c8f9a2cbfb4cb5692 Mon Sep 17 00:00:00 2001
+From 8296b733d517eb979d56b89a21694e5ce7eace58 Mon Sep 17 00:00:00 2001
 From: Ivan Belokobylskiy <belokobylskij@gmail.com>
 Date: Sat, 5 Dec 2026 01:13:09 +0400
 Subject: [PATCH] efi: apply the U-Boot Ethernet MAC to the DTB handed to the

@@ -1,0 +1,108 @@
+From 46b8c2273c75ef80c4746ae7863085ff2ef71a2d Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 12 Dec 2026 00:46:36 +0400
+Subject: [PATCH] board: vontar-x4: accumulate the recorded console in RAM, two
+ columns, repaint loop; clamp clear width to the screen edge
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ board/amlogic/vontar-x4/vontar-x4.c | 60 +++++++++++++++++++++++++----
+ configs/vontar_x4_defconfig         |  2 +-
+ 2 files changed, 53 insertions(+), 9 deletions(-)
+
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index f76ed5f8..a93ae76b 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -393,23 +393,67 @@ static int do_x4rec(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[
+ U_BOOT_CMD(x4rec, 1, 0, do_x4rec, "start recording console output", "");
+ 
+ #ifdef CONFIG_SC2_INITCALL_TRACE
++/*
++ * The recorded console output is accumulated in fixed RAM (x4log) and repainted
++ * on demand (x4show), so it can be redrawn after anything clears the screen.
++ * Two columns of 56 lines; the lines are cut to 100 characters.
++ */
++#define X4LOG_MAGIC	((volatile unsigned int *)0x1f0ffff8UL)
++#define X4LOG_COUNT	((volatile unsigned int *)0x1f0ffffcUL)
++#define X4LOG_LINES	((char (*)[104])0x1f100000UL)
++#define X4LOG_MAX	112
++
++static void x4log_init(void)
++{
++	if (*X4LOG_MAGIC != 0x4c4f4721) {
++		*X4LOG_COUNT = 0;
++		*X4LOG_MAGIC = 0x4c4f4721;
++	}
++}
++
++static void x4log_paint(void)
++{
++	unsigned int i, n = *X4LOG_COUNT;
++
++	for (i = 0; i < n && i < X4LOG_MAX; i++) {
++		unsigned int x = i < 56 ? 210 : 1100;
++		unsigned int y = 8 + (i % 56) * 18;
++
++		/* clear only to the right edge of the screen (1920 px) */
++		sc2_text(x, y, 1, X4LOG_LINES[i], 0xffff, 0x0000, 1900 - x, 3840);
++	}
++	video_sync_all();
++}
++
+ static int do_x4log(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
+ {
+ 	char line[200];
+-	unsigned int x = argc > 1 ? simple_strtoul(argv[1], NULL, 0) : 240;
+-	unsigned int y = 8, guard;
++	unsigned int guard;
+ 
+-	for (guard = 0; guard < 120 && y < 1060 && console_record_avail() > 0; guard++) {
++	x4log_init();
++	for (guard = 0; guard < 200 && console_record_avail() > 0; guard++) {
+ 		if (console_record_readline(line, sizeof(line) - 1) < 0)
+ 			break;
+-		line[sizeof(line) - 1] = 0;
+-		sc2_text(x, y, 1, line, 0xffff, 0x0000, 1500, 3840);
+-		y += 18;
++		if (*X4LOG_COUNT < X4LOG_MAX) {
++			line[sizeof(X4LOG_LINES[0]) - 1] = 0;
++			strcpy(X4LOG_LINES[*X4LOG_COUNT], line);
++			(*X4LOG_COUNT)++;
++		}
+ 	}
+-	video_sync_all();
++	x4log_paint();
++
++	return 0;
++}
++
++U_BOOT_CMD(x4log, 1, 0, do_x4log, "collect recorded console output and paint it", "");
++
++static int do_x4show(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
++{
++	x4log_init();
++	x4log_paint();
+ 
+ 	return 0;
+ }
+ 
+-U_BOOT_CMD(x4log, 2, 0, do_x4log, "paint recorded console output onto the framebuffer", "[x]");
++U_BOOT_CMD(x4show, 1, 0, do_x4show, "repaint the collected console output", "");
+ #endif
+diff --git a/configs/vontar_x4_defconfig b/configs/vontar_x4_defconfig
+index b456a580..c0853657 100644
+--- a/configs/vontar_x4_defconfig
++++ b/configs/vontar_x4_defconfig
+@@ -21,7 +21,7 @@ CONFIG_REMAKE_ELF=y
+ CONFIG_FIT=y
+ CONFIG_SYS_MAXARGS=32
+ CONFIG_BOOTDELAY=0
+-CONFIG_BOOTCOMMAND="x4rec; x4mark 40 0xf800; echo LiberNT X4 U-Boot; coninfo; dm tree; x4log 240; mmc list; x4mark 45 0xf81f; x4mark 46 0xffff; if bootefi 0x20000000:126a00 ${fdtcontroladdr}; then x4mark 47 0x07e0; else x4mark 48 0xf800; fi; x4log 1000; while true; do sleep 1; done"
++CONFIG_BOOTCOMMAND="x4rec; x4mark 40 0xf800; echo LiberNT X4 U-Boot; coninfo; dm tree; x4log; mmc list; x4mark 45 0xf81f; x4mark 46 0xffff; if bootefi 0x20000000:126a00 ${fdtcontroladdr}; then x4mark 47 0x07e0; else x4mark 48 0xf800; fi; x4log; while true; do x4show; x4mark 63 0x8410; sleep 2; done"
+ # CONFIG_DISPLAY_CPUINFO is not set
+ # CONFIG_DISPLAY_BOARDINFO is not set
+ CONFIG_SYS_PROMPT="x4 # "
+-- 
+2.54.0 (Apple Git-157)
+

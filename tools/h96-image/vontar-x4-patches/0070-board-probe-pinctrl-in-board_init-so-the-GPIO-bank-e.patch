@@ -1,0 +1,59 @@
+From d6e3c2c9ea41c2d16afe3e4b87a09a0750b690e2 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 12 Dec 2026 13:29:11 +0400
+Subject: [PATCH] board: probe pinctrl in board_init so the GPIO bank exists
+ for the Ethernet PHY reset; usb: dwc3 GUCTL1 tx-ipgap-linecheck-dis quirk
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ board/amlogic/vontar-x4/vontar-x4.c | 14 ++++++++++++++
+ drivers/usb/host/xhci-dwc3.c        |  8 ++++++++
+ 2 files changed, 22 insertions(+)
+
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index 40def7f1..aa664787 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -341,6 +341,20 @@ int board_init(void)
+ 	/* vontar_x4_fix_framebuffer(): needs the VPU register reads that hang */
+ 	vontar_x4_mark(4, 0x07ff);	/* cyan: OSD1 readback survived */
+ 
++	/*
++	 * The Meson pinctrl creates its GPIO bank device (meson-gpio) only when it
++	 * is probed. Devices that request a GPIO from their of_to_plat() (the
++	 * Ethernet PHY reset) run before anything else probes the pinctrl, and
++	 * fail with -ENODEV. Probe every pinctrl device now.
++	 */
++	{
++		struct udevice *pdev;
++
++		for (uclass_first_device(UCLASS_PINCTRL, &pdev); pdev;
++		     uclass_next_device(&pdev))
++			;
++	}
++
+ 	return 0;
+ }
+ 
+diff --git a/drivers/usb/host/xhci-dwc3.c b/drivers/usb/host/xhci-dwc3.c
+index dbe06abd..a26f54c2 100644
+--- a/drivers/usb/host/xhci-dwc3.c
++++ b/drivers/usb/host/xhci-dwc3.c
+@@ -239,6 +239,14 @@ static int xhci_dwc3_probe(struct udevice *dev)
+ 		}
+ 	}
+ 
++	/*
++	 * DWC3 3.20a erratum, "snps,tx-ipgap-linecheck-dis-quirk" in the vendor DT:
++	 * do not check the line state before an HS transmit (GUCTL1[28]); without it
++	 * full-size HS bulk packets end in USB transaction errors.
++	 */
++	if (dev_read_bool(dev, "snps,tx-ipgap-linecheck-dis-quirk"))
++		setbits_le32((void *)dwc3_reg + 0x1c, BIT(28));
++
+ 	dr_mode = usb_get_dr_mode(dev_ofnode(dev));
+ 	if (dr_mode == USB_DR_MODE_OTG &&
+ 	    dev_read_bool(dev, "usb-role-switch")) {
+-- 
+2.54.0 (Apple Git-157)
+

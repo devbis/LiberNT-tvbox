@@ -1,0 +1,98 @@
+From 4106c5d13f62d543ecef36b9ff09930836b7f0ac Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Fri, 11 Dec 2026 14:06:34 +0400
+Subject: [PATCH] bring-up: stateless initcall trace with binary-coded step ids
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/mach-meson/board-sc2.c | 40 ++++++++++++++++++++++-----------
+ include/initcall.h              | 11 ++++-----
+ 2 files changed, 33 insertions(+), 18 deletions(-)
+
+diff --git a/arch/arm/mach-meson/board-sc2.c b/arch/arm/mach-meson/board-sc2.c
+index 960d586b..7113a3db 100644
+--- a/arch/arm/mach-meson/board-sc2.c
++++ b/arch/arm/mach-meson/board-sc2.c
+@@ -80,24 +80,38 @@ static void tr_fill(unsigned int row, unsigned int rows, unsigned int px,
+ 	asm volatile("dsb sy" : : : "memory");
+ }
+ 
+-/* Counter lives in .data so it survives relocation. */
+-static int tr_count = 1;
+-
+-void sc2_initcall_trace(int failed)
++/*
++ * Stateless: the step number comes from __COUNTER__ at build time. Bar row =
++ * 8 * id; the id is also drawn in binary (7 squares, white = 1) so the photo
++ * can be decoded exactly. board_r.c ids are offset by 64 (file name is
++ * "common/board_X.c"; the letter sits at index 13).
++ */
++void sc2_initcall_trace(int failed, int id, const char *file)
+ {
+-	unsigned int n = tr_count;
++	unsigned int n = id + (file[13] == 'r' ? 64 : 0);
++	unsigned int row = TR_FIRST_ROW + n * 8;
++	unsigned int bit;
+ 
+ 	if (failed) {
+ 		tr_fill(TR_FIRST_ROW + 560, 120, 1920, 0xf81f);	/* magenta */
+ 		return;
+ 	}
+-	tr_count++;
+-	/* normal: 600 px; every 5th: 1200 px; every 10th: 1800 px yellow */
+-	if (n % 10 == 0)
+-		tr_fill(TR_FIRST_ROW + n * TR_PITCH, TR_THICK, 1800, 0xffe0);
+-	else if (n % 5 == 0)
+-		tr_fill(TR_FIRST_ROW + n * TR_PITCH, TR_THICK, 1200, 0xffff);
+-	else
+-		tr_fill(TR_FIRST_ROW + n * TR_PITCH, TR_THICK, 600, 0x07ff);
++	tr_fill(row, 6, 500, (n % 5) ? 0x07ff : 0xffff);
++	for (bit = 0; bit < 7; bit++) {
++		unsigned long base = TR_FB + (unsigned long)row * TR_STRIDE +
++				     (600 + bit * 60) * 2;
++		unsigned int r, x;
++
++		for (r = 0; r < 6; r++) {
++			volatile unsigned short *l = (volatile unsigned short *)
++				(base + (unsigned long)r * TR_STRIDE);
++
++			for (x = 0; x < 48; x++)
++				l[x] = (n >> (6 - bit)) & 1 ? 0xffff : 0x0010;
++			asm volatile("dc civac, %0" : : "r" ((unsigned long)l) : "memory");
++			asm volatile("dc civac, %0" : : "r" ((unsigned long)l + 64) : "memory");
++		}
++	}
++	asm volatile("dsb sy" : : : "memory");
+ }
+ #endif
+diff --git a/include/initcall.h b/include/initcall.h
+index d6ff19ea..e9966a88 100644
+--- a/include/initcall.h
++++ b/include/initcall.h
+@@ -13,17 +13,18 @@
+ _Static_assert(EVT_COUNT < 256, "Can only support 256 event types with 8 bits");
+ 
+ #ifdef CONFIG_SC2_INITCALL_TRACE
+-void sc2_initcall_trace(int failed);
+-#define INITCALL_TRACE(_f)	sc2_initcall_trace(_f)
++void sc2_initcall_trace(int failed, int id, const char *file);
++#define INITCALL_TRACE(_f, _id)	sc2_initcall_trace(_f, _id, __FILE__)
+ #else
+-#define INITCALL_TRACE(_f)
++#define INITCALL_TRACE(_f, _id)
+ #endif
+ 
+ #define INITCALL(_call) \
+ 	do { \
+-		INITCALL_TRACE(0); \
++		int _id = __COUNTER__; \
++		INITCALL_TRACE(0, _id); \
+ 		if (_call()) { \
+-			INITCALL_TRACE(1); \
++			INITCALL_TRACE(1, _id); \
+ 			printf("%s(): initcall %s() failed\n", __func__, \
+ 			       #_call); \
+ 			hang(); \
+-- 
+2.54.0 (Apple Git-157)
+

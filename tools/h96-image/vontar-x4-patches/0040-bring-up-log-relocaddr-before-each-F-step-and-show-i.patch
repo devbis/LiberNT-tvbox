@@ -1,0 +1,55 @@
+From f71099b3e6379a243412dbbac1959ced8789790d Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Fri, 11 Dec 2026 23:44:32 +0400
+Subject: [PATCH] bring-up: log relocaddr before each F step and show it in the
+ exception report
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/mach-meson/board-sc2.c | 16 ++++++++++++++++
+ 1 file changed, 16 insertions(+)
+
+diff --git a/arch/arm/mach-meson/board-sc2.c b/arch/arm/mach-meson/board-sc2.c
+index d9ad7709..5b54845c 100644
+--- a/arch/arm/mach-meson/board-sc2.c
++++ b/arch/arm/mach-meson/board-sc2.c
+@@ -204,6 +204,8 @@ int sc2_probe_read(unsigned long addr, unsigned int *val)
+ 	return *PROBE_HIT ? -1 : 0;
+ }
+ 
++#define HIST(id)	((volatile unsigned long *)(0x1f000100UL + (id) * 8))
++
+ /* Exception report as text (lines from y=400, scale 2); stops afterwards. */
+ void sc2_exception(const unsigned long *regs, unsigned long esr, unsigned long elr, unsigned int kind)
+ {
+@@ -223,6 +225,18 @@ void sc2_exception(const unsigned long *regs, unsigned long esr, unsigned long e
+ 	tr_hexline(616, "X1", regs[1], 16);
+ 	tr_hexline(652, "X18", regs[18], 16);
+ 
++	/* relocaddr as it was just before each F step (ids 22..33) */
++	for (unsigned int id = 22; id <= 33; id++) {
++		char b[24];
++		unsigned int i;
++
++		b[0] = '0' + id / 10; b[1] = '0' + id % 10; b[2] = ' ';
++		for (i = 0; i < 16; i++)
++			b[3 + i] = "0123456789ABCDEF"[(*HIST(id) >> (60 - 4 * i)) & 0xf];
++		b[19] = 0;
++		sc2_text(560, 400 + (id - 22) * 20, 1, b, 0xffff, 0x0000, 260, TR_STRIDE);
++	}
++
+ 	/*
+ 	 * Stop here: the normal handler calls efi_restore_gd(), which before
+ 	 * relocation loads x18 from an uninitialised variable, and the next
+@@ -246,6 +260,8 @@ void sc2_initcall_trace(int failed, int id, const char *file, const char *name)
+ 	while (name[n] && i < sizeof(buf) - 1)
+ 		buf[i++] = name[n++];
+ 	buf[i] = 0;
++	if (buf[0] == 'F' && id < 64)
++		*HIST(id) = gd->relocaddr;
+ 	sc2_text(8, 80, 3, buf, 0xffff, failed ? 0xf800 : 0x0000, 1200, TR_STRIDE);
+ 	tr_state();
+ }
+-- 
+2.54.0 (Apple Git-157)
+

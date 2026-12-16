@@ -1,0 +1,238 @@
+From 20d81cd04e7d48a1ccd051a2fb2fa5fceeb4fff8 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 12 Dec 2026 14:47:54 +0400
+Subject: [PATCH] usb: no mass storage in this U-Boot (the ESP comes as a RAM
+ disk); remove the temporary bulk/Ethernet traces
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ configs/vontar_x4_defconfig  |  4 +--
+ drivers/net/designware.c     | 46 +----------------------------
+ drivers/net/dwmac_meson8b.c  |  2 --
+ drivers/usb/host/xhci-ring.c | 57 +-----------------------------------
+ 4 files changed, 4 insertions(+), 105 deletions(-)
+
+diff --git a/configs/vontar_x4_defconfig b/configs/vontar_x4_defconfig
+index 007220ca..085376a8 100644
+--- a/configs/vontar_x4_defconfig
++++ b/configs/vontar_x4_defconfig
+@@ -21,7 +21,7 @@ CONFIG_REMAKE_ELF=y
+ CONFIG_FIT=y
+ CONFIG_SYS_MAXARGS=32
+ CONFIG_BOOTDELAY=3
+-CONFIG_BOOTCOMMAND="version; x4rd fe028080 4; x4usbphy; echo OUR PLL0 fe03c000; x4rd fe03c000 24; echo OUR GUSB2PHYCFG; x4rd fde0c200 2; usb start; setenv stdin serial,usbkbd; usb tree; usb part 0; echo OUR GUSB2PHYCFG after; x4rd fde0c200 2; echo; echo Initialisation finished. The boot manager is NOT started.; echo Run efiboot from the UART to start it.; while true; do sleep 1; done"
++CONFIG_BOOTCOMMAND="version; rng 0 8; x4usbphy; usb start; setenv stdin serial,usbkbd; usb tree; echo; echo Initialisation finished. The boot manager is NOT started.; echo Run efiboot from the UART to start it.; while true; do sleep 1; done"
+ # CONFIG_DISPLAY_CPUINFO is not set
+ # CONFIG_DISPLAY_BOARDINFO is not set
+ CONFIG_SYS_PROMPT="x4 # "
+@@ -69,7 +69,6 @@ CONFIG_USB=y
+ CONFIG_USB_XHCI_HCD=y
+ CONFIG_USB_XHCI_DWC3=y
+ CONFIG_USB_DWC3=y
+-CONFIG_USB_STORAGE=y
+ CONFIG_CMD_USB=y
+ CONFIG_VIDEO_SYNC_MS=0
+ CONFIG_ETH_DESIGNWARE_MESON8B=y
+@@ -84,3 +83,4 @@ CONFIG_DM_MDIO=y
+ CONFIG_DM_MDIO_MUX=y
+ CONFIG_MDIO_MUX_MESON_G12A=y
+ CONFIG_NET_RANDOM_ETHADDR=y
++# CONFIG_USB_STORAGE is not set
+diff --git a/drivers/net/designware.c b/drivers/net/designware.c
+index 5d8651c1..6ed9c6d5 100644
+--- a/drivers/net/designware.c
++++ b/drivers/net/designware.c
+@@ -8,7 +8,6 @@
+  * Designware ethernet IP driver for U-Boot
+  */
+ 
+-#define DEBUG /* TEMP: Ethernet bring-up trace */
+ #include <clk.h>
+ #include <cpu_func.h>
+ #include <dm.h>
+@@ -750,25 +749,6 @@ static int _dw_free_pkt(struct dw_eth_dev *priv)
+ 	return 0;
+ }
+ 
+-/* TEMP bring-up: raw MII read through the MAC registers, no bus hooks needed. */
+-static int x4_dw_mdio_read(struct dw_eth_dev *priv, int addr, int reg)
+-{
+-	struct eth_mac_regs *mac_p = priv->mac_regs_p;
+-	ulong start;
+-	u16 miiaddr = ((addr << MIIADDRSHIFT) & MII_ADDRMSK) |
+-		      ((reg << MIIREGSHIFT) & MII_REGMSK);
+-
+-	writel(miiaddr | MII_CLKRANGE_150_250M | MII_BUSY, &mac_p->miiaddr);
+-	start = get_timer(0);
+-	while (get_timer(start) < CFG_MDIO_TIMEOUT) {
+-		if (!(readl(&mac_p->miiaddr) & MII_BUSY))
+-			return readl(&mac_p->miidata);
+-		udelay(10);
+-	}
+-
+-	return -ETIMEDOUT;
+-}
+-
+ static int dw_phy_init(struct dw_eth_dev *priv, void *dev)
+ {
+ 	struct phy_device *phydev;
+@@ -777,27 +757,6 @@ static int dw_phy_init(struct dw_eth_dev *priv, void *dev)
+ 	if (IS_ENABLED(CONFIG_DM_ETH_PHY))
+ 		eth_phy_set_mdio_bus(dev, NULL);
+ 
+-	{
+-		/*
+-		 * TEMP bring-up: which MDIO addresses answer, read straight through the MAC
+-		 * (the DM bus has no read hook here). Once as the vendor left the MDIO mux,
+-		 * once with the mux forced to the external PHY (ETH_PHY_CNTL2 = 0).
+-		 */
+-		int pass, a, v, found;
+-
+-		for (pass = 0; pass < 1; pass++) {
+-			found = 0;
+-			for (a = 0; a < 32; a++) {
+-				v = x4_dw_mdio_read(priv, a, MII_PHYSID1);
+-				if (v > 0 && v != 0xffff) {
+-					printf("dw: pass %d mdio addr %d PHYSID1=%04x\n", pass, a, v);
+-					found++;
+-				}
+-			}
+-			printf("dw: pass %d mdio scan found %d\n", pass, found);
+-		}
+-	}
+-
+ #if IS_ENABLED(CONFIG_DM_MDIO)
+ 	phydev = dm_eth_phy_connect(dev);
+ 	if (!phydev)
+@@ -1016,9 +975,8 @@ int designware_eth_probe(struct udevice *dev)
+ 		priv->dev = dev;
+ 	}
+ 
+-	printf("dw: mdio ready, ret before phy=%d\n", ret);
+ 	ret = dw_phy_init(priv, dev);
+-	printf("dw: dw_phy_init ret=%d\n", ret);
++	debug("%s, ret=%d\n", __func__, ret);
+ 	if (!ret)
+ 		return 0;
+ 
+@@ -1076,7 +1034,6 @@ int designware_eth_of_to_plat(struct udevice *dev)
+ 
+ 	pdata->iobase = dev_read_addr(dev);
+ 	pdata->phy_interface = dev_read_phy_mode(dev);
+-	printf("dw: of_to_plat iobase=%lx phy_mode=%d\n", (ulong)pdata->iobase, pdata->phy_interface);
+ 	if (pdata->phy_interface == PHY_INTERFACE_MODE_NA)
+ 		return -EINVAL;
+ 
+@@ -1088,7 +1045,6 @@ int designware_eth_of_to_plat(struct udevice *dev)
+ 
+ 	ret = gpio_request_by_name(dev, "snps,reset-gpio", 0,
+ 		&priv->reset_gpio, reset_flags);
+-	printf("dw: reset-gpio request ret=%d\n", ret);
+ 	if (ret == 0) {
+ 		ret = dev_read_u32_array(dev, "snps,reset-delays-us",
+ 					 dw_pdata->reset_delays, 3);
+diff --git a/drivers/net/dwmac_meson8b.c b/drivers/net/dwmac_meson8b.c
+index 5534cd88..fde4aabb 100644
+--- a/drivers/net/dwmac_meson8b.c
++++ b/drivers/net/dwmac_meson8b.c
+@@ -3,7 +3,6 @@
+  * Copyright (C) 2021 BayLibre, SAS
+  */
+ 
+-#define DEBUG /* TEMP: Ethernet bring-up trace */
+ #include <asm/io.h>
+ #include <dm.h>
+ #include <phy.h>
+@@ -42,7 +41,6 @@ static int dwmac_meson8b_of_to_plat(struct udevice *dev)
+ 	struct dwmac_meson8b_plat *pdata = dev_get_plat(dev);
+ 
+ 	pdata->regs = dev_read_addr_index_ptr(dev, 1);
+-	printf("dwmac: prg regs=%p\n", pdata->regs);
+ 	if (!pdata->regs)
+ 		return -EINVAL;
+ 
+diff --git a/drivers/usb/host/xhci-ring.c b/drivers/usb/host/xhci-ring.c
+index be21f97f..6f5c4ec9 100644
+--- a/drivers/usb/host/xhci-ring.c
++++ b/drivers/usb/host/xhci-ring.c
+@@ -622,27 +622,6 @@ static void record_transfer_result(struct usb_device *udev,
+ }
+ 
+ /**** Bulk and Control transfer methods ****/
+-
+-/* TEMP bring-up: dump the DWC3 and port state when a bulk transfer keeps failing. */
+-static void xhci_dump_state(struct xhci_ctrl *ctrl)
+-{
+-	uintptr_t b = (uintptr_t)ctrl->hccr;
+-	int i;
+-
+-	printf("DWC3 c100:");
+-	for (i = 0; i < 16; i++)
+-		printf(" %08x", readl(b + 0xc100 + 4 * i));
+-	printf("\nGUSB2PHYCFG:");
+-	for (i = 0; i < 3; i++)
+-		printf(" %08x", readl(b + 0xc200 + 4 * i));
+-	printf(" GFLADJ %08x\n", readl(b + 0xc630));
+-	printf("USBCMD %08x USBSTS %08x PORTSC:", readl(&ctrl->hcor->or_usbcmd),
+-	       readl(&ctrl->hcor->or_usbsts));
+-	for (i = 0; i < 3; i++)
+-		printf(" %08x", readl(&ctrl->hcor->portregs[i].or_portsc));
+-	printf("\n");
+-}
+-
+ /**
+  * Queues up the BULK Request
+  *
+@@ -825,16 +804,7 @@ int xhci_bulk_tx(struct usb_device *udev, unsigned long pipe,
+ again:
+ 	event = xhci_wait_for_event(ctrl, TRB_TRANSFER);
+ 	if (!event) {
+-		static int timeouts;
+-
+-		printf("BULK TIMEOUT ep=%d %s len=%d\n", ep_index,
+-		       (pipe & USB_DIR_IN) ? "IN" : "OUT", length);
+-		if (++timeouts == 3) {
+-			xhci_dump_state(ctrl);
+-			printf("BULK: 3 timeouts, halting here\n");
+-			for (;;)
+-				;
+-		}
++		debug("XHCI bulk transfer timed out, aborting...\n");
+ 		abort_td(udev, ep_index);
+ 		udev->status = USB_ST_NAK_REC;  /* closest thing to a timeout */
+ 		udev->act_len = 0;
+@@ -854,31 +824,6 @@ again:
+ 	BUG_ON(TRB_TO_EP_INDEX(field) != ep_index);
+ 
+ 	record_transfer_result(udev, event, available_length);
+-	{
+-		/* TEMP bring-up trace: first transfers and every failure; freeze after 8 failures */
+-		static int traced, failures;
+-		int comp = GET_COMP_CODE(le32_to_cpu(event->trans_event.transfer_len));
+-		unsigned char *b = buffer;
+-		int i;
+-
+-		if (traced < 24 || (comp != COMP_SUCCESS && comp != COMP_SHORT_TX)) {
+-			traced++;
+-			printf("BULK ep=%d %s len=%d comp=%d act=%d buf=",
+-			       ep_index, (pipe & USB_DIR_IN) ? "IN" : "OUT", length, comp,
+-			       udev->act_len);
+-			for (i = 0; i < length && i < 16; i++)
+-				printf("%02x", b[i]);
+-			printf("\n");
+-		}
+-		if (comp != COMP_SUCCESS && comp != COMP_SHORT_TX && failures == 0)
+-			xhci_dump_state(ctrl);
+-		if (comp != COMP_SUCCESS && comp != COMP_SHORT_TX && ++failures >= 8) {
+-			xhci_dump_state(ctrl);
+-			printf("BULK FAILED %d times, last comp=%d, halting here\n", failures, comp);
+-			for (;;)
+-				;
+-		}
+-	}
+ 	xhci_acknowledge_event(ctrl);
+ 	xhci_inval_cache((uintptr_t)buffer, length);
+ 	xhci_dma_unmap(ctrl, buf_64, length);
+-- 
+2.54.0 (Apple Git-157)
+

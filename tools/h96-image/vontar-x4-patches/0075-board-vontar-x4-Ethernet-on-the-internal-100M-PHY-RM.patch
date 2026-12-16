@@ -1,0 +1,82 @@
+From 6c4994097318fd47ed9d60231e821e1e4a9b2aff Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 12 Dec 2026 14:24:04 +0400
+Subject: [PATCH] board: vontar-x4: Ethernet on the internal 100M PHY (RMII,
+ MDIO addr 8); usb: stop clearing GUSB2PHYCFG[30]/[8] (the vendor leaves them)
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/dts/meson-sc2-vontar-x4.dts | 25 ++++++++++++-------------
+ drivers/net/designware.c             |  4 +---
+ 2 files changed, 13 insertions(+), 16 deletions(-)
+
+diff --git a/arch/arm/dts/meson-sc2-vontar-x4.dts b/arch/arm/dts/meson-sc2-vontar-x4.dts
+index 8667b87b..b72e2b5d 100644
+--- a/arch/arm/dts/meson-sc2-vontar-x4.dts
++++ b/arch/arm/dts/meson-sc2-vontar-x4.dts
+@@ -226,24 +226,23 @@
+ 		};
+ 
+ 		/*
+-		 * Gigabit Ethernet: DWMAC + external RGMII PHY on MDIO address 0, reset on
+-		 * GPIOZ_15 (vendor DT: reset-assert 20 ms, deassert 50 ms, TX delay 2 ns).
+-		 * The PRG_ETH0 control registers are at 0xfe024000.
++		 * Ethernet: DWMAC with the internal 100 Mbit PHY (RMII). The PRG_ETH0
++		 * control registers are at 0xfe024000.
+ 		 */
+ 		ethmac: ethernet@fdc00000 {
+ 			compatible = "amlogic,meson-axg-dwmac", "snps,dwmac-3.70a", "snps,dwmac";
+ 			reg = <0x0 0xfdc00000 0x0 0x10000>,
+ 			      <0x0 0xfe024000 0x0 0x8>;
+ 			clocks = <&clkc CLKID_ETH>;
+-			pinctrl-0 = <&eth_pins>, <&eth_rgmii_pins>;
++			pinctrl-0 = <&eth_pins>;
+ 			pinctrl-names = "default";
+-			phy-mode = "rgmii";
+-			phy-handle = <&external_phy>;
+-			snps,reset-gpio = <&gpio GPIOZ_15 GPIO_ACTIVE_LOW>;
+-			snps,reset-active-low;
+-			snps,reset-delays-us = <0 20000 50000>;
+-			amlogic,tx-delay-ns = <2>;
+-			max-speed = <1000>;
++			/*
++			 * The vendor DT lists an external RGMII PHY (mdio@0), but on this box only
++			 * the internal 100 Mbit PHY answers (MDIO address 8, PHYSID1 0x0180).
++			 */
++			phy-mode = "rmii";
++			phy-handle = <&internal_phy>;
++			max-speed = <100>;
+ 			status = "okay";
+ 
+ 			mdio0: mdio {
+@@ -307,10 +306,10 @@
+ 		dr_mode = "host";
+ 		maximum-speed = "high-speed";
+ 		amlogic,usb2-phy-ports = <2>;	/* two USB2 PHYs, see xhci-dwc3.c */
++		/* dis-u2-freeclk-exists and dis_enblslpm are deliberately not set: the vendor
++		 * U-Boot leaves GUSB2PHYCFG[30] and [8] alone (0x40102500) */
+ 		snps,dis-del-phy-power-chg-quirk;
+-		snps,dis-u2-freeclk-exists-quirk;
+ 		snps,dis-u3-autosuspend-quirk;
+-		snps,dis_enblslpm_quirk;
+ 		snps,dis_u2_susphy_quirk;
+ 		snps,dis_u3_susphy_quirk;
+ 		snps,quirk-frame-length-adjustment;
+diff --git a/drivers/net/designware.c b/drivers/net/designware.c
+index 735aa142..5d8651c1 100644
+--- a/drivers/net/designware.c
++++ b/drivers/net/designware.c
+@@ -785,9 +785,7 @@ static int dw_phy_init(struct dw_eth_dev *priv, void *dev)
+ 		 */
+ 		int pass, a, v, found;
+ 
+-		for (pass = 0; pass < 2; pass++) {
+-			if (pass)
+-				writel(0, 0xfe028088);
++		for (pass = 0; pass < 1; pass++) {
+ 			found = 0;
+ 			for (a = 0; a < 32; a++) {
+ 				v = x4_dw_mdio_read(priv, a, MII_PHYSID1);
+-- 
+2.54.0 (Apple Git-157)
+

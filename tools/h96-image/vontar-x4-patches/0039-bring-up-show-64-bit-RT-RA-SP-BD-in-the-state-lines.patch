@@ -1,0 +1,27 @@
+From 31eae8d18767e233789c78ff775077d4562739fb Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Fri, 11 Dec 2026 23:17:19 +0400
+Subject: [PATCH] bring-up: show 64-bit RT/RA/SP/BD in the state lines
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/mach-meson/board-sc2.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm/mach-meson/board-sc2.c b/arch/arm/mach-meson/board-sc2.c
+index fc7996fb..d9ad7709 100644
+--- a/arch/arm/mach-meson/board-sc2.c
++++ b/arch/arm/mach-meson/board-sc2.c
+@@ -131,7 +131,8 @@ static void tr_hexline(unsigned int y, const char *tag, unsigned long v, int dig
+ 
+ static void tr_line(unsigned int line, const char *tag, unsigned long v)
+ {
+-	tr_hexline(150 + line * 36, tag, v, 8);
++	/* full 64 bits except SCTLR, to spot sign-extended addresses */
++	tr_hexline(150 + line * 36, tag, v, line == 4 ? 8 : 16);
+ }
+ 
+ static void tr_state(void)
+-- 
+2.54.0 (Apple Git-157)
+

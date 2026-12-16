@@ -1,0 +1,41 @@
+From 51fc77ebc7c019a2378b4510fbc92d8a4247f080 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Fri, 11 Dec 2026 16:06:40 +0400
+Subject: [PATCH] bring-up: force 1024 px row width for the on-screen
+ diagnostics
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/mach-meson/board-sc2.c     | 2 +-
+ board/amlogic/vontar-x4/vontar-x4.c | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm/mach-meson/board-sc2.c b/arch/arm/mach-meson/board-sc2.c
+index a8ddb5cd..8bfa673a 100644
+--- a/arch/arm/mach-meson/board-sc2.c
++++ b/arch/arm/mach-meson/board-sc2.c
+@@ -60,7 +60,7 @@ struct mm_region *mem_map = sc2_mem_map;
+ #include <video_font_8x16.h>
+ 
+ #define TR_FB		0xdf800000UL
+-#define TR_STRIDE	2560	/* forced: 1280 px per row */
++#define TR_STRIDE	2048	/* forced: 1024 px per row */
+ 
+ /*
+  * Draw text straight into the vendor OSD1 framebuffer (RGB565, stride 3840)
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index 587301cf..711adc9a 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -97,7 +97,7 @@ static void vontar_x4_fix_framebuffer(void)
+  * stage reached is visible on screen without a UART or any driver.
+  */
+ #define FB_BASE		0xdf800000UL
+-#define FB_STRIDE	2560	/* forced: 1280 px per row */
++#define FB_STRIDE	2048	/* forced: 1024 px per row */
+ #define FB_BAND_ROWS	12
+ 
+ static void vontar_x4_mark(unsigned int stage, u16 colour)
+-- 
+2.54.0 (Apple Git-157)
+

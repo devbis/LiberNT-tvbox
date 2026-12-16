@@ -1,0 +1,33 @@
+From dec193c7672a9f0fc37ffc83e2b185038e0517a6 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 12 Dec 2026 15:15:42 +0400
+Subject: [PATCH] TEST: bring USB up on the vendor-left PHY state (no
+ x4usbphy), with mass storage and a read
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ configs/vontar_x4_defconfig | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/configs/vontar_x4_defconfig b/configs/vontar_x4_defconfig
+index 05457bba..79a28005 100644
+--- a/configs/vontar_x4_defconfig
++++ b/configs/vontar_x4_defconfig
+@@ -21,7 +21,7 @@ CONFIG_REMAKE_ELF=y
+ CONFIG_FIT=y
+ CONFIG_SYS_MAXARGS=32
+ CONFIG_BOOTDELAY=3
+-CONFIG_BOOTCOMMAND="version; rng 0 8; x4usbphy; usb start; setenv stdin serial,usbkbd; usb tree; echo; echo Initialisation finished: type  run efiboot  to start the boot manager,; echo  dhcp  to test the network, or any other U-Boot command."
++CONFIG_BOOTCOMMAND="version; rng 0 8; echo TEST: xHCI on the PHY state left by the vendor U-Boot, no x4usbphy; usb start; setenv stdin serial,usbkbd; usb tree; usb part 0; usb read 0x40000000 0 8; echo; echo Test finished: type  run efiboot  or any command."
+ # CONFIG_DISPLAY_CPUINFO is not set
+ # CONFIG_DISPLAY_BOARDINFO is not set
+ CONFIG_SYS_PROMPT="x4 # "
+@@ -83,4 +83,4 @@ CONFIG_DM_MDIO=y
+ CONFIG_DM_MDIO_MUX=y
+ CONFIG_MDIO_MUX_MESON_G12A=y
+ CONFIG_NET_RANDOM_ETHADDR=y
+-# CONFIG_USB_STORAGE is not set
++CONFIG_USB_STORAGE=y
+-- 
+2.54.0 (Apple Git-157)
+

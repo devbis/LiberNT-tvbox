@@ -1,0 +1,40 @@
+From 200b159207dd5cf1ecc0e4e2613941554a48a686 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Fri, 11 Dec 2026 16:38:40 +0400
+Subject: [PATCH] bring-up: also show OSD1 BLK1/BLK2 W4 (linear address/stride)
+ and CTRL_STAT2
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/mach-meson/board-sc2.c     | 2 +-
+ board/amlogic/vontar-x4/vontar-x4.c | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm/mach-meson/board-sc2.c b/arch/arm/mach-meson/board-sc2.c
+index 00eae48c..e8d2bfdd 100644
+--- a/arch/arm/mach-meson/board-sc2.c
++++ b/arch/arm/mach-meson/board-sc2.c
+@@ -113,6 +113,6 @@ void sc2_initcall_trace(int failed, int id, const char *file, const char *name)
+ 	buf[i] = 0;
+ 	sc2_text(8, 80, 2, buf, 0xffff, failed ? 0xf800 : 0x0000, 400, TR_STRIDE);
+ 	/* second copy for the original 1920 px row width, lower on the screen */
+-	sc2_text(8, 620, 2, buf, 0xffff, failed ? 0xf800 : 0x0000, 400, 3840);
++	sc2_text(8, 760, 2, buf, 0xffff, failed ? 0xf800 : 0x0000, 400, 3840);
+ }
+ #endif
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index 964a38ce..9d0a1224 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -129,7 +129,7 @@ void sc2_text(unsigned int x, unsigned int y, unsigned int scale,
+ static void vontar_x4_show_regs(void)
+ {
+ 	static const u16 regs[] = {
+-		0x1a10, 0x1a13, 0x1a1b, 0x1a1c, 0x1a1d, 0x1a1e, 0x1d21,
++		0x1a10, 0x1a13, 0x1a14, 0x1a15, 0x1a2d, 0x1a1b, 0x1a1c, 0x1a1d, 0x1a1e, 0x1d21,
+ 		0x1dc8, 0x1dc9, 0x1dca, 0x1dcb, 0x1df1, 0x1df5, 0x1df6,
+ 	};
+ 	static const char hex[] = "0123456789ABCDEF";
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,0 +1,224 @@
+From 4dd3446b8eb06027443b8ffdb30c0d68b5f90d65 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Fri, 11 Dec 2026 14:29:29 +0400
+Subject: [PATCH] bring-up: render trace and registers as text with the
+ built-in 8x16 font
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/mach-meson/board-sc2.c     | 92 +++++++++++++++--------------
+ board/amlogic/vontar-x4/vontar-x4.c | 42 ++++++-------
+ include/initcall.h                  | 11 ++--
+ 3 files changed, 74 insertions(+), 71 deletions(-)
+
+diff --git a/arch/arm/mach-meson/board-sc2.c b/arch/arm/mach-meson/board-sc2.c
+index 7113a3db..ed4c798d 100644
+--- a/arch/arm/mach-meson/board-sc2.c
++++ b/arch/arm/mach-meson/board-sc2.c
+@@ -56,62 +56,64 @@ static struct mm_region sc2_mem_map[] = {
+ struct mm_region *mem_map = sc2_mem_map;
+ 
+ #ifdef CONFIG_SC2_INITCALL_TRACE
++#include <video_font_data.h>
++#include <video_font_8x16.h>
++
+ #define TR_FB		0xdf800000UL
+ #define TR_STRIDE	3840
+-#define TR_FIRST_ROW	260
+-#define TR_PITCH	6
+-#define TR_THICK	4
+-
+-static void tr_fill(unsigned int row, unsigned int rows, unsigned int px,
+-		    unsigned short colour)
+-{
+-	unsigned long base = TR_FB + (unsigned long)row * TR_STRIDE;
+-	unsigned int r, x;
+-
+-	for (r = 0; r < rows; r++) {
+-		volatile unsigned short *l =
+-			(volatile unsigned short *)(base + (unsigned long)r * TR_STRIDE);
+-
+-		for (x = 0; x < px; x++)
+-			l[x] = colour;
+-		for (x = 0; x < px * 2; x += 64)
+-			asm volatile("dc civac, %0" : : "r" ((unsigned long)l + x) : "memory");
+-	}
+-	asm volatile("dsb sy" : : : "memory");
+-}
+ 
+ /*
+- * Stateless: the step number comes from __COUNTER__ at build time. Bar row =
+- * 8 * id; the id is also drawn in binary (7 squares, white = 1) so the photo
+- * can be decoded exactly. board_r.c ids are offset by 64 (file name is
+- * "common/board_X.c"; the letter sits at index 13).
++ * Draw text straight into the vendor OSD1 framebuffer (RGB565, stride 3840)
++ * with the built-in 8x16 font, magnified by @scale. Used for bring-up on boards
++ * without a UART.
+  */
+-void sc2_initcall_trace(int failed, int id, const char *file)
++void sc2_text(unsigned int x, unsigned int y, unsigned int scale,
++	      const char *str, unsigned short fg, unsigned short bg,
++	      unsigned int clear_px)
+ {
+-	unsigned int n = id + (file[13] == 'r' ? 64 : 0);
+-	unsigned int row = TR_FIRST_ROW + n * 8;
+-	unsigned int bit;
++	unsigned int row, sy, sx, col;
++	const char *c;
+ 
+-	if (failed) {
+-		tr_fill(TR_FIRST_ROW + 560, 120, 1920, 0xf81f);	/* magenta */
+-		return;
+-	}
+-	tr_fill(row, 6, 500, (n % 5) ? 0x07ff : 0xffff);
+-	for (bit = 0; bit < 7; bit++) {
+-		unsigned long base = TR_FB + (unsigned long)row * TR_STRIDE +
+-				     (600 + bit * 60) * 2;
+-		unsigned int r, x;
+-
+-		for (r = 0; r < 6; r++) {
++	for (row = 0; row < 16; row++) {
++		for (sy = 0; sy < scale; sy++) {
+ 			volatile unsigned short *l = (volatile unsigned short *)
+-				(base + (unsigned long)r * TR_STRIDE);
++				(TR_FB + (unsigned long)(y + row * scale + sy) * TR_STRIDE + x * 2);
++			unsigned int px = 0;
+ 
+-			for (x = 0; x < 48; x++)
+-				l[x] = (n >> (6 - bit)) & 1 ? 0xffff : 0x0010;
+-			asm volatile("dc civac, %0" : : "r" ((unsigned long)l) : "memory");
+-			asm volatile("dc civac, %0" : : "r" ((unsigned long)l + 64) : "memory");
++			for (c = str; *c; c++) {
++				unsigned char bits =
++					video_fontdata_8x16[(unsigned char)*c * 16 + row];
++
++				for (col = 0; col < 8; col++)
++					for (sx = 0; sx < scale; sx++)
++						l[px++] = (bits >> (7 - col)) & 1 ? fg : bg;
++			}
++			while (px < clear_px)
++				l[px++] = bg;
++			for (col = 0; col < px * 2; col += 64)
++				asm volatile("dc civac, %0" : : "r" ((unsigned long)l + col) : "memory");
+ 		}
+ 	}
+ 	asm volatile("dsb sy" : : : "memory");
+ }
++
++void sc2_initcall_trace(int failed, int id, const char *file, const char *name)
++{
++	char buf[48];
++	unsigned int i = 0, n = 0, len = 0;
++
++	while (file[len])
++		len++;
++	buf[i++] = file[len - 3] == 'r' ? 'R' : 'F';	/* "..board_X.c" */
++	buf[i++] = '0' + (id / 10) % 10;
++	buf[i++] = '0' + id % 10;
++	buf[i++] = ' ';
++	while (name[n] && i < sizeof(buf) - 1)
++		buf[i++] = name[n++];
++	buf[i] = 0;
++	if (failed)
++		sc2_text(40, 260, 3, buf, 0xffff, 0xf800, 1880);	/* white on red */
++	else
++		sc2_text(40, 260, 3, buf, 0xffff, 0x0000, 1880);
++}
+ #endif
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index 19f361ad..fafe4e8c 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -114,39 +114,39 @@ static void vontar_x4_mark(unsigned int stage, u16 colour)
+ }
+ 
+ /*
+- * Show OSD/VPP registers on screen as 32 binary squares per register (white =
+- * 1, dark blue = 0, MSB left) at x = 1100.., rows 260 + 24 * k. Each register
+- * is painted right after it was read, so a hang shows which read killed it.
++ * Print OSD/VPP registers as text ("1A10 0000001F"), one per line, painted
++ * right after each read so a hang shows which read killed it.
+  */
++#ifdef CONFIG_SC2_INITCALL_TRACE
++void sc2_text(unsigned int x, unsigned int y, unsigned int scale,
++	      const char *str, unsigned short fg, unsigned short bg,
++	      unsigned int clear_px);
++
+ static void vontar_x4_show_regs(void)
+ {
+ 	static const u16 regs[] = {
+ 		0x1a10, 0x1a13, 0x1a1b, 0x1a1c, 0x1a1d, 0x1a1e, 0x1d21,
+ 		0x1dc8, 0x1dc9, 0x1dca, 0x1dcb, 0x1df1, 0x1df5, 0x1df6,
+ 	};
+-	unsigned int k, bit, r, x;
++	static const char hex[] = "0123456789ABCDEF";
++	unsigned int k, i;
+ 
+ 	for (k = 0; k < ARRAY_SIZE(regs); k++) {
+ 		u32 v = readl((void *)(VPU_BASE + ((unsigned long)regs[k] << 2)));
+-
+-		for (bit = 0; bit < 32; bit++) {
+-			u16 c = (v >> (31 - bit)) & 1 ? 0xffff : 0x0010;
+-			unsigned long base = FB_BASE +
+-				(unsigned long)(260 + 24 * k) * FB_STRIDE +
+-				(1100 + bit * 24) * 2;
+-
+-			for (r = 0; r < 18; r++) {
+-				volatile u16 *l = (volatile u16 *)
+-					(base + (unsigned long)r * FB_STRIDE);
+-
+-				for (x = 0; x < 20; x++)
+-					l[x] = c;
+-				asm volatile("dc civac, %0" : : "r" ((unsigned long)l) : "memory");
+-			}
+-		}
+-		asm volatile("dsb sy" : : : "memory");
++		char buf[16];
++
++		for (i = 0; i < 4; i++)
++			buf[i] = hex[(regs[k] >> (12 - 4 * i)) & 0xf];
++		buf[4] = ' ';
++		for (i = 0; i < 8; i++)
++			buf[5 + i] = hex[(v >> (28 - 4 * i)) & 0xf];
++		buf[13] = 0;
++		sc2_text(40, 340 + 34 * k, 2, buf, 0xffff, 0x0000, 0);
+ 	}
+ }
++#else
++static void vontar_x4_show_regs(void) { }
++#endif
+ 
+ int board_early_init_f(void)
+ {
+diff --git a/include/initcall.h b/include/initcall.h
+index e9966a88..23eb86e1 100644
+--- a/include/initcall.h
++++ b/include/initcall.h
+@@ -13,18 +13,19 @@
+ _Static_assert(EVT_COUNT < 256, "Can only support 256 event types with 8 bits");
+ 
+ #ifdef CONFIG_SC2_INITCALL_TRACE
+-void sc2_initcall_trace(int failed, int id, const char *file);
+-#define INITCALL_TRACE(_f, _id)	sc2_initcall_trace(_f, _id, __FILE__)
++void sc2_initcall_trace(int failed, int id, const char *file,
++			const char *name);
++#define INITCALL_TRACE(_f, _id, _n)	sc2_initcall_trace(_f, _id, __FILE__, _n)
+ #else
+-#define INITCALL_TRACE(_f, _id)
++#define INITCALL_TRACE(_f, _id, _n)
+ #endif
+ 
+ #define INITCALL(_call) \
+ 	do { \
+ 		int _id = __COUNTER__; \
+-		INITCALL_TRACE(0, _id); \
++		INITCALL_TRACE(0, _id, #_call); \
+ 		if (_call()) { \
+-			INITCALL_TRACE(1, _id); \
++			INITCALL_TRACE(1, _id, #_call); \
+ 			printf("%s(): initcall %s() failed\n", __func__, \
+ 			       #_call); \
+ 			hang(); \
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,0 +1,63 @@
+From c28fdf276bc6c56e08cd9f01c6844e8b37fece27 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 12 Dec 2026 01:51:15 +0400
+Subject: [PATCH] TEMP: trace bulk results, freeze on the first failed bulk
+ transfer
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ common/usb_storage.c         |  1 +
+ drivers/usb/host/xhci-ring.c | 18 ++++++++++++++++++
+ 2 files changed, 19 insertions(+)
+
+diff --git a/common/usb_storage.c b/common/usb_storage.c
+index ac331f1c..077b48e3 100644
+--- a/common/usb_storage.c
++++ b/common/usb_storage.c
+@@ -31,6 +31,7 @@
+  * only been tested with USB memory sticks.
+  */
+ 
++#define DEBUG /* TEMP: USB bulk bring-up trace */
+ #include <blk.h>
+ #include <bootdev.h>
+ #include <command.h>
+diff --git a/drivers/usb/host/xhci-ring.c b/drivers/usb/host/xhci-ring.c
+index 6f5c4ec9..3362575a 100644
+--- a/drivers/usb/host/xhci-ring.c
++++ b/drivers/usb/host/xhci-ring.c
+@@ -13,6 +13,7 @@
+  *	    Vikas Sajjan <vikas.sajjan@samsung.com>
+  */
+ 
++#define DEBUG /* TEMP: USB bulk bring-up trace */
+ #include <cpu_func.h>
+ #include <log.h>
+ #include <asm/byteorder.h>
+@@ -824,6 +825,23 @@ again:
+ 	BUG_ON(TRB_TO_EP_INDEX(field) != ep_index);
+ 
+ 	record_transfer_result(udev, event, available_length);
++	{
++		/* TEMP bring-up trace: show every bulk result, freeze on the first bad one */
++		int comp = GET_COMP_CODE(le32_to_cpu(event->trans_event.transfer_len));
++		unsigned char *b = buffer;
++		int i;
++
++		printf("BULK ep=%d %s len=%d comp=%d act=%d buf=",
++		       ep_index, (pipe & USB_DIR_IN) ? "IN" : "OUT", length, comp, udev->act_len);
++		for (i = 0; i < length && i < 16; i++)
++			printf("%02x", b[i]);
++		printf("\n");
++		if (comp != COMP_SUCCESS && comp != COMP_SHORT_TX) {
++			printf("BULK FAILED comp=%d, halting here\n", comp);
++			for (;;)
++				;
++		}
++	}
+ 	xhci_acknowledge_event(ctrl);
+ 	xhci_inval_cache((uintptr_t)buffer, length);
+ 	xhci_dma_unmap(ctrl, buf_64, length);
+-- 
+2.54.0 (Apple Git-157)
+

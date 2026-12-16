@@ -1,0 +1,93 @@
+From 624916be7bf988ef4310037c873f8ed02b54c068 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 12 Dec 2026 13:18:44 +0400
+Subject: [PATCH] usb: SC2 PHY: apply the Linux host trim tuning
+ (0x10=0x8000fff, 0xc|=7, 0x38 bits 27-28 cleared); eth: bring-up prints
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ board/amlogic/vontar-x4/vontar-x4.c | 19 ++++++++++++++++++-
+ drivers/net/designware.c            |  5 ++++-
+ drivers/net/dwmac_meson8b.c         |  1 +
+ 3 files changed, 23 insertions(+), 2 deletions(-)
+
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index 3b01c1d6..40def7f1 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -534,11 +534,28 @@ static void vontar_x4_usb_set_pll(unsigned long base)
+ 	writel((0x09400414 | X4_USB_PHY2_ENABLE) & ~X4_USB_PHY2_RESET, base + 0x40);
+ 	writel(0xfe18, base + 0x50);
+ 	writel(0x2a, base + 0x54);
+-	/* set_pll_Calibration_default() */
++	/*
++	 * set_pll_Calibration_default(); the Linux driver (vendor 5.4,
++	 * set_usb_pll(), phy_version != 0) falls back to 0x800001f when the
++	 * trim bits read as zero.
++	 */
+ 	tmp = readl(base + 0x8) & 0xfff;
++	if (!tmp)
++		tmp = 0x800001f;
+ 	tmp |= readl(base + 0x10);
+ 	writel(tmp, base + 0x10);
+ 	writel(0x3c, base + 0x0c);		/* tuning: disconnect threshold */
++	/* new disconnect threshold, bits 27-28 of 0x38 (Linux: pll_dis_thred_enhance = 0) */
++	writel(readl(base + 0x38) & ~0x18000000, base + 0x38);
++	writel(0x78000, base + 0x34);
++
++	/*
++	 * Host tuning, Linux set_usb_phy_trim_tuning(default_val = 0): maximum
++	 * transmitter trim. The vendor U-Boot skips it for this PHY version, but
++	 * without it 512-byte HS packets fail with USB transaction errors here.
++	 */
++	writel(readl(base + 0x0c) | 0x07, base + 0x0c);
++	writel(0x8000fff, base + 0x10);
+ 	writel(0x78000, base + 0x34);
+ }
+ 
+diff --git a/drivers/net/designware.c b/drivers/net/designware.c
+index 45964ce0..5233dbb6 100644
+--- a/drivers/net/designware.c
++++ b/drivers/net/designware.c
+@@ -976,8 +976,9 @@ int designware_eth_probe(struct udevice *dev)
+ 		priv->dev = dev;
+ 	}
+ 
++	printf("dw: mdio ready, ret before phy=%d\n", ret);
+ 	ret = dw_phy_init(priv, dev);
+-	debug("%s, ret=%d\n", __func__, ret);
++	printf("dw: dw_phy_init ret=%d\n", ret);
+ 	if (!ret)
+ 		return 0;
+ 
+@@ -1035,6 +1036,7 @@ int designware_eth_of_to_plat(struct udevice *dev)
+ 
+ 	pdata->iobase = dev_read_addr(dev);
+ 	pdata->phy_interface = dev_read_phy_mode(dev);
++	printf("dw: of_to_plat iobase=%lx phy_mode=%d\n", (ulong)pdata->iobase, pdata->phy_interface);
+ 	if (pdata->phy_interface == PHY_INTERFACE_MODE_NA)
+ 		return -EINVAL;
+ 
+@@ -1046,6 +1048,7 @@ int designware_eth_of_to_plat(struct udevice *dev)
+ 
+ 	ret = gpio_request_by_name(dev, "snps,reset-gpio", 0,
+ 		&priv->reset_gpio, reset_flags);
++	printf("dw: reset-gpio request ret=%d\n", ret);
+ 	if (ret == 0) {
+ 		ret = dev_read_u32_array(dev, "snps,reset-delays-us",
+ 					 dw_pdata->reset_delays, 3);
+diff --git a/drivers/net/dwmac_meson8b.c b/drivers/net/dwmac_meson8b.c
+index 36681b9e..5534cd88 100644
+--- a/drivers/net/dwmac_meson8b.c
++++ b/drivers/net/dwmac_meson8b.c
+@@ -42,6 +42,7 @@ static int dwmac_meson8b_of_to_plat(struct udevice *dev)
+ 	struct dwmac_meson8b_plat *pdata = dev_get_plat(dev);
+ 
+ 	pdata->regs = dev_read_addr_index_ptr(dev, 1);
++	printf("dwmac: prg regs=%p\n", pdata->regs);
+ 	if (!pdata->regs)
+ 		return -EINVAL;
+ 
+-- 
+2.54.0 (Apple Git-157)
+
