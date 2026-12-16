@@ -1,25 +1,48 @@
-# H96 Max V11 SD image (GitHub Actions)
+# TV box build artifacts
 
-`.github/workflows/h96-image.yml` builds the complete bootable SD-card image and uploads it as a
-`LiberNT-H96-Max-V11-SD-<type>-<commit>.zip` artifact (unzip, then write the `.img` to the card).
+The [TV box workflow](../../.github/workflows/h96-image.yml) builds the ARM64 system once
+with the H96 Max V11 profile and the Mali-450 Mesa feed. It builds three U-Boot artifacts in
+parallel. Only RK3318 has a disk packaging job.
 
-Everything the image needs besides the source tree lives here:
-
-| Path | What |
+| Artifact | Contents |
 | --- | --- |
-| `u-boot-patches/` | The H96 series on top of upstream U-Boot `v2026.04` (`git format-patch`), applied by `build-uboot.sh` |
-| `chainload/build-chain-image.sh` | Wraps U-Boot into the Linux-protocol uImage the Rockchip miniloader starts |
-| `blobs/idbloader.bin` | RK3318 miniloader (sector 64 of the Multitool image, 120 KiB) |
-| `blobs/trustos.img` | RK3318 trust package from the Multitool BSP |
-| `blobs/rk3318-box.dtb` | Armbian `rk3318-box` device tree |
-| `blobs/nvram_4334.txt` | BCM4334 NVRAM taken from the box's Android |
-| `build-uboot.sh` | Clones U-Boot `v2026.04`, applies the patches, builds `u-boot-dtb.bin` + the chain uImage |
-| `assemble-sd-image.sh` | Writes the miniloader, U-Boot and trust into `LiberNT.img` at their fixed sectors |
+| tvbox-system | system.ntfs formatted for an 80 MiB start, ARM64 EFI Boot Manager binaries, and the inputs and host tools for generating the RK3318 BCD and disk |
+| bootloader-rk3318 | u-boot-dtb.bin and LiberNT-H96-Max-V11-U-Boot-Chain.uImage |
+| bootloader-vontar-x3 | u-boot.bin, aml_autoscript, and the X3 handoff DTB |
+| bootloader-vontar-x4 | x4-chain.uImage, aml_autoscript, and the X4 handoff DTB |
+| LiberNT-H96-Max-V11-SD | ZIP with the verified RK3318 SD image and writing instructions |
 
-The Mali-450 (lima) Mesa driver comes from the `mesa` feed. The workflow points the feed at
-`https://github.com/devbis/libernt-mesa.git` branch `libernt-h96-mali450`; set the repository variables
-`H96_MESA_FEED_URL` / `H96_MESA_FEED_BRANCH` to use another one.
+The workflow defaults to release. Manual runs also offer debug. Set H96_MESA_FEED_URL and
+H96_MESA_FEED_BRANCH to override the default Mesa feed.
 
-Refreshing the U-Boot series after changing the local tree:
+## Local build
 
-    git -C u-boot format-patch --binary -N -o tools/h96-image/u-boot-patches v2026.04..HEAD
+Configure LiberNT for ARM64 with `LNTCONFIG_PROFILE=profile_h96_max_v11`,
+`H96_MAX_V11_SYSTEM_ONLY=ON`, and `BRCM4334_NVRAM` pointing to `blobs/nvram_4334.txt`.
+Use the workflow's Mesa feed with `MESA_GALLIUM_FROM_SOURCE=ON` and build `submodules`
+before building `tvbox-system`. The export builds Mesa before collecting the partition's
+files. The output is in the build tree's `tvbox-system/`.
+
+On Linux, build the selected U-Boot chain with `build-uboot.sh <board> <output-dir>`.
+The script clones and checks U-Boot v2026.07 at
+`ece349ade2973e220f524ce59e59711cc919263f` and applies the board's patch series.
+RK3318 uses `u-boot-patches/`, and Vontar uses `vontar-x3-patches/` or
+`vontar-x4-patches/`.
+
+Run `assemble-sd-image.sh <tvbox-system-dir> <rk3318-bootloader-dir> <output.img>` to
+assemble and verify the RK3318 image. The fixed GPT layout includes the Multitool IDB
+at LBA 64, U-Boot at LBA 16384, trust at LBA 24576, and the board's EFI partition at
+LBA 32768. The BCD is generated from LiberNT's standard GPT BCD template. The
+assembler writes the same NTFS bytes exported by the system build.
+
+## Vontar EFI handoff
+
+The vendor scripts load a 16 MiB `esp.img` at `0x30000000`. The RAM ESP needs
+`EFI/BOOT/BOOTAA64.EFI`, the board's BCD under `EFI/LiberNT/Boot/BCD`, and the
+handoff DTB under `dtb/amlogic/`. Use the DTB filename from the bootloader artifact.
+X3 runs `efiboot` by default. On X4, run `run efiboot` from the second-stage prompt.
+
+Hardware acceptance covers an H96 cold boot from SD and a Vontar EFI handoff with
+more than ten minutes of uptime on each board. After the Vontar drivers are
+integrated, verify that each board's BCD resolves the system partition from the RAM
+ESP and repeat the uptime check in LiberNT.
