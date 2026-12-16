@@ -130,7 +130,7 @@ if(ARCH STREQUAL "arm64")
         message(STATUS "ARM64: RPi boot files validated (${_rpi_file_count} files)")
     endif()
 
-    if(VONTAR_X3_SUPPORT)
+    if(VONTAR_X3_SUPPORT AND NOT H96_MAX_V11_SYSTEM_ONLY)
         set(VONTAR_X3_DTB "${_ARM64_BOOT_MEDIA_DIR}/amlogic/meson-sm1-hk1box-vontar-x3.dtb")
         set(VONTAR_X3_BOOT_DIR "${_ARM64_BOOT_MEDIA_DIR}/amlogic/vontar-x3")
         set(VONTAR_X3_BOOT_SCRIPT "${VONTAR_X3_BOOT_DIR}/boot.scr")

@@ -641,7 +641,7 @@ if(STARFIVE_JH7110_SUPPORT)
         -add ${STARFIVE_JH7110_UENV} vf2_uEnv.txt)
     list(APPEND _preinstall_partition_deps ${STARFIVE_JH7110_DTB} ${STARFIVE_JH7110_UENV})
 endif()
-if(VONTAR_X3_SUPPORT)
+if(VONTAR_X3_SUPPORT AND NOT H96_MAX_V11_SYSTEM_ONLY)
     list(APPEND _preinstall_boot_partition_files
         -add ${VONTAR_X3_BOOT_SCRIPT} boot.scr
         -add ${VONTAR_X3_BOOT_SCRIPT_SOURCE} boot.cmd
