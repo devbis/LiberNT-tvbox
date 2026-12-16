@@ -1,0 +1,62 @@
+From 59235c31f2e31955654f39c536e4ec29de007987 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 12 Dec 2026 00:09:19 +0400
+Subject: [PATCH] board: vontar-x4: x4mark command (paint+flush+video sync) and
+ markers in bootcommand
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ board/amlogic/vontar-x4/vontar-x4.c | 19 +++++++++++++++++++
+ configs/vontar_x4_defconfig         |  2 +-
+ 2 files changed, 20 insertions(+), 1 deletion(-)
+
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index 2afa20b2..52910ac9 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -14,6 +14,8 @@
+ #include <log.h>
+ #include <asm/global_data.h>
+ #include <asm/io.h>
++#include <command.h>
++#include <video.h>
+ #include <cpu_func.h>
+ #include <linux/libfdt.h>
+ 
+@@ -327,3 +329,20 @@ int misc_init_r(void)
+ 	vontar_x4_mark(5, 0x001f);	/* blue: misc_init_r */
+ 	return 0;
+ }
++
++/*
++ * x4mark <stage> <rgb565>: paint a 12-row band at stage*12 in the top-left corner
++ * of the OSD framebuffer, flush it and sync the video console. For bring-up on a
++ * board without a serial console: lets bootcommand show how far it got.
++ */
++static int do_x4mark(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
++{
++	if (argc != 3)
++		return CMD_RET_USAGE;
++	vontar_x4_mark(simple_strtoul(argv[1], NULL, 0), simple_strtoul(argv[2], NULL, 0));
++	video_sync_all();
++
++	return 0;
++}
++
++U_BOOT_CMD(x4mark, 3, 0, do_x4mark, "paint a bring-up stage band", "<stage> <rgb565>");
+diff --git a/configs/vontar_x4_defconfig b/configs/vontar_x4_defconfig
+index 553141db..741681b7 100644
+--- a/configs/vontar_x4_defconfig
++++ b/configs/vontar_x4_defconfig
+@@ -21,7 +21,7 @@ CONFIG_REMAKE_ELF=y
+ CONFIG_FIT=y
+ CONFIG_SYS_MAXARGS=32
+ CONFIG_BOOTDELAY=0
+-CONFIG_BOOTCOMMAND="setenv stdout serial,vidconsole; setenv stderr serial,vidconsole; echo LiberNT X4 U-Boot; mmc list; for i in 0 1 2; do echo == mmc $i; mmc dev $i; mmc info; mmc part; done; sleep 3; bootefi 0x20000000 ${fdtcontroladdr}"
++CONFIG_BOOTCOMMAND="x4mark 40 0xf800; setenv stdout serial,vidconsole; setenv stderr serial,vidconsole; x4mark 41 0x07e0; echo LiberNT X4 U-Boot; x4mark 42 0x001f; mmc list; x4mark 43 0xffe0; for i in 0 1 2; do echo == mmc $i; mmc dev $i; mmc info; mmc part; x4mark 44 0x07ff; done; x4mark 45 0xf81f; sleep 3; x4mark 46 0xffff; bootefi 0x20000000 ${fdtcontroladdr}; x4mark 47 0xf800"
+ # CONFIG_DISPLAY_CPUINFO is not set
+ # CONFIG_DISPLAY_BOARDINFO is not set
+ CONFIG_SYS_PROMPT="x4 # "
+-- 
+2.54.0 (Apple Git-157)
+

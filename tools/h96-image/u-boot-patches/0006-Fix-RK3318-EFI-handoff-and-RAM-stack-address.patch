@@ -1,4 +1,4 @@
-From 9a4ee8226f3ad75ba2ef5554fa64e6af8e558a39 Mon Sep 17 00:00:00 2001
+From 6c7523f7042828598bb772a237fe79d8419a5466 Mon Sep 17 00:00:00 2001
 From: Ivan Belokobylskiy <belokobylskij@gmail.com>
 Date: Tue, 1 Dec 2026 20:08:43 +0400
 Subject: [PATCH] Fix RK3318 EFI handoff and RAM stack address
@@ -11,10 +11,10 @@ Subject: [PATCH] Fix RK3318 EFI handoff and RAM stack address
  4 files changed, 34 insertions(+), 6 deletions(-)
 
 diff --git a/common/board_f.c b/common/board_f.c
-index 2e72a054..08a7a497 100644
+index 2c766a2a..23aedfe8 100644
 --- a/common/board_f.c
 +++ b/common/board_f.c
-@@ -498,7 +498,23 @@ static int reserve_uboot(void)
+@@ -497,7 +497,23 @@ static int reserve_uboot(void)
   */
  static unsigned long reserve_stack_aligned(size_t size)
  {

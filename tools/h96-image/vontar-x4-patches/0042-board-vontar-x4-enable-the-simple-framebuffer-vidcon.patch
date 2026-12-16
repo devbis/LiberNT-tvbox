@@ -1,0 +1,45 @@
+From e76c91e9a44b0fcca287a72c126f0a1c528244fc Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 12 Dec 2026 00:03:13 +0400
+Subject: [PATCH] board: vontar-x4: enable the simple-framebuffer
+ (vidconsole/GOP); stop tracing over the console
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/dts/meson-sc2-vontar-x4.dts | 5 ++++-
+ arch/arm/mach-meson/board-sc2.c      | 3 +++
+ 2 files changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm/dts/meson-sc2-vontar-x4.dts b/arch/arm/dts/meson-sc2-vontar-x4.dts
+index 41da959b..567fffeb 100644
+--- a/arch/arm/dts/meson-sc2-vontar-x4.dts
++++ b/arch/arm/dts/meson-sc2-vontar-x4.dts
+@@ -36,7 +36,10 @@
+ 			height = <1080>;
+ 			stride = <3840>;
+ 			format = "r5g6b5";
+-			status = "disabled"; /* TEMP: bring-up markers only */
++			/*
++			 * Row pitch is 3840 B (1920 px): confirmed with the vendor OSD
++			 * free-scale switched off ("osd close; osd open; osd enable").
++			 */
+ 		};
+ 	};
+ 
+diff --git a/arch/arm/mach-meson/board-sc2.c b/arch/arm/mach-meson/board-sc2.c
+index 5b54845c..ffb066b2 100644
+--- a/arch/arm/mach-meson/board-sc2.c
++++ b/arch/arm/mach-meson/board-sc2.c
+@@ -260,6 +260,9 @@ void sc2_initcall_trace(int failed, int id, const char *file, const char *name)
+ 	while (name[n] && i < sizeof(buf) - 1)
+ 		buf[i++] = name[n++];
+ 	buf[i] = 0;
++	/* From R20 on the video console may be running: do not paint over it */
++	if (buf[0] == 'R' && id >= 20)
++		return;
+ 	if (buf[0] == 'F' && id < 64)
+ 		*HIST(id) = gd->relocaddr;
+ 	sc2_text(8, 80, 3, buf, 0xffff, failed ? 0xf800 : 0x0000, 1200, TR_STRIDE);
+-- 
+2.54.0 (Apple Git-157)
+

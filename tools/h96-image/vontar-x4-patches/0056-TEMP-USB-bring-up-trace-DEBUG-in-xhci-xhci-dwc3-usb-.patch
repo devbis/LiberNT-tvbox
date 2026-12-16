@@ -1,0 +1,74 @@
+From e7634df5360a920c3281506f0a0ddc3501af0d80 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 12 Dec 2026 01:38:19 +0400
+Subject: [PATCH] TEMP: USB bring-up trace (DEBUG in xhci, xhci-dwc3, usb core,
+ hub)
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ common/usb.c                 | 3 ++-
+ common/usb_hub.c             | 1 +
+ drivers/usb/host/xhci-dwc3.c | 1 +
+ drivers/usb/host/xhci.c      | 1 +
+ 4 files changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/common/usb.c b/common/usb.c
+index 6a4ad346..40dbfc01 100644
+--- a/common/usb.c
++++ b/common/usb.c
+@@ -25,6 +25,7 @@
+  *
+  * For each transfer (except "Interrupt") we wait for completion.
+  */
++#define DEBUG /* TEMP: USB bring-up trace */
+ #include <command.h>
+ #include <dm.h>
+ #include <dm/device_compat.h>
+@@ -92,7 +93,7 @@ int usb_init(void)
+ 		 */
+ 		controllers_initialized++;
+ 		start_index = dev_index;
+-		printf("scanning bus %d for devices... ", i);
++		printf("scanning bus %d for devices...\n", i);
+ 		ret = usb_alloc_new_device(ctrl, &dev);
+ 		if (ret)
+ 			break;
+diff --git a/common/usb_hub.c b/common/usb_hub.c
+index 6a4bcec0..efe0927b 100644
+--- a/common/usb_hub.c
++++ b/common/usb_hub.c
+@@ -21,6 +21,7 @@
+  * Probes device for being a hub and configurate it
+  */
+ 
++#define DEBUG /* TEMP: USB bring-up trace */
+ #include <command.h>
+ #include <dm.h>
+ #include <env.h>
+diff --git a/drivers/usb/host/xhci-dwc3.c b/drivers/usb/host/xhci-dwc3.c
+index 8ad07a4b..a8a493dc 100644
+--- a/drivers/usb/host/xhci-dwc3.c
++++ b/drivers/usb/host/xhci-dwc3.c
+@@ -7,6 +7,7 @@
+  * Author: Ramneek Mehresh<ramneek.mehresh@freescale.com>
+  */
+ 
++#define DEBUG /* TEMP: USB bring-up trace */
+ #include <clk.h>
+ #include <dm.h>
+ #include <generic-phy.h>
+diff --git a/drivers/usb/host/xhci.c b/drivers/usb/host/xhci.c
+index c3986dac..09e4ec23 100644
+--- a/drivers/usb/host/xhci.c
++++ b/drivers/usb/host/xhci.c
+@@ -19,6 +19,7 @@
+  * The quirk devices support hasn't been given yet.
+  */
+ 
++#define DEBUG /* TEMP: USB bring-up trace */
+ #include <cpu_func.h>
+ #include <dm.h>
+ #include <dm/device_compat.h>
+-- 
+2.54.0 (Apple Git-157)
+

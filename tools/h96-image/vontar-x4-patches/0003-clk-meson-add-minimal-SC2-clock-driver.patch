@@ -1,0 +1,397 @@
+From f1248581e2056b996c16cc5ee49bb589bf31de09 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Fri, 11 Dec 2026 01:59:56 +0400
+Subject: [PATCH] clk: meson: add minimal SC2 clock driver
+
+Fixed rates, sys/sd_emmc/nand gates, muxes and dividers with register
+offsets from the vendor SC2 clock driver. PLLs are left as configured by
+BL2; only get_rate, enable and disable are implemented.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/dts/meson-sc2-vontar-x4.dts         |   8 +
+ configs/vontar_x4_defconfig                  |   2 +
+ drivers/clk/meson/Kconfig                    |   8 +
+ drivers/clk/meson/Makefile                   |   1 +
+ drivers/clk/meson/sc2.c                      | 239 +++++++++++++++++++
+ include/dt-bindings/clock/amlogic,sc2-clkc.h |  57 +++++
+ 6 files changed, 315 insertions(+)
+ create mode 100644 drivers/clk/meson/sc2.c
+ create mode 100644 include/dt-bindings/clock/amlogic,sc2-clkc.h
+
+diff --git a/arch/arm/dts/meson-sc2-vontar-x4.dts b/arch/arm/dts/meson-sc2-vontar-x4.dts
+index 0d1ea2e5..7dd43e78 100644
+--- a/arch/arm/dts/meson-sc2-vontar-x4.dts
++++ b/arch/arm/dts/meson-sc2-vontar-x4.dts
+@@ -6,6 +6,8 @@
+ 
+ /dts-v1/;
+ 
++#include <dt-bindings/clock/amlogic,sc2-clkc.h>
++
+ / {
+ 	compatible = "vontar,x4", "amlogic,sc2";
+ 	model = "Vontar X4 (Amlogic S905X4)";
+@@ -83,6 +85,12 @@
+ 		#size-cells = <2>;
+ 		ranges;
+ 
++		clkc: clock-controller@fe000000 {
++			compatible = "amlogic,sc2-clkc";
++			reg = <0x0 0xfe000000 0x0 0x49c>;
++			#clock-cells = <1>;
++		};
++
+ 		uart_ao_a: serial@fe07a000 {
+ 			compatible = "amlogic,meson-uart";
+ 			reg = <0x0 0xfe07a000 0x0 0x18>;
+diff --git a/configs/vontar_x4_defconfig b/configs/vontar_x4_defconfig
+index 81e632f7..12334959 100644
+--- a/configs/vontar_x4_defconfig
++++ b/configs/vontar_x4_defconfig
+@@ -39,3 +39,5 @@ CONFIG_VIDEO_DT_SIMPLEFB=y
+ # CONFIG_VIDEO_BPP8 is not set
+ CONFIG_SYS_WHITE_ON_BLACK=y
+ # CONFIG_TOOLS_MKEFICAPSULE is not set
++CONFIG_CLK=y
++CONFIG_CLK_MESON_SC2=y
+diff --git a/drivers/clk/meson/Kconfig b/drivers/clk/meson/Kconfig
+index ee33c611..265479b3 100644
+--- a/drivers/clk/meson/Kconfig
++++ b/drivers/clk/meson/Kconfig
+@@ -30,6 +30,14 @@ config CLK_MESON_A1
+ 	  Enable clock support for the Amlogic A1 SoC family, such as
+ 	  the A113L
+ 
++config CLK_MESON_SC2
++	bool "Enable clock support for Amlogic SC2"
++	depends on CLK && ARCH_MESON
++	default MESON_SC2
++	help
++	  Enable clock support for the Amlogic SC2 SoC family, such as
++	  the S905X4
++
+ config CLK_MESON_MSR
+ 	bool "Enable clock measure driver for Amlogic SoCs"
+ 	depends on CLK && ARCH_MESON
+diff --git a/drivers/clk/meson/Makefile b/drivers/clk/meson/Makefile
+index c7a446e8..e7950d73 100644
+--- a/drivers/clk/meson/Makefile
++++ b/drivers/clk/meson/Makefile
+@@ -9,4 +9,5 @@ obj-$(CONFIG_CLK_MESON_AXG) += axg-ao.o
+ obj-$(CONFIG_CLK_MESON_G12A) += g12a.o
+ obj-$(CONFIG_CLK_MESON_G12A) += g12a-ao.o
+ obj-$(CONFIG_CLK_MESON_A1) += a1.o
++obj-$(CONFIG_CLK_MESON_SC2) += sc2.o
+ obj-$(CONFIG_CLK_MESON_MSR) += clk-measure.o
+diff --git a/drivers/clk/meson/sc2.c b/drivers/clk/meson/sc2.c
+new file mode 100644
+index 00000000..2d06a95a
+--- /dev/null
++++ b/drivers/clk/meson/sc2.c
+@@ -0,0 +1,239 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * Amlogic SC2 (S905X4) clock controller, minimal.
++ *
++ * Register layout comes from the vendor Linux 5.4 driver (sc2.h,
++ * sc2_clk_sdemmc.c). PLLs are expected to be running already (BL2 sets them
++ * up), so this driver does not program them: it models fixed rates, muxes,
++ * dividers and gates, which is what the MMC, USB and UART drivers need.
++ *
++ * Only get_rate, enable and disable are implemented.
++ */
++
++#include <clk-uclass.h>
++#include <dm.h>
++#include <regmap.h>
++#include <linux/bitops.h>
++#include <linux/err.h>
++#include <dt-bindings/clock/amlogic,sc2-clkc.h>
++
++/* CLKCTRL register offsets (index << 2 in the vendor headers) */
++#define CLKCTRL_SYS_CLK_EN0_REG0	(0x0011 << 2)
++#define CLKCTRL_SYS_CLK_EN0_REG1	(0x0012 << 2)
++#define CLKCTRL_SYS_CLK_EN0_REG2	(0x0013 << 2)
++#define CLKCTRL_NAND_CLK_CTRL		(0x005a << 2)
++#define CLKCTRL_SD_EMMC_CLK_CTRL	(0x005b << 2)
++
++#define XTAL_RATE			24000000UL
++#define FIXED_PLL_RATE			2000000000UL
++
++#define NO_PARENT			((unsigned int)-1)
++
++enum sc2_clk_type {
++	SC2_FIXED,	/* constant rate, no parent */
++	SC2_FACTOR,	/* parent * mul / div */
++	SC2_GATE,
++	SC2_MUX,
++	SC2_DIV,
++};
++
++struct sc2_clk_info {
++	const char *name;
++	enum sc2_clk_type type;
++	unsigned int reg;
++	u8 shift;
++	u8 width;
++	u8 mul;
++	u8 div;
++	unsigned long rate;
++	/* parents[0] for single parent types, up to 8 for a mux */
++	unsigned int parents[8];
++};
++
++#define FIXED(_id, _name, _rate)					\
++	[_id] = { .name = _name, .type = SC2_FIXED, .rate = _rate }
++
++#define FACTOR(_id, _name, _parent, _mul, _div)				\
++	[_id] = { .name = _name, .type = SC2_FACTOR, .mul = _mul,	\
++		  .div = _div, .parents = { _parent } }
++
++#define GATE(_id, _name, _reg, _bit, _parent)				\
++	[_id] = { .name = _name, .type = SC2_GATE, .reg = _reg,		\
++		  .shift = _bit, .width = 1, .parents = { _parent } }
++
++#define MUX(_id, _name, _reg, _shift, ...)				\
++	[_id] = { .name = _name, .type = SC2_MUX, .reg = _reg,		\
++		  .shift = _shift, .width = 3, .parents = __VA_ARGS__ }
++
++#define DIV(_id, _name, _reg, _shift, _parent)				\
++	[_id] = { .name = _name, .type = SC2_DIV, .reg = _reg,		\
++		  .shift = _shift, .width = 7, .parents = { _parent } }
++
++/* Mux parents shared by SD_EMMC and NAND: xtal, fclk_div2, fclk_div3,
++ * hifi_pll, fclk_div2p5, mpll2, mpll3, gp0_pll. PLLs not modelled here are
++ * marked NO_PARENT and report an unknown rate.
++ */
++#define MMC_PARENTS {							\
++	CLKID_XTAL, CLKID_FCLK_DIV2, CLKID_FCLK_DIV3, NO_PARENT,	\
++	CLKID_FCLK_DIV2P5, NO_PARENT, NO_PARENT, NO_PARENT }
++
++static const struct sc2_clk_info sc2_clocks[CLKID_SC2_NR] = {
++	FIXED(CLKID_XTAL, "xtal", XTAL_RATE),
++	FIXED(CLKID_FIXED_PLL, "fixed_pll", FIXED_PLL_RATE),
++	FACTOR(CLKID_FCLK_DIV2, "fclk_div2", CLKID_FIXED_PLL, 1, 2),
++	FACTOR(CLKID_FCLK_DIV2P5, "fclk_div2p5", CLKID_FIXED_PLL, 2, 5),
++	FACTOR(CLKID_FCLK_DIV3, "fclk_div3", CLKID_FIXED_PLL, 1, 3),
++	FACTOR(CLKID_FCLK_DIV4, "fclk_div4", CLKID_FIXED_PLL, 1, 4),
++	FACTOR(CLKID_FCLK_DIV5, "fclk_div5", CLKID_FIXED_PLL, 1, 5),
++	FACTOR(CLKID_FCLK_DIV7, "fclk_div7", CLKID_FIXED_PLL, 1, 7),
++	/* sys_clk is set up by BL2; this rate is nominal, not read back */
++	FIXED(CLKID_SYS, "sys_clk", 166666667),
++
++	GATE(CLKID_ETHPHY, "ethphy", CLKCTRL_SYS_CLK_EN0_REG0, 4, CLKID_SYS),
++	GATE(CLKID_SDEMMCA, "sdemmca", CLKCTRL_SYS_CLK_EN0_REG0, 24, CLKID_SYS),
++	GATE(CLKID_SDEMMCB, "sdemmcb", CLKCTRL_SYS_CLK_EN0_REG0, 25, CLKID_SYS),
++	GATE(CLKID_NAND, "nand", CLKCTRL_SYS_CLK_EN0_REG0, 26, CLKID_SYS),
++
++	GATE(CLKID_ETH, "eth", CLKCTRL_SYS_CLK_EN0_REG1, 3, CLKID_SYS),
++	GATE(CLKID_UART_A, "uart_a", CLKCTRL_SYS_CLK_EN0_REG1, 5, CLKID_SYS),
++	GATE(CLKID_UART_B, "uart_b", CLKCTRL_SYS_CLK_EN0_REG1, 6, CLKID_SYS),
++	GATE(CLKID_UART_C, "uart_c", CLKCTRL_SYS_CLK_EN0_REG1, 7, CLKID_SYS),
++	GATE(CLKID_UART_D, "uart_d", CLKCTRL_SYS_CLK_EN0_REG1, 8, CLKID_SYS),
++	GATE(CLKID_UART_E, "uart_e", CLKCTRL_SYS_CLK_EN0_REG1, 9, CLKID_SYS),
++	GATE(CLKID_USB, "usb", CLKCTRL_SYS_CLK_EN0_REG1, 26, CLKID_SYS),
++	GATE(CLKID_I2C_M_A, "i2c_m_a", CLKCTRL_SYS_CLK_EN0_REG1, 30, CLKID_SYS),
++	GATE(CLKID_I2C_M_B, "i2c_m_b", CLKCTRL_SYS_CLK_EN0_REG1, 31, CLKID_SYS),
++
++	GATE(CLKID_I2C_M_C, "i2c_m_c", CLKCTRL_SYS_CLK_EN0_REG2, 0, CLKID_SYS),
++	GATE(CLKID_I2C_M_D, "i2c_m_d", CLKCTRL_SYS_CLK_EN0_REG2, 1, CLKID_SYS),
++
++	MUX(CLKID_SD_EMMC_A_MUX, "sd_emmc_a_mux", CLKCTRL_SD_EMMC_CLK_CTRL, 9,
++	    MMC_PARENTS),
++	DIV(CLKID_SD_EMMC_A_DIV, "sd_emmc_a_div", CLKCTRL_SD_EMMC_CLK_CTRL, 0,
++	    CLKID_SD_EMMC_A_MUX),
++	GATE(CLKID_SD_EMMC_A_GATE, "sd_emmc_a_gate", CLKCTRL_SD_EMMC_CLK_CTRL,
++	     7, CLKID_SD_EMMC_A_DIV),
++	MUX(CLKID_SD_EMMC_B_MUX, "sd_emmc_b_mux", CLKCTRL_SD_EMMC_CLK_CTRL, 25,
++	    MMC_PARENTS),
++	DIV(CLKID_SD_EMMC_B_DIV, "sd_emmc_b_div", CLKCTRL_SD_EMMC_CLK_CTRL, 16,
++	    CLKID_SD_EMMC_B_MUX),
++	GATE(CLKID_SD_EMMC_B_GATE, "sd_emmc_b_gate", CLKCTRL_SD_EMMC_CLK_CTRL,
++	     23, CLKID_SD_EMMC_B_DIV),
++
++	MUX(CLKID_NAND_MUX, "nand_mux", CLKCTRL_NAND_CLK_CTRL, 9, MMC_PARENTS),
++	DIV(CLKID_NAND_DIV, "nand_div", CLKCTRL_NAND_CLK_CTRL, 0,
++	    CLKID_NAND_MUX),
++	GATE(CLKID_NAND_GATE, "nand_gate", CLKCTRL_NAND_CLK_CTRL, 7,
++	     CLKID_NAND_DIV),
++};
++
++struct sc2_clk {
++	struct regmap *map;
++};
++
++static const struct sc2_clk_info *sc2_info(unsigned long id)
++{
++	if (id >= CLKID_SC2_NR || !sc2_clocks[id].name)
++		return NULL;
++
++	return &sc2_clocks[id];
++}
++
++static u32 sc2_field(struct sc2_clk *priv, const struct sc2_clk_info *info)
++{
++	uint val;
++
++	regmap_read(priv->map, info->reg, &val);
++
++	return (val >> info->shift) & GENMASK(info->width - 1, 0);
++}
++
++static ulong sc2_rate(struct sc2_clk *priv, unsigned long id)
++{
++	const struct sc2_clk_info *info = sc2_info(id);
++	unsigned int parent;
++	ulong rate;
++
++	if (!info)
++		return -ENOENT;
++
++	if (info->type == SC2_FIXED)
++		return info->rate;
++
++	parent = info->parents[info->type == SC2_MUX ?
++			       sc2_field(priv, info) : 0];
++	if (parent == NO_PARENT)
++		return -ENODATA;
++
++	rate = sc2_rate(priv, parent);
++	if (IS_ERR_VALUE(rate))
++		return rate;
++
++	switch (info->type) {
++	case SC2_FACTOR:
++		return rate * info->mul / info->div;
++	case SC2_DIV:
++		/* the divider is programmed as value + 1 */
++		return rate / (sc2_field(priv, info) + 1);
++	default:
++		return rate;
++	}
++}
++
++static ulong sc2_clk_get_rate(struct clk *clk)
++{
++	return sc2_rate(dev_get_priv(clk->dev), clk->id);
++}
++
++static int sc2_clk_gate(struct clk *clk, bool on)
++{
++	struct sc2_clk *priv = dev_get_priv(clk->dev);
++	const struct sc2_clk_info *info = sc2_info(clk->id);
++
++	if (!info)
++		return -ENOENT;
++
++	/* only gates can be switched; everything else is always on */
++	if (info->type != SC2_GATE)
++		return 0;
++
++	return regmap_update_bits(priv->map, info->reg, BIT(info->shift),
++				  on ? BIT(info->shift) : 0);
++}
++
++static int sc2_clk_enable(struct clk *clk)
++{
++	return sc2_clk_gate(clk, true);
++}
++
++static int sc2_clk_disable(struct clk *clk)
++{
++	return sc2_clk_gate(clk, false);
++}
++
++static int sc2_clk_probe(struct udevice *dev)
++{
++	struct sc2_clk *priv = dev_get_priv(dev);
++
++	return regmap_init_mem(dev_ofnode(dev), &priv->map);
++}
++
++static const struct clk_ops sc2_clk_ops = {
++	.enable		= sc2_clk_enable,
++	.disable	= sc2_clk_disable,
++	.get_rate	= sc2_clk_get_rate,
++};
++
++static const struct udevice_id sc2_clk_ids[] = {
++	{ .compatible = "amlogic,sc2-clkc" },
++	{ }
++};
++
++U_BOOT_DRIVER(meson_clk_sc2) = {
++	.name		= "meson-clk-sc2",
++	.id		= UCLASS_CLK,
++	.of_match	= sc2_clk_ids,
++	.priv_auto	= sizeof(struct sc2_clk),
++	.ops		= &sc2_clk_ops,
++	.probe		= sc2_clk_probe,
++};
+diff --git a/include/dt-bindings/clock/amlogic,sc2-clkc.h b/include/dt-bindings/clock/amlogic,sc2-clkc.h
+new file mode 100644
+index 00000000..5e94a073
+--- /dev/null
++++ b/include/dt-bindings/clock/amlogic,sc2-clkc.h
+@@ -0,0 +1,57 @@
++/* SPDX-License-Identifier: GPL-2.0+ */
++/*
++ * Clock IDs of the U-Boot SC2 clock driver. These are local to U-Boot and
++ * are not the same numbers as the vendor Linux 5.4 binding.
++ */
++
++#ifndef _DT_BINDINGS_CLOCK_AMLOGIC_SC2_CLKC_H
++#define _DT_BINDINGS_CLOCK_AMLOGIC_SC2_CLKC_H
++
++/* Root and fixed clocks */
++#define CLKID_XTAL			0
++#define CLKID_FIXED_PLL			1
++#define CLKID_FCLK_DIV2			2
++#define CLKID_FCLK_DIV2P5		3
++#define CLKID_FCLK_DIV3			4
++#define CLKID_FCLK_DIV4			5
++#define CLKID_FCLK_DIV5			6
++#define CLKID_FCLK_DIV7			7
++#define CLKID_SYS			8
++
++/* SYS_CLK_EN0_REG0 gates */
++#define CLKID_ETHPHY			9
++#define CLKID_SDEMMCA			10
++#define CLKID_SDEMMCB			11
++#define CLKID_NAND			12
++
++/* SYS_CLK_EN0_REG1 gates */
++#define CLKID_ETH			13
++#define CLKID_UART_A			14
++#define CLKID_UART_B			15
++#define CLKID_UART_C			16
++#define CLKID_UART_D			17
++#define CLKID_UART_E			18
++#define CLKID_USB			19
++#define CLKID_I2C_M_A			20
++#define CLKID_I2C_M_B			21
++
++/* SYS_CLK_EN0_REG2 gates */
++#define CLKID_I2C_M_C			22
++#define CLKID_I2C_M_D			23
++
++/* SD_EMMC_CLK_CTRL: SD_EMMC_A and SD_EMMC_B functional clocks */
++#define CLKID_SD_EMMC_A_MUX		24
++#define CLKID_SD_EMMC_A_DIV		25
++#define CLKID_SD_EMMC_A_GATE		26
++#define CLKID_SD_EMMC_B_MUX		27
++#define CLKID_SD_EMMC_B_DIV		28
++#define CLKID_SD_EMMC_B_GATE		29
++
++/* NAND_CLK_CTRL: functional clock of the eMMC (SD_EMMC_C) controller */
++#define CLKID_NAND_MUX			30
++#define CLKID_NAND_DIV			31
++#define CLKID_NAND_GATE			32
++
++#define CLKID_SC2_NR			33
++
++#endif
+-- 
+2.54.0 (Apple Git-157)
+

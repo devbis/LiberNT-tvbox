@@ -1,4 +1,4 @@
-From 0debc3535658ec24e0ddad4bce5feafb13b7c48b Mon Sep 17 00:00:00 2001
+From 8b68c155563a220f16402c76bd0adea461414f08 Mon Sep 17 00:00:00 2001
 From: Ivan Belokobylskiy <belokobylskij@gmail.com>
 Date: Tue, 1 Dec 2026 17:52:33 +0400
 Subject: [PATCH] Skip RK3318 DMC probe in chain handoff
@@ -8,10 +8,10 @@ Subject: [PATCH] Skip RK3318 DMC probe in chain handoff
  1 file changed, 12 insertions(+)
 
 diff --git a/arch/arm/mach-rockchip/sdram.c b/arch/arm/mach-rockchip/sdram.c
-index d560f90e..525d6bf7 100644
+index ea0e3621..7bf0bae9 100644
 --- a/arch/arm/mach-rockchip/sdram.c
 +++ b/arch/arm/mach-rockchip/sdram.c
-@@ -481,6 +481,17 @@ size_t rockchip_sdram_size(phys_addr_t reg)
+@@ -486,6 +486,17 @@ size_t rockchip_sdram_size(phys_addr_t reg)
  
  int dram_init(void)
  {
@@ -29,7 +29,7 @@ index d560f90e..525d6bf7 100644
  	struct ram_info ram;
  	struct udevice *dev;
  	int ret;
-@@ -501,6 +512,7 @@ int dram_init(void)
+@@ -506,6 +517,7 @@ int dram_init(void)
  	      (unsigned long)ram.base, (unsigned long)ram.size);
  
  	return 0;

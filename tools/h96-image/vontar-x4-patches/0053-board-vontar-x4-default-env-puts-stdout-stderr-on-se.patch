@@ -1,0 +1,39 @@
+From 5275c3f1cbcfb38a2fe0bbf58df26a42c58a5d10 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 12 Dec 2026 01:20:44 +0400
+Subject: [PATCH] board: vontar-x4: default env puts stdout/stderr on serial
+ and vidconsole; show eMMC info in bootcommand
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ board/amlogic/vontar-x4/vontar-x4.env | 4 ++++
+ configs/vontar_x4_defconfig           | 2 +-
+ 2 files changed, 5 insertions(+), 1 deletion(-)
+ create mode 100644 board/amlogic/vontar-x4/vontar-x4.env
+
+diff --git a/board/amlogic/vontar-x4/vontar-x4.env b/board/amlogic/vontar-x4/vontar-x4.env
+new file mode 100644
+index 00000000..b5b5385e
+--- /dev/null
++++ b/board/amlogic/vontar-x4/vontar-x4.env
+@@ -0,0 +1,4 @@
++/* Default environment for the Vontar X4: console on the video console as well */
++stdin=serial
++stdout=serial,vidconsole
++stderr=serial,vidconsole
+diff --git a/configs/vontar_x4_defconfig b/configs/vontar_x4_defconfig
+index 89fc9f9c..eeacaa4d 100644
+--- a/configs/vontar_x4_defconfig
++++ b/configs/vontar_x4_defconfig
+@@ -21,7 +21,7 @@ CONFIG_REMAKE_ELF=y
+ CONFIG_FIT=y
+ CONFIG_SYS_MAXARGS=32
+ CONFIG_BOOTDELAY=0
+-CONFIG_BOOTCOMMAND="x4video; echo LiberNT X4 U-Boot; coninfo; mmc list; if bootefi 0x20000000:126a00 ${fdtcontroladdr}; then echo bootefi returned OK; else echo bootefi FAILED; fi; while true; do sleep 1; done"
++CONFIG_BOOTCOMMAND="x4video; echo LiberNT X4 U-Boot; coninfo; mmc list; mmc dev 1; mmc info; mmc part; if bootefi 0x20000000:126a00 ${fdtcontroladdr}; then echo bootefi returned OK; else echo bootefi FAILED; fi; while true; do sleep 1; done"
+ # CONFIG_DISPLAY_CPUINFO is not set
+ # CONFIG_DISPLAY_BOARDINFO is not set
+ CONFIG_SYS_PROMPT="x4 # "
+-- 
+2.54.0 (Apple Git-157)
+

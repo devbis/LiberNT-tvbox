@@ -1,0 +1,71 @@
+From 0d1e07c23233f5a5124c1df7423afe53fae06b1e Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Fri, 11 Dec 2026 01:03:41 +0400
+Subject: [PATCH] doc: add Vontar X4 stand-alone init plan
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ doc/board/amlogic/vontar-x4.rst | 51 +++++++++++++++++++++++++++++++++
+ 1 file changed, 51 insertions(+)
+ create mode 100644 doc/board/amlogic/vontar-x4.rst
+
+diff --git a/doc/board/amlogic/vontar-x4.rst b/doc/board/amlogic/vontar-x4.rst
+new file mode 100644
+index 00000000..522928be
+--- /dev/null
++++ b/doc/board/amlogic/vontar-x4.rst
+@@ -0,0 +1,51 @@
++.. SPDX-License-Identifier: GPL-2.0+
++
++Vontar X4 (Amlogic S905X4 / SC2)
++================================
++
++Stand-alone initialisation plan for this U-Boot. Today it is chain-loaded by
++the vendor U-Boot, which has already set up DRAM, BL31, clocks, pinmux and
++the display. The goal is to make every block below work without that.
++
++Reference data
++--------------
++
++* Vendor Android DT (kernel 5.4.125) extracted from the device.
++* Mainline Linux knows S4 (same CLKCTRL layout, not identical): clk
++  ``s4-peripherals.c``/``s4-pll.c``, ``pinctrl-meson-s4.c``,
++  ``meson-secure-pwrc.c``. SC2 itself is not in mainline Linux or U-Boot.
++
++Known register layout (vendor DT)
++---------------------------------
++
++====================  ============================  =========================
++Block                 Address / compatible          Notes
++====================  ============================  =========================
++CLKCTRL               0xfe000000, 0x49c             ``amlogic,sc2-clkc``
++PLL clkctrl           0xfe008000, 0x2e8             same split as S4
++Reset                 0xfe002000, 0x98              ``meson-sc2-reset``
++Periphs pinctrl       0xfe004000                    ``meson-sc2-periphs-pinctrl``
++Power domains         secure monitor, SMC           ``sc2-power-domain``
++UART AO_A             0xfe07a000                    console, 921600 baud
++SD (sd_emmc_b)        0xfe08a000                    ``meson-axg-mmc``
++eMMC / SDIO           see DT                        ``meson-axg-mmc``
++USB2 PHY              0xfe03a000, 0x80              ``amlogic-new-usb2-v2``
++USB3 PHY              vendor DT                     ``amlogic-new-usb3-v2``
++USB DWC3              0xfde00000                    ``meson-g12a-dwc3``
++Ethernet              0xfe024000                    ``meson-axg-dwmac``
++GIC                   0xfff01000                    GIC-400, left to the OS
++====================  ============================  =========================
++
++Milestones
++----------
++
++1. Console and memory: debug UART, DRAM size from BL2 data, memory map.
++   (done, chain-loaded)
++2. Clock controller (fixed PLL rates, gates, MMC/USB/UART muxes), reset
++   controller, periphs pinctrl and GPIO, power domains over SMC.
++3. eMMC/SD host (reuse ``MMC_MESON_GX``, add SC2 clock/pin setup, HS200).
++4. USB host: USB2/USB3 PHY, DWC3 glue, port power GPIO.
++5. Display: VPU/OSD + HDMI TX bring-up and EDID, ``simple-framebuffer``
++   handoff for EFI GOP.
++6. Environment, reboot-mode handling, FDT fixups for the OS.
++7. Ethernet, Wi-Fi, IR, audio (not needed to boot).
+-- 
+2.54.0 (Apple Git-157)
+

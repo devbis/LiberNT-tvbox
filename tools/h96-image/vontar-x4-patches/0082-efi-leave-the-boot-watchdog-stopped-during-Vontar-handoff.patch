@@ -1,0 +1,35 @@
+From a32a3e95fa71f3f11255cca7fd47f8edecb829c2 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Wed, 16 Dec 2026 15:25:56 +0400
+Subject: [PATCH] efi: leave the boot watchdog stopped during Vontar handoff
+
+---
+ lib/efi_loader/efi_helper.c | 11 ++---------
+ 1 file changed, 2 insertions(+), 9 deletions(-)
+
+diff --git a/lib/efi_loader/efi_helper.c b/lib/efi_loader/efi_helper.c
+index 44b806aa..161343c7 100644
+--- a/lib/efi_loader/efi_helper.c
++++ b/lib/efi_loader/efi_helper.c
+@@ -675,16 +675,9 @@ efi_status_t do_bootefi_exec(efi_handle_t handle, void *load_options)
+ 	/* On ARM switch from EL3 or secure mode to EL2 or non-secure mode */
+ 	switch_to_non_secure_mode();
+ 
+-	/*
+-	 * The UEFI standard requires that the watchdog timer is set to five
+-	 * minutes when invoking an EFI boot option.
+-	 *
+-	 * Unified Extensible Firmware Interface (UEFI), version 2.7 Errata A
+-	 * 7.5. Miscellaneous Boot Services - EFI_BOOT_SERVICES.SetWatchdogTimer
+-	 */
+-	ret = efi_set_watchdog(300);
++	ret = efi_set_watchdog(0);
+ 	if (ret != EFI_SUCCESS) {
+-		log_err("failed to set watchdog timer\n");
++		log_err("failed to stop watchdog timer\n");
+ 		goto out;
+ 	}
+ 
+-- 
+2.54.0 (Apple Git-157)
+

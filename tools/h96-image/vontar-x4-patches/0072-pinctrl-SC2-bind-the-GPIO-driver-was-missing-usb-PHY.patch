@@ -1,0 +1,100 @@
+From af052469a32a90649d70f658b8848b86fbe5c86f Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 12 Dec 2026 13:41:28 +0400
+Subject: [PATCH] pinctrl: SC2: bind the GPIO driver (was missing); usb: PHY
+ 0x34=0x70000 and no Linux host tuning, as left by the vendor U-Boot
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ board/amlogic/vontar-x4/vontar-x4.c       | 23 ++++++-----------------
+ configs/vontar_x4_defconfig               |  2 +-
+ drivers/pinctrl/meson/pinctrl-meson-sc2.c |  1 +
+ drivers/usb/host/xhci-dwc3.c              |  8 --------
+ 4 files changed, 8 insertions(+), 26 deletions(-)
+
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index 1fbb05dd..e18d482a 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -552,28 +552,17 @@ static void vontar_x4_usb_set_pll(unsigned long base)
+ 	writel(0xfe18, base + 0x50);
+ 	writel(0x2a, base + 0x54);
+ 	/*
+-	 * set_pll_Calibration_default(); the Linux driver (vendor 5.4,
+-	 * set_usb_pll(), phy_version != 0) falls back to 0x800001f when the
+-	 * trim bits read as zero.
++	 * set_pll_Calibration_default(): the trim bits of 0x08 are or-ed into 0x10.
++	 * Verified against the register state the vendor U-Boot leaves on this box:
++	 * 0x10 = 0x040001ff / 0x0400003f, 0x0c = 0x3c, 0x34 = 0x70000 (the "rev B"
++	 * value, USB2_REVB_PHY_PLL_OFFSET_34). The Linux "host trim tuning" (0x10 =
++	 * 0x8000fff, 0x0c |= 7) is NOT applied by the vendor U-Boot and breaks this chip.
+ 	 */
+ 	tmp = readl(base + 0x8) & 0xfff;
+-	if (!tmp)
+-		tmp = 0x800001f;
+ 	tmp |= readl(base + 0x10);
+ 	writel(tmp, base + 0x10);
+ 	writel(0x3c, base + 0x0c);		/* tuning: disconnect threshold */
+-	/* new disconnect threshold, bits 27-28 of 0x38 (Linux: pll_dis_thred_enhance = 0) */
+-	writel(readl(base + 0x38) & ~0x18000000, base + 0x38);
+-	writel(0x78000, base + 0x34);
+-
+-	/*
+-	 * Host tuning, Linux set_usb_phy_trim_tuning(default_val = 0): maximum
+-	 * transmitter trim. The vendor U-Boot skips it for this PHY version, but
+-	 * without it 512-byte HS packets fail with USB transaction errors here.
+-	 */
+-	writel(readl(base + 0x0c) | 0x07, base + 0x0c);
+-	writel(0x8000fff, base + 0x10);
+-	writel(0x78000, base + 0x34);
++	writel(0x70000, base + 0x34);
+ }
+ 
+ static void vontar_x4_usb_phy_init(void)
+diff --git a/configs/vontar_x4_defconfig b/configs/vontar_x4_defconfig
+index 53552d20..3f8539d4 100644
+--- a/configs/vontar_x4_defconfig
++++ b/configs/vontar_x4_defconfig
+@@ -21,7 +21,7 @@ CONFIG_REMAKE_ELF=y
+ CONFIG_FIT=y
+ CONFIG_SYS_MAXARGS=32
+ CONFIG_BOOTDELAY=3
+-CONFIG_BOOTCOMMAND="version; x4gpio; x4eth; echo VENDOR STATE u2p fe03a000; x4rd fe03a000 16; echo PLL0 fe03c000; x4rd fe03c000 24; echo PLL1 fe03e000; x4rd fe03e000 24; echo DWC3 GBUS..GUCTL c100; x4rd fde0c100 16; echo GUSB2PHYCFG c200 GFLADJ c630; x4rd fde0c200 4; x4rd fde0c630 1; echo XHCI op fde00020; x4rd fde00020 12; echo PORTSC fde00420; x4rd fde00420 12; echo RESET fe002000 +40; x4rd fe002000 4; x4rd fe002040 2; echo; echo Dump only: nothing started.; while true; do sleep 1; done"
++CONFIG_BOOTCOMMAND="version; x4gpio; x4eth; x4rng; rng 0 8; x4usbphy; echo OUR PLL0 fe03c000; x4rd fe03c000 24; echo OUR GUSB2PHYCFG; x4rd fde0c200 2; usb start; setenv stdin serial,usbkbd; usb tree; usb part 0; echo OUR GUSB2PHYCFG after; x4rd fde0c200 2; echo; echo Initialisation finished. The boot manager is NOT started.; echo Run efiboot from the UART to start it.; while true; do sleep 1; done"
+ # CONFIG_DISPLAY_CPUINFO is not set
+ # CONFIG_DISPLAY_BOARDINFO is not set
+ CONFIG_SYS_PROMPT="x4 # "
+diff --git a/drivers/pinctrl/meson/pinctrl-meson-sc2.c b/drivers/pinctrl/meson/pinctrl-meson-sc2.c
+index 2231994f..0f12d8da 100644
+--- a/drivers/pinctrl/meson/pinctrl-meson-sc2.c
++++ b/drivers/pinctrl/meson/pinctrl-meson-sc2.c
+@@ -1239,6 +1239,7 @@ static struct meson_pinctrl_data meson_sc2_periphs_pinctrl_data = {
+ 	.num_groups	= ARRAY_SIZE(meson_sc2_periphs_groups),
+ 	.num_funcs	= ARRAY_SIZE(meson_sc2_periphs_functions),
+ 	.num_banks	= ARRAY_SIZE(meson_sc2_periphs_banks),
++	.gpio_driver	= DM_DRIVER_REF(meson_axg_gpio),
+ 	.pmx_data	= &meson_sc2_periphs_pmx_banks_data,
+ };
+ 
+diff --git a/drivers/usb/host/xhci-dwc3.c b/drivers/usb/host/xhci-dwc3.c
+index a26f54c2..dbe06abd 100644
+--- a/drivers/usb/host/xhci-dwc3.c
++++ b/drivers/usb/host/xhci-dwc3.c
+@@ -239,14 +239,6 @@ static int xhci_dwc3_probe(struct udevice *dev)
+ 		}
+ 	}
+ 
+-	/*
+-	 * DWC3 3.20a erratum, "snps,tx-ipgap-linecheck-dis-quirk" in the vendor DT:
+-	 * do not check the line state before an HS transmit (GUCTL1[28]); without it
+-	 * full-size HS bulk packets end in USB transaction errors.
+-	 */
+-	if (dev_read_bool(dev, "snps,tx-ipgap-linecheck-dis-quirk"))
+-		setbits_le32((void *)dwc3_reg + 0x1c, BIT(28));
+-
+ 	dr_mode = usb_get_dr_mode(dev_ofnode(dev));
+ 	if (dr_mode == USB_DR_MODE_OTG &&
+ 	    dev_read_bool(dev, "usb-role-switch")) {
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,0 +1,43 @@
+From 2843e60f4327469a166587d7b35b53a6ea9e73d1 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Fri, 11 Dec 2026 12:48:49 +0400
+Subject: [PATCH] arm: dts: vontar-x4: disable the simple-framebuffer for now
+
+Rendering through the guessed layout produced a corrupted screen; leave
+the vendor OSD untouched until the real address and stride are known.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/dts/meson-sc2-vontar-x4.dts | 2 ++
+ configs/vontar_x4_defconfig          | 2 +-
+ 2 files changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm/dts/meson-sc2-vontar-x4.dts b/arch/arm/dts/meson-sc2-vontar-x4.dts
+index 4d9e665b..9f52f488 100644
+--- a/arch/arm/dts/meson-sc2-vontar-x4.dts
++++ b/arch/arm/dts/meson-sc2-vontar-x4.dts
+@@ -32,6 +32,8 @@
+ 			height = <1080>;
+ 			stride = <7680>;
+ 			format = "a8r8g8b8";
++			/* disabled until the vendor framebuffer address/stride is known */
++			status = "disabled";
+ 		};
+ 	};
+ 
+diff --git a/configs/vontar_x4_defconfig b/configs/vontar_x4_defconfig
+index 066f29fe..2272c0f2 100644
+--- a/configs/vontar_x4_defconfig
++++ b/configs/vontar_x4_defconfig
+@@ -18,7 +18,7 @@ CONFIG_REMAKE_ELF=y
+ CONFIG_FIT=y
+ CONFIG_SYS_MAXARGS=32
+ CONFIG_BOOTDELAY=0
+-CONFIG_BOOTCOMMAND="setenv stdout serial,vidconsole; setenv stderr serial,vidconsole; echo LiberNT X4 U-Boot; mmc list; for i in 0 1 2; do echo == mmc $i; mmc dev $i; mmc info; mmc part; done; sleep 15; bootefi 0x20000000 ${fdtcontroladdr}"
++CONFIG_BOOTCOMMAND="setenv stdout serial,vidconsole; setenv stderr serial,vidconsole; echo LiberNT X4 U-Boot; mmc list; for i in 0 1 2; do echo == mmc $i; mmc dev $i; mmc info; mmc part; done; sleep 3; bootefi 0x20000000 ${fdtcontroladdr}"
+ # CONFIG_DISPLAY_CPUINFO is not set
+ # CONFIG_DISPLAY_BOARDINFO is not set
+ CONFIG_SYS_PROMPT="x4 # "
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,0 +1,97 @@
+From 5488928872d085744f96d00d6345b2da167d6a53 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 12 Dec 2026 01:12:15 +0400
+Subject: [PATCH] video: simplefb: initialise rot (garbage made the console
+ driver name vidconsole<N>); set rot=<0> in the X4 DT
+
+Without a rot property the u32 was left uninitialised, video_post_probe
+then asked for the nonexistent driver vidconsole3158 and the probe failed
+with -ENOENT, leaving no video console.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/dts/meson-sc2-vontar-x4.dts | 1 +
+ drivers/video/simplefb.c             | 4 +---
+ drivers/video/video-uclass.c         | 6 ------
+ 3 files changed, 2 insertions(+), 9 deletions(-)
+
+diff --git a/arch/arm/dts/meson-sc2-vontar-x4.dts b/arch/arm/dts/meson-sc2-vontar-x4.dts
+index 567fffeb..4e896e07 100644
+--- a/arch/arm/dts/meson-sc2-vontar-x4.dts
++++ b/arch/arm/dts/meson-sc2-vontar-x4.dts
+@@ -36,6 +36,7 @@
+ 			height = <1080>;
+ 			stride = <3840>;
+ 			format = "r5g6b5";
++			rot = <0>;
+ 			/*
+ 			 * Row pitch is 3840 B (1920 px): confirmed with the vendor OSD
+ 			 * free-scale switched off ("osd close; osd open; osd enable").
+diff --git a/drivers/video/simplefb.c b/drivers/video/simplefb.c
+index abb860f9..ed8d4170 100644
+--- a/drivers/video/simplefb.c
++++ b/drivers/video/simplefb.c
+@@ -19,12 +19,10 @@ static int simple_video_probe(struct udevice *dev)
+ 	int ret;
+ 	fdt_addr_t base;
+ 	fdt_size_t size;
+-	u32 width, height, stride, rot;
++	u32 width, height, stride, rot = 0;
+ 
+-	printf("SFB probe\n");
+ 	base = dev_read_addr_size(dev, &size);
+ 	if (base == FDT_ADDR_T_NONE) {
+-		printf("SFB no addr\n");
+ 		debug("%s: Failed to decode memory region\n", __func__);
+ 		return -EINVAL;
+ 	}
+diff --git a/drivers/video/video-uclass.c b/drivers/video/video-uclass.c
+index 8ee299bc..228d6bac 100644
+--- a/drivers/video/video-uclass.c
++++ b/drivers/video/video-uclass.c
+@@ -641,7 +641,6 @@ static int video_post_probe(struct udevice *dev)
+ 	struct udevice *cons;
+ 	int ret;
+ 
+-	printf("VP start\n");
+ 	/* Set up the line and display size */
+ 	priv->fb = map_sysmem(plat->base, plat->size);
+ 	if (!priv->line_length)
+@@ -680,7 +679,6 @@ static int video_post_probe(struct udevice *dev)
+ 
+ 	if (!CONFIG_IS_ENABLED(NO_FB_CLEAR))
+ 		video_clear(dev);
+-	printf("VP cleared\n");
+ 
+ 	/*
+ 	 * Create a text console device. For now we always do this, although
+@@ -707,18 +705,15 @@ static int video_post_probe(struct udevice *dev)
+ 	str = strdup(name);
+ 	if (!str)
+ 		return -ENOMEM;
+-	printf("VP bind %s drv=%s\n", name, drv);
+ 	if (priv->vidconsole_drv_name)
+ 		drv_name = priv->vidconsole_drv_name;
+ 	ret = device_bind_driver(dev, drv_name, str, &cons);
+-	printf("VP bind ret=%d\n", ret);
+ 	if (ret) {
+ 		debug("%s: Cannot bind console driver\n", __func__);
+ 		return ret;
+ 	}
+ 
+ 	ret = device_probe(cons);
+-	printf("VP cons probe ret=%d\n", ret);
+ 	if (ret) {
+ 		debug("%s: Cannot probe console driver\n", __func__);
+ 		return ret;
+@@ -743,7 +738,6 @@ static int video_post_probe(struct udevice *dev)
+ 		uc_priv->cyc_active = true;
+ 	}
+ 
+-	printf("VP done\n");
+ 	return 0;
+ };
+ 
+-- 
+2.54.0 (Apple Git-157)
+

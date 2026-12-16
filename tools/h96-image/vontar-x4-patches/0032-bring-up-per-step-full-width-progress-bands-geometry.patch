@@ -1,0 +1,103 @@
+From 944e2c5c1520d6dd4096f5112b6b0d857c56ce88 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Fri, 11 Dec 2026 18:00:00 +0400
+Subject: [PATCH] bring-up: per-step full-width progress bands (geometry
+ independent); drop stripe/RAM probes
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/mach-meson/board-sc2.c     | 26 ++++++++++++++++++++++++--
+ board/amlogic/vontar-x4/vontar-x4.c |  6 ++----
+ 2 files changed, 26 insertions(+), 6 deletions(-)
+
+diff --git a/arch/arm/mach-meson/board-sc2.c b/arch/arm/mach-meson/board-sc2.c
+index d3178f24..296a0066 100644
+--- a/arch/arm/mach-meson/board-sc2.c
++++ b/arch/arm/mach-meson/board-sc2.c
+@@ -128,7 +128,7 @@ static void tr_line(unsigned int line, const char *tag, unsigned long v)
+ 	sc2_text(8, 150 + line * 56, 3, buf, 0xffff, 0x0000, 700, TR_STRIDE);
+ }
+ 
+-static void tr_state(void)
++static void __maybe_unused tr_state(void)
+ {
+ 	unsigned long el, sctlr;
+ 
+@@ -147,6 +147,27 @@ static void tr_state(void)
+ 	tr_line(5, "GD", (unsigned long)gd);
+ }
+ 
++/*
++ * Progress bars: one 3-row full-width band per init step, independent of the
++ * (unknown) horizontal geometry. F steps start at memory row 160, R steps at 520,
++ * 6 rows apart. White/green = step started, red = step failed, every 10th yellow.
++ */
++static void tr_band(unsigned int row, unsigned short col)
++{
++	unsigned int r, x;
++
++	for (r = 0; r < 3; r++) {
++		volatile unsigned short *l = (volatile unsigned short *)
++			(TR_FB + (unsigned long)(row + r) * 3840);
++
++		for (x = 0; x < 1920; x++)
++			l[x] = col;
++		for (x = 0; x < 3840; x += 64)
++			asm volatile("dc civac, %0" : : "r" ((unsigned long)l + x) : "memory");
++	}
++	asm volatile("dsb sy" : : : "memory");
++}
++
+ void sc2_initcall_trace(int failed, int id, const char *file, const char *name)
+ {
+ 	char buf[48];
+@@ -162,6 +183,7 @@ void sc2_initcall_trace(int failed, int id, const char *file, const char *name)
+ 		buf[i++] = name[n++];
+ 	buf[i] = 0;
+ 	sc2_text(8, 80, 3, buf, 0xffff, failed ? 0xf800 : 0x0000, 1200, TR_STRIDE);
+-	tr_state();
++	tr_band((buf[0] == 'R' ? 520 : 160) + id * 6,
++		failed ? 0xf800 : (id % 10 == 9) ? 0xffe0 : buf[0] == 'R' ? 0x07e0 : 0xffff);
+ }
+ #endif
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index 6cd2a69b..44d5585d 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -192,7 +192,7 @@ static void vontar_x4_marks(void)
+  * straight and horizontal only if the hardware pitch is 3840; otherwise they
+  * lean, and the slope (and any zigzag between even/odd rows) gives the pitch.
+  */
+-static void vontar_x4_stripes(void)
++static void __maybe_unused vontar_x4_stripes(void)
+ {
+ 	static const u16 col[4] = { 0xf800, 0x07e0, 0x001f, 0xffff };
+ 	unsigned int m, x;
+@@ -210,7 +210,6 @@ static void vontar_x4_stripes(void)
+ 
+ int board_early_init_f(void)
+ {
+-	vontar_x4_stripes();
+ 	vontar_x4_marks();
+ 	vontar_x4_mark(0, 0xf800);	/* red: early init, pre-relocation */
+ 	/* vontar_x4_show_regs(): reading the VPU registers aborts/hangs here */
+@@ -224,7 +223,7 @@ void sc2_text(unsigned int x, unsigned int y, unsigned int scale,
+ 	      unsigned int clear_px, unsigned int stride);
+ 
+ /* Write+read back a word at several RAM addresses; the last line without OK is where it dies. */
+-static void vontar_x4_ram_probe(void)
++static void __maybe_unused vontar_x4_ram_probe(void)
+ {
+ 	static const unsigned long addrs[] = {
+ 		0x20000000, 0x80000000, 0xc0000000, 0xd0000000, 0xe0000000,
+@@ -256,7 +255,6 @@ phys_addr_t board_get_usable_ram_top(phys_size_t total_size)
+ {
+ 	vontar_x4_mark(1, 0xfd20);	/* orange: dram_init done, picking ram_top */
+ #ifdef CONFIG_SC2_INITCALL_TRACE
+-	vontar_x4_ram_probe();
+ #endif
+ 
+ 	return gd->ram_top;
+-- 
+2.54.0 (Apple Git-157)
+

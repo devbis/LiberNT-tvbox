@@ -1,0 +1,27 @@
+From f1f4a370c0f9d2a38ef7293717e585d8169ff4c9 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 12 Dec 2026 11:09:20 +0400
+Subject: [PATCH] board: vontar-x4: use the standard version string instead of
+ a project-specific echo
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ configs/vontar_x4_defconfig | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/configs/vontar_x4_defconfig b/configs/vontar_x4_defconfig
+index de05b591..d4c5221a 100644
+--- a/configs/vontar_x4_defconfig
++++ b/configs/vontar_x4_defconfig
+@@ -21,7 +21,7 @@ CONFIG_REMAKE_ELF=y
+ CONFIG_FIT=y
+ CONFIG_SYS_MAXARGS=32
+ CONFIG_BOOTDELAY=3
+-CONFIG_BOOTCOMMAND="echo LiberNT X4 U-Boot; rng 10; dhcp; x4usbphy; x4rd fde00000 2; x4rd fde0c120 1; usb start; usb tree; fatls usb 0:1; if bootefi 0x20000000:126a00 ${fdtcontroladdr}; then echo bootefi returned OK; else echo bootefi FAILED; fi; while true; do sleep 1; done"
++CONFIG_BOOTCOMMAND="version; rng 10; dhcp; x4usbphy; x4rd fde00000 2; x4rd fde0c120 1; usb start; usb tree; fatls usb 0:1; if bootefi 0x20000000:126a00 ${fdtcontroladdr}; then echo bootefi returned OK; else echo bootefi FAILED; fi; while true; do sleep 1; done"
+ # CONFIG_DISPLAY_CPUINFO is not set
+ # CONFIG_DISPLAY_BOARDINFO is not set
+ CONFIG_SYS_PROMPT="x4 # "
+-- 
+2.54.0 (Apple Git-157)
+

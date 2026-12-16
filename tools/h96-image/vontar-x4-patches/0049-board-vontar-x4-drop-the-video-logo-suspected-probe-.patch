@@ -1,0 +1,69 @@
+From 2575283326efac58f264610cd3d1ef57dd47ab38 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 12 Dec 2026 00:54:54 +0400
+Subject: [PATCH] board: vontar-x4: drop the video logo (suspected probe
+ failure), add x4video diagnostic
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ board/amlogic/vontar-x4/vontar-x4.c | 21 +++++++++++++++++++++
+ configs/vontar_x4_defconfig         |  3 ++-
+ 2 files changed, 23 insertions(+), 1 deletion(-)
+
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index a93ae76b..cebdf0d6 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -9,6 +9,7 @@
+  */
+ 
+ #include <dm.h>
++#include <dm/uclass.h>
+ #include <env.h>
+ #include <event.h>
+ #include <init.h>
+@@ -457,3 +458,23 @@ static int do_x4show(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv
+ 
+ U_BOOT_CMD(x4show, 1, 0, do_x4show, "repaint the collected console output", "");
+ #endif
++
++/* x4video: probe the first video device and print the result (goes to the console record). */
++static int do_x4video(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
++{
++	struct udevice *dev;
++	int ret;
++
++	ret = uclass_first_device_err(UCLASS_VIDEO, &dev);
++	printf("video probe: ret=%d dev=%s\n", ret, ret ? "-" : dev->name);
++	if (!ret) {
++		struct udevice *con;
++
++		ret = uclass_first_device_err(UCLASS_VIDEO_CONSOLE, &con);
++		printf("vidconsole: ret=%d\n", ret);
++	}
++
++	return 0;
++}
++
++U_BOOT_CMD(x4video, 1, 0, do_x4video, "probe the video device and report", "");
+diff --git a/configs/vontar_x4_defconfig b/configs/vontar_x4_defconfig
+index c0853657..556c55eb 100644
+--- a/configs/vontar_x4_defconfig
++++ b/configs/vontar_x4_defconfig
+@@ -21,7 +21,7 @@ CONFIG_REMAKE_ELF=y
+ CONFIG_FIT=y
+ CONFIG_SYS_MAXARGS=32
+ CONFIG_BOOTDELAY=0
+-CONFIG_BOOTCOMMAND="x4rec; x4mark 40 0xf800; echo LiberNT X4 U-Boot; coninfo; dm tree; x4log; mmc list; x4mark 45 0xf81f; x4mark 46 0xffff; if bootefi 0x20000000:126a00 ${fdtcontroladdr}; then x4mark 47 0x07e0; else x4mark 48 0xf800; fi; x4log; while true; do x4show; x4mark 63 0x8410; sleep 2; done"
++CONFIG_BOOTCOMMAND="x4rec; x4video; x4mark 40 0xf800; echo LiberNT X4 U-Boot; coninfo; dm tree; x4log; mmc list; x4mark 45 0xf81f; x4mark 46 0xffff; if bootefi 0x20000000:126a00 ${fdtcontroladdr}; then x4mark 47 0x07e0; else x4mark 48 0xf800; fi; x4log; while true; do x4show; x4mark 63 0x8410; sleep 2; done"
+ # CONFIG_DISPLAY_CPUINFO is not set
+ # CONFIG_DISPLAY_BOARDINFO is not set
+ CONFIG_SYS_PROMPT="x4 # "
+@@ -65,3 +65,4 @@ CONFIG_CONSOLE_RECORD=y
+ CONFIG_CONSOLE_RECORD_OUT_SIZE=0x10000
+ CONFIG_LAST_STAGE_INIT=y
+ CONFIG_CONSOLE_FLUSH_ON_NEWLINE=y
++# CONFIG_VIDEO_LOGO is not set
+-- 
+2.54.0 (Apple Git-157)
+

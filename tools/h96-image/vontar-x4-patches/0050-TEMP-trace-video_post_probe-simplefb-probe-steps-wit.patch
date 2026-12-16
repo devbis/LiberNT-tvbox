@@ -1,0 +1,77 @@
+From e8cb3e2bdae16090bdd318930ba59fc39c8db0ea Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 12 Dec 2026 01:05:04 +0400
+Subject: [PATCH] TEMP: trace video_post_probe / simplefb probe steps with
+ printf
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ drivers/video/simplefb.c     | 2 ++
+ drivers/video/video-uclass.c | 6 ++++++
+ 2 files changed, 8 insertions(+)
+
+diff --git a/drivers/video/simplefb.c b/drivers/video/simplefb.c
+index 8d0772d4..abb860f9 100644
+--- a/drivers/video/simplefb.c
++++ b/drivers/video/simplefb.c
+@@ -21,8 +21,10 @@ static int simple_video_probe(struct udevice *dev)
+ 	fdt_size_t size;
+ 	u32 width, height, stride, rot;
+ 
++	printf("SFB probe\n");
+ 	base = dev_read_addr_size(dev, &size);
+ 	if (base == FDT_ADDR_T_NONE) {
++		printf("SFB no addr\n");
+ 		debug("%s: Failed to decode memory region\n", __func__);
+ 		return -EINVAL;
+ 	}
+diff --git a/drivers/video/video-uclass.c b/drivers/video/video-uclass.c
+index 228d6bac..8ee299bc 100644
+--- a/drivers/video/video-uclass.c
++++ b/drivers/video/video-uclass.c
+@@ -641,6 +641,7 @@ static int video_post_probe(struct udevice *dev)
+ 	struct udevice *cons;
+ 	int ret;
+ 
++	printf("VP start\n");
+ 	/* Set up the line and display size */
+ 	priv->fb = map_sysmem(plat->base, plat->size);
+ 	if (!priv->line_length)
+@@ -679,6 +680,7 @@ static int video_post_probe(struct udevice *dev)
+ 
+ 	if (!CONFIG_IS_ENABLED(NO_FB_CLEAR))
+ 		video_clear(dev);
++	printf("VP cleared\n");
+ 
+ 	/*
+ 	 * Create a text console device. For now we always do this, although
+@@ -705,15 +707,18 @@ static int video_post_probe(struct udevice *dev)
+ 	str = strdup(name);
+ 	if (!str)
+ 		return -ENOMEM;
++	printf("VP bind %s drv=%s\n", name, drv);
+ 	if (priv->vidconsole_drv_name)
+ 		drv_name = priv->vidconsole_drv_name;
+ 	ret = device_bind_driver(dev, drv_name, str, &cons);
++	printf("VP bind ret=%d\n", ret);
+ 	if (ret) {
+ 		debug("%s: Cannot bind console driver\n", __func__);
+ 		return ret;
+ 	}
+ 
+ 	ret = device_probe(cons);
++	printf("VP cons probe ret=%d\n", ret);
+ 	if (ret) {
+ 		debug("%s: Cannot probe console driver\n", __func__);
+ 		return ret;
+@@ -738,6 +743,7 @@ static int video_post_probe(struct udevice *dev)
+ 		uc_priv->cyc_active = true;
+ 	}
+ 
++	printf("VP done\n");
+ 	return 0;
+ };
+ 
+-- 
+2.54.0 (Apple Git-157)
+

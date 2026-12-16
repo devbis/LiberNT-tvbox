@@ -1,4 +1,4 @@
-From caff6548d974c1aa8eed16e75093f63738190ad2 Mon Sep 17 00:00:00 2001
+From 76f83423d0de316871ee3f95fdc796b32742ab7a Mon Sep 17 00:00:00 2001
 From: Ivan Belokobylskiy <belokobylskij@gmail.com>
 Date: Tue, 1 Dec 2026 22:12:44 +0400
 Subject: [PATCH] Skip EFI path scan when handle list is empty

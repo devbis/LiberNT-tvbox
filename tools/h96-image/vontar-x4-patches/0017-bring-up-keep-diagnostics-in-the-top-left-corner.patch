@@ -1,0 +1,74 @@
+From f6eec9165f48840ef4e436ca97f1a1c98902010a Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Fri, 11 Dec 2026 15:27:56 +0400
+Subject: [PATCH] bring-up: keep diagnostics in the top-left corner
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/mach-meson/board-sc2.c     |  4 ++--
+ board/amlogic/vontar-x4/vontar-x4.c | 24 ++++++++++++++----------
+ 2 files changed, 16 insertions(+), 12 deletions(-)
+
+diff --git a/arch/arm/mach-meson/board-sc2.c b/arch/arm/mach-meson/board-sc2.c
+index ed4c798d..aea56d0b 100644
+--- a/arch/arm/mach-meson/board-sc2.c
++++ b/arch/arm/mach-meson/board-sc2.c
+@@ -112,8 +112,8 @@ void sc2_initcall_trace(int failed, int id, const char *file, const char *name)
+ 		buf[i++] = name[n++];
+ 	buf[i] = 0;
+ 	if (failed)
+-		sc2_text(40, 260, 3, buf, 0xffff, 0xf800, 1880);	/* white on red */
++		sc2_text(8, 80, 2, buf, 0xffff, 0xf800, 400);	/* white on red */
+ 	else
+-		sc2_text(40, 260, 3, buf, 0xffff, 0x0000, 1880);
++		sc2_text(8, 80, 2, buf, 0xffff, 0x0000, 400);
+ }
+ #endif
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index fafe4e8c..f993fd9e 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -98,18 +98,22 @@ static void vontar_x4_fix_framebuffer(void)
+  */
+ #define FB_BASE		0xdf800000UL
+ #define FB_STRIDE	3840
+-#define FB_BAND_ROWS	40
++#define FB_BAND_ROWS	12
+ 
+ static void vontar_x4_mark(unsigned int stage, u16 colour)
+ {
+-	u16 *fb = (u16 *)(FB_BASE + (unsigned long)stage * FB_BAND_ROWS * FB_STRIDE);
+-	unsigned int i;
+-
+-	for (i = 0; i < FB_BAND_ROWS * FB_STRIDE / 2; i++)
+-		fb[i] = colour;
+-	/* clean+invalidate by hand: valid with the MMU/caches on or off */
+-	for (i = 0; i < FB_BAND_ROWS * FB_STRIDE; i += 64)
+-		asm volatile("dc civac, %0" : : "r" ((unsigned long)fb + i) : "memory");
++	unsigned int r, x;
++
++	/* 12 rows x 200 px per stage, stacked in the top-left corner */
++	for (r = 0; r < FB_BAND_ROWS; r++) {
++		volatile u16 *l = (volatile u16 *)(FB_BASE +
++			(unsigned long)(stage * FB_BAND_ROWS + r) * FB_STRIDE);
++
++		for (x = 0; x < 200; x++)
++			l[x] = colour;
++		for (x = 0; x < 400; x += 64)
++			asm volatile("dc civac, %0" : : "r" ((unsigned long)l + x) : "memory");
++	}
+ 	asm volatile("dsb sy" : : : "memory");
+ }
+ 
+@@ -141,7 +145,7 @@ static void vontar_x4_show_regs(void)
+ 		for (i = 0; i < 8; i++)
+ 			buf[5 + i] = hex[(v >> (28 - 4 * i)) & 0xf];
+ 		buf[13] = 0;
+-		sc2_text(40, 340 + 34 * k, 2, buf, 0xffff, 0x0000, 0);
++		sc2_text(8, 120 + 34 * k, 2, buf, 0xffff, 0x0000, 0);
+ 	}
+ }
+ #else
+-- 
+2.54.0 (Apple Git-157)
+

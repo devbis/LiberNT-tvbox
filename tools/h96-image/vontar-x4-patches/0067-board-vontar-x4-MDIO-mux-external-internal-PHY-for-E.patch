@@ -1,0 +1,173 @@
+From ed8a4c7e3251ba1105516c13a1214fa3ae2cbefc Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 12 Dec 2026 12:34:01 +0400
+Subject: [PATCH] board: vontar-x4: MDIO mux (external/internal PHY) for
+ Ethernet; RNG diag; lenient USB keyboard probe; bulk trace; diagnostics
+ before USB
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/dts/meson-sc2-vontar-x4.dts | 33 +++++++++++++++++++++++++++-
+ board/amlogic/vontar-x4/vontar-x4.c  | 14 ++++++++++++
+ common/usb_kbd.c                     |  9 +++++---
+ configs/vontar_x4_defconfig          |  5 ++++-
+ drivers/usb/host/xhci-ring.c         | 20 ++++++++++++++++-
+ 5 files changed, 75 insertions(+), 6 deletions(-)
+
+diff --git a/arch/arm/dts/meson-sc2-vontar-x4.dts b/arch/arm/dts/meson-sc2-vontar-x4.dts
+index 1c909e2a..8667b87b 100644
+--- a/arch/arm/dts/meson-sc2-vontar-x4.dts
++++ b/arch/arm/dts/meson-sc2-vontar-x4.dts
+@@ -246,16 +246,47 @@
+ 			max-speed = <1000>;
+ 			status = "okay";
+ 
+-			mdio {
++			mdio0: mdio {
+ 				compatible = "snps,dwmac-mdio";
+ 				#address-cells = <1>;
+ 				#size-cells = <0>;
++			};
++		};
++
++		/*
++		 * MDIO mux between the external RGMII PHY (mdio@0) and the internal
++		 * 100 Mbit PHY (mdio@1), as in the vendor DT (mdio-multiplexer@28000).
++		 */
++		eth_phy: mdio-multiplexer@fe028000 {
++			compatible = "amlogic,g12a-mdio-mux";
++			reg = <0x0 0xfe028000 0x0 0xa4>;
++			mdio-parent-bus = <&mdio0>;
++			#address-cells = <1>;
++			#size-cells = <0>;
++
++			ext_mdio: mdio@0 {
++				reg = <0>;
++				#address-cells = <1>;
++				#size-cells = <0>;
+ 
+ 				external_phy: ethernet-phy@0 {
+ 					reg = <0>;
+ 					max-speed = <1000>;
+ 				};
+ 			};
++
++			int_mdio: mdio@1 {
++				reg = <1>;
++				#address-cells = <1>;
++				#size-cells = <0>;
++
++				internal_phy: ethernet-phy@8 {
++					compatible = "ethernet-phy-id0180.3301",
++						     "ethernet-phy-ieee802.3-c22";
++					reg = <8>;
++					max-speed = <100>;
++				};
++			};
+ 		};
+ 
+ 		uart_ao_a: serial@fe07a000 {
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index 4cac693a..05de7697 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -595,3 +595,17 @@ static int do_x4eth(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[
+ }
+ 
+ U_BOOT_CMD(x4eth, 1, 0, do_x4eth, "probe the Ethernet device and report", "");
++
++/* x4rng: probe the first RNG device and report. */
++static int do_x4rng(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
++{
++	struct udevice *dev;
++	int ret;
++
++	ret = uclass_first_device_err(UCLASS_RNG, &dev);
++	printf("rng probe: ret=%d dev=%s\n", ret, ret ? "-" : dev->name);
++
++	return ret ? CMD_RET_FAILURE : 0;
++}
++
++U_BOOT_CMD(x4rng, 1, 0, do_x4rng, "probe the RNG device and report", "");
+diff --git a/common/usb_kbd.c b/common/usb_kbd.c
+index 36107a3b..7e0a0368 100644
+--- a/common/usb_kbd.c
++++ b/common/usb_kbd.c
+@@ -586,10 +586,13 @@ static int usb_kbd_probe_dev(struct usb_device *dev, unsigned int ifnum)
+ 	if (usb_int_msg(dev, data->intpipe, data->new, data->intpktsize,
+ 			data->intinterval, false) < 0) {
+ #endif
+-		printf("Failed to get keyboard state from device %04x:%04x\n",
++		/*
++		 * The first poll of an idle keyboard NAKs until a key is pressed, so a
++		 * failure here is not proof that the keyboard is broken (Linux does not
++		 * check). Keep the device.
++		 */
++		printf("Keyboard %04x:%04x gave no state at probe, using it anyway\n",
+ 		       dev->descriptor.idVendor, dev->descriptor.idProduct);
+-		/* Abort, we don't want to use that non-functional keyboard. */
+-		return 0;
+ 	}
+ 
+ 	/* Success. */
+diff --git a/configs/vontar_x4_defconfig b/configs/vontar_x4_defconfig
+index d302ffe7..be88c37d 100644
+--- a/configs/vontar_x4_defconfig
++++ b/configs/vontar_x4_defconfig
+@@ -21,7 +21,7 @@ CONFIG_REMAKE_ELF=y
+ CONFIG_FIT=y
+ CONFIG_SYS_MAXARGS=32
+ CONFIG_BOOTDELAY=3
+-CONFIG_BOOTCOMMAND="version; rng 10; x4usbphy; usb start; setenv stdin serial,usbkbd; usb tree; x4rd fdc00020 1; x4rd fe024000 2; if x4eth; then dhcp; fi; echo; echo Initialisation finished. The boot manager is NOT started.; echo Run efiboot from the UART to start it.; while true; do sleep 1; done"
++CONFIG_BOOTCOMMAND="version; x4rng; rng 8; x4rd fdc00020 1; x4rd fe024000 2; x4eth; x4usbphy; usb start; setenv stdin serial,usbkbd; usb tree; echo; echo Initialisation finished. The boot manager is NOT started.; echo Run efiboot from the UART to start it.; while true; do sleep 1; done"
+ # CONFIG_DISPLAY_CPUINFO is not set
+ # CONFIG_DISPLAY_BOARDINFO is not set
+ CONFIG_SYS_PROMPT="x4 # "
+@@ -80,3 +80,6 @@ CONFIG_BLKMAP=y
+ CONFIG_CMD_BLKMAP=y
+ CONFIG_USB_KEYBOARD=y
+ CONFIG_USB_KEYBOARD_FN_KEYS=y
++CONFIG_DM_MDIO=y
++CONFIG_DM_MDIO_MUX=y
++CONFIG_MDIO_MUX_MESON_G12A=y
+diff --git a/drivers/usb/host/xhci-ring.c b/drivers/usb/host/xhci-ring.c
+index 6f5c4ec9..14df41ba 100644
+--- a/drivers/usb/host/xhci-ring.c
++++ b/drivers/usb/host/xhci-ring.c
+@@ -804,7 +804,8 @@ int xhci_bulk_tx(struct usb_device *udev, unsigned long pipe,
+ again:
+ 	event = xhci_wait_for_event(ctrl, TRB_TRANSFER);
+ 	if (!event) {
+-		debug("XHCI bulk transfer timed out, aborting...\n");
++		printf("BULK TIMEOUT ep=%d %s len=%d\n", ep_index,
++		       (pipe & USB_DIR_IN) ? "IN" : "OUT", length);
+ 		abort_td(udev, ep_index);
+ 		udev->status = USB_ST_NAK_REC;  /* closest thing to a timeout */
+ 		udev->act_len = 0;
+@@ -824,6 +825,23 @@ again:
+ 	BUG_ON(TRB_TO_EP_INDEX(field) != ep_index);
+ 
+ 	record_transfer_result(udev, event, available_length);
++	{
++		/* TEMP bring-up trace: show every bulk result, freeze on the first bad one */
++		int comp = GET_COMP_CODE(le32_to_cpu(event->trans_event.transfer_len));
++		unsigned char *b = buffer;
++		int i;
++
++		printf("BULK ep=%d %s len=%d comp=%d act=%d buf=",
++		       ep_index, (pipe & USB_DIR_IN) ? "IN" : "OUT", length, comp, udev->act_len);
++		for (i = 0; i < length && i < 16; i++)
++			printf("%02x", b[i]);
++		printf("\n");
++		if (comp != COMP_SUCCESS && comp != COMP_SHORT_TX) {
++			printf("BULK FAILED comp=%d, halting here\n", comp);
++			for (;;)
++				;
++		}
++	}
+ 	xhci_acknowledge_event(ctrl);
+ 	xhci_inval_cache((uintptr_t)buffer, length);
+ 	xhci_dma_unmap(ctrl, buf_64, length);
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,0 +1,95 @@
+From a7d875eccc0456a4354354e0ee2be441999a5d5a Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Fri, 11 Dec 2026 17:12:45 +0400
+Subject: [PATCH] bring-up: row pitch 3918; show ram_top/relocaddr/sp/bd, EL
+ and SCTLR on screen per step
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/mach-meson/board-sc2.c     | 39 ++++++++++++++++++++++++++++-
+ board/amlogic/vontar-x4/vontar-x4.c |  2 +-
+ 2 files changed, 39 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm/mach-meson/board-sc2.c b/arch/arm/mach-meson/board-sc2.c
+index ea76d25a..802960d2 100644
+--- a/arch/arm/mach-meson/board-sc2.c
++++ b/arch/arm/mach-meson/board-sc2.c
+@@ -56,11 +56,14 @@ static struct mm_region sc2_mem_map[] = {
+ struct mm_region *mem_map = sc2_mem_map;
+ 
+ #ifdef CONFIG_SC2_INITCALL_TRACE
++#include <asm/global_data.h>
+ #include <video_font_data.h>
+ #include <video_font_8x16.h>
+ 
++DECLARE_GLOBAL_DATA_PTR;
++
+ #define TR_FB		0xdf800000UL
+-#define TR_STRIDE	3920	/* forced: 1960 px per row */
++#define TR_STRIDE	3918	/* forced: 1959 px per row */
+ 
+ /*
+  * Draw text straight into the vendor OSD1 framebuffer (RGB565, stride 3840)
+@@ -97,6 +100,39 @@ void sc2_text(unsigned int x, unsigned int y, unsigned int scale,
+ 	asm volatile("dsb sy" : : : "memory");
+ }
+ 
++static void tr_hex64(char *out, unsigned long v, int digits)
++{
++	int i;
++
++	for (i = digits - 1; i >= 0; i--, v >>= 4)
++		out[i] = "0123456789ABCDEF"[v & 0xf];
++}
++
++/* "RT........ RA........" and "SP........ BD........" and "EL. SCTLR........" */
++static void tr_state(void)
++{
++	unsigned long el, sctlr;
++	char l1[40], l2[40], l3[40];
++
++	asm volatile("mrs %0, CurrentEL" : "=r" (el));
++	el >>= 2;
++	switch (el) {
++	case 3: asm volatile("mrs %0, sctlr_el3" : "=r" (sctlr)); break;
++	case 2: asm volatile("mrs %0, sctlr_el2" : "=r" (sctlr)); break;
++	default: asm volatile("mrs %0, sctlr_el1" : "=r" (sctlr)); break;
++	}
++	l1[0] = 'R'; l1[1] = 'T'; tr_hex64(l1 + 2, gd->ram_top, 8); l1[10] = ' ';
++	l1[11] = 'R'; l1[12] = 'A'; tr_hex64(l1 + 13, gd->relocaddr, 8); l1[21] = 0;
++	l2[0] = 'S'; l2[1] = 'P'; tr_hex64(l2 + 2, gd->start_addr_sp, 8); l2[10] = ' ';
++	l2[11] = 'B'; l2[12] = 'D'; tr_hex64(l2 + 13, (unsigned long)gd->bd, 8); l2[21] = 0;
++	l3[0] = 'E'; l3[1] = 'L'; l3[2] = '0' + el; l3[3] = ' ';
++	l3[4] = 'S'; l3[5] = 'C'; tr_hex64(l3 + 6, sctlr, 8); l3[14] = ' ';
++	l3[15] = 'G'; l3[16] = 'D'; tr_hex64(l3 + 17, (unsigned long)gd, 8); l3[25] = 0;
++	sc2_text(8, 130, 2, l1, 0xffff, 0x0000, 960, TR_STRIDE);
++	sc2_text(8, 170, 2, l2, 0xffff, 0x0000, 960, TR_STRIDE);
++	sc2_text(8, 210, 2, l3, 0xffff, 0x0000, 960, TR_STRIDE);
++}
++
+ void sc2_initcall_trace(int failed, int id, const char *file, const char *name)
+ {
+ 	char buf[48];
+@@ -112,5 +148,6 @@ void sc2_initcall_trace(int failed, int id, const char *file, const char *name)
+ 		buf[i++] = name[n++];
+ 	buf[i] = 0;
+ 	sc2_text(8, 80, 2, buf, 0xffff, failed ? 0xf800 : 0x0000, 960, TR_STRIDE);
++	tr_state();
+ }
+ #endif
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index 2f7e3e00..2a8ff69e 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -97,7 +97,7 @@ static void __maybe_unused vontar_x4_fix_framebuffer(void)
+  * stage reached is visible on screen without a UART or any driver.
+  */
+ #define FB_BASE		0xdf800000UL
+-#define FB_STRIDE	3920	/* forced: 1960 px per row */
++#define FB_STRIDE	3918	/* forced: 1959 px per row */
+ #define FB_BAND_ROWS	12
+ 
+ static void vontar_x4_mark(unsigned int stage, u16 colour)
+-- 
+2.54.0 (Apple Git-157)
+

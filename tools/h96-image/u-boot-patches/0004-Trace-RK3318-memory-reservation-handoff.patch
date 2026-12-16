@@ -1,4 +1,4 @@
-From ff5a5181f3faac39f39a330f58d429c01efdb9e5 Mon Sep 17 00:00:00 2001
+From 1545c6b05a30c77d6d699136bc252253f60dec2f Mon Sep 17 00:00:00 2001
 From: Ivan Belokobylskiy <belokobylskij@gmail.com>
 Date: Tue, 1 Dec 2026 18:49:47 +0400
 Subject: [PATCH] Trace RK3318 memory reservation handoff
@@ -8,10 +8,10 @@ Subject: [PATCH] Trace RK3318 memory reservation handoff
  1 file changed, 5 insertions(+)
 
 diff --git a/common/board_f.c b/common/board_f.c
-index 492d36df..f0a7d76b 100644
+index c0f28123..4ff06653 100644
 --- a/common/board_f.c
 +++ b/common/board_f.c
-@@ -989,8 +989,13 @@ static void initcall_run_f(void)
+@@ -997,8 +997,13 @@ static void initcall_run_f(void)
  	RK3318_TRACE("after reserve_uboot");
  	INITCALL(reserve_malloc);
  	RK3318_TRACE("after reserve_malloc");

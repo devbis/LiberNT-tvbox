@@ -1,0 +1,22 @@
+From 6970a96c6cf272c9e67549b430e97d67057e93d3 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Wed, 16 Dec 2026 15:16:21 +0400
+Subject: [PATCH] vontar-x3: hand off to EFI directly with mmc1 disabled
+
+---
+ board/amlogic/vontar-x3/vontar-x3.env | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/board/amlogic/vontar-x3/vontar-x3.env b/board/amlogic/vontar-x3/vontar-x3.env
+index 44bd7725..860a385e 100644
+--- a/board/amlogic/vontar-x3/vontar-x3.env
++++ b/board/amlogic/vontar-x3/vontar-x3.env
+@@ -12,4 +12,4 @@ esp_addr=0x30000000
+ esp_blocks=0x8000
+ efi_addr=0x20000000
+ fdt_addr_x3=0x1e000000
+-efiboot=blkmap create esp; blkmap map esp 0 ${esp_blocks} mem ${esp_addr}; blkmap get esp dev esp_dev; fatload blkmap ${esp_dev} ${fdt_addr_x3} dtb/amlogic/meson-sm1-hk1box-vontar-x3.dtb && fdt addr ${fdt_addr_x3} && fdt resize 0x10000 && setenv fdt_addr ${fdt_addr_x3} && efidebug boot add -b 0001 LiberNT blkmap ${esp_dev}:0 EFI/BOOT/BOOTAA64.EFI -s '' && efidebug boot order 1 && bootefi bootmgr
++efiboot=usb start; blkmap create esp; blkmap map esp 0 ${esp_blocks} mem ${esp_addr}; blkmap get esp dev esp_dev; fatload blkmap ${esp_dev} ${efi_addr} EFI/BOOT/BOOTAA64.EFI && fatload blkmap ${esp_dev} ${fdt_addr_x3} dtb/amlogic/meson-sm1-hk1box-vontar-x3.dtb && fdt addr ${fdt_addr_x3} && fdt resize 0x10000 && fdt set mmc1 status disabled && bootefi ${efi_addr} ${fdt_addr_x3}
+-- 
+2.54.0 (Apple Git-157)
+
