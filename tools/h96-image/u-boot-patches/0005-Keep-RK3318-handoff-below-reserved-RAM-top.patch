@@ -1,4 +1,4 @@
-From 38a8b4ed5042d70dd61c7f11e78e89b5649480dd Mon Sep 17 00:00:00 2001
+From ec82afbed545911af82c5403c575393105dd5704 Mon Sep 17 00:00:00 2001
 From: Ivan Belokobylskiy <belokobylskij@gmail.com>
 Date: Tue, 1 Dec 2026 19:08:45 +0400
 Subject: [PATCH] Keep RK3318 handoff below reserved RAM top
@@ -9,10 +9,10 @@ Subject: [PATCH] Keep RK3318 handoff below reserved RAM top
  2 files changed, 12 insertions(+)
 
 diff --git a/arch/arm/mach-rockchip/sdram.c b/arch/arm/mach-rockchip/sdram.c
-index 60e59e81..7b837eee 100644
+index 180cbd70..00758d42 100644
 --- a/arch/arm/mach-rockchip/sdram.c
 +++ b/arch/arm/mach-rockchip/sdram.c
-@@ -521,5 +521,10 @@ phys_addr_t board_get_usable_ram_top(phys_size_t total_size)
+@@ -526,5 +526,10 @@ phys_addr_t board_get_usable_ram_top(phys_size_t total_size)
  	/* Make sure U-Boot only uses the space below the 4G address boundary */
  	u64 top = min_t(u64, CFG_SYS_SDRAM_BASE + SDRAM_MAX_SIZE, SZ_4G);
  
@@ -24,10 +24,10 @@ index 60e59e81..7b837eee 100644
  	return (gd->ram_top > top) ? top : gd->ram_top;
  }
 diff --git a/common/board_f.c b/common/board_f.c
-index f0a7d76b..2e72a054 100644
+index 4ff06653..2c766a2a 100644
 --- a/common/board_f.c
 +++ b/common/board_f.c
-@@ -539,11 +539,18 @@ static int reserve_malloc(void)
+@@ -538,11 +538,18 @@ static int reserve_malloc(void)
  /* (permanently) allocate a Board Info struct */
  static int reserve_board(void)
  {

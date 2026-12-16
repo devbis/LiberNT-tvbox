@@ -1,0 +1,31 @@
+From 2e44f7bff86bbac9f23622e2f36bea712b631542 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Fri, 11 Dec 2026 23:58:36 +0400
+Subject: [PATCH] arm64: u-boot.lds: place .bss after the image (LLD mislinks
+ it at 0 with OVERLAY)
+
+ld.lld evaluates the OVERLAY start address as 0, so __bss_start/__bss_end
+were 0/0xa120 and mon_len = __bss_end - _start underflowed, sending
+relocaddr below zero. Not needed on GNU ld, harmless there.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/cpu/armv8/u-boot.lds | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/arch/arm/cpu/armv8/u-boot.lds b/arch/arm/cpu/armv8/u-boot.lds
+index 231ab28b..5f31cc87 100644
+--- a/arch/arm/cpu/armv8/u-boot.lds
++++ b/arch/arm/cpu/armv8/u-boot.lds
+@@ -154,7 +154,7 @@ SECTIONS
+ 	/*
+ 	 * arch/arm/lib/crt0_64.S assumes __bss_start - __bss_end % 8 == 0
+ 	 */
+-	.bss ADDR(.rela.dyn) (OVERLAY) : {
++	.bss (NOLOAD) : {
+ 		__bss_start = .;
+ 		*(.bss*)
+ 		. = ALIGN(8);
+-- 
+2.54.0 (Apple Git-157)
+

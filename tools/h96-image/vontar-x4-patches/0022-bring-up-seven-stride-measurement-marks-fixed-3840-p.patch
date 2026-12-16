@@ -1,0 +1,54 @@
+From f940063fa85a35e395167dbbf99ab453d2ff206e Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Fri, 11 Dec 2026 16:25:58 +0400
+Subject: [PATCH] bring-up: seven stride-measurement marks (fixed 3840 pitch)
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ board/amlogic/vontar-x4/vontar-x4.c | 28 ++++++++++++++++++++++++++++
+ 1 file changed, 28 insertions(+)
+
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index 711adc9a..4d8a6424 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -152,8 +152,36 @@ static void vontar_x4_show_regs(void)
+ static void vontar_x4_show_regs(void) { }
+ #endif
+ 
++/*
++ * Stride measurement: seven coloured 64x3 px marks written with a fixed 3840
++ * byte pitch (linear pixel index k * 1920 + 800) at rows k = 0, 200, 400,
++ * 600, 800, 1000, 1075 (white, red, green, blue, yellow, cyan, magenta).
++ * On the screen a mark lands at (x, y) with y * W + x = k * 1920 + 800 where
++ * W is the real row width in pixels, so the positions give W.
++ */
++static void vontar_x4_marks(void)
++{
++	static const u16 col[7] = { 0xffff, 0xf800, 0x07e0, 0x001f, 0xffe0, 0x07ff, 0xf81f };
++	static const u16 rows[7] = { 0, 200, 400, 600, 800, 1000, 1075 };
++	unsigned int i, r, x;
++
++	for (i = 0; i < 7; i++) {
++		for (r = 0; r < 3; r++) {
++			volatile u16 *l = (volatile u16 *)(FB_BASE +
++				(unsigned long)(rows[i] + r) * 3840 + 800 * 2);
++
++			for (x = 0; x < 64; x++)
++				l[x] = col[i];
++			asm volatile("dc civac, %0" : : "r" ((unsigned long)l) : "memory");
++			asm volatile("dc civac, %0" : : "r" ((unsigned long)l + 64) : "memory");
++		}
++	}
++	asm volatile("dsb sy" : : : "memory");
++}
++
+ int board_early_init_f(void)
+ {
++	vontar_x4_marks();
+ 	vontar_x4_mark(0, 0xf800);	/* red: early init, pre-relocation */
+ 	vontar_x4_show_regs();
+ 
+-- 
+2.54.0 (Apple Git-157)
+

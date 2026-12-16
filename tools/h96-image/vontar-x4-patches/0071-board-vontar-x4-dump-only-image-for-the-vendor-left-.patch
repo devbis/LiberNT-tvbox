@@ -1,0 +1,83 @@
+From 3c8ab6ce30ddbef8ed1f033a2c058947d1a747b5 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 12 Dec 2026 13:34:39 +0400
+Subject: [PATCH] board: vontar-x4: dump-only image for the vendor-left USB/PHY
+ registers; compact x4rd; x4gpio
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ board/amlogic/vontar-x4/vontar-x4.c | 37 +++++++++++++++++++++++++++--
+ configs/vontar_x4_defconfig         |  2 +-
+ 2 files changed, 36 insertions(+), 3 deletions(-)
+
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index aa664787..1fbb05dd 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -510,11 +510,14 @@ static int do_x4rd(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[]
+ 	if (argc > 2)
+ 		count = simple_strtoul(argv[2], NULL, 0);
+ 	for (i = 0; i < count; i++, addr += 4) {
++		if (!(i % 4))
++			printf("%s%08lx:", i ? "\n" : "", addr);
+ 		if (sc2_probe_read(addr, &val))
+-			printf("%08lx: ABRT\n", addr);
++			printf(" ABRT    ");
+ 		else
+-			printf("%08lx: %08x\n", addr, val);
++			printf(" %08x", val);
+ 	}
++	printf("\n");
+ 
+ 	return 0;
+ }
+@@ -653,3 +656,33 @@ static int do_x4rng(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[
+ }
+ 
+ U_BOOT_CMD(x4rng, 1, 0, do_x4rng, "probe the RNG device and report", "");
++
++/* x4gpio: probe every pinctrl device and list the GPIO devices that exist afterwards. */
++static int do_x4gpio(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
++{
++	struct udevice *dev;
++	struct uclass *uc;
++	int ret;
++
++	ret = uclass_get(UCLASS_PINCTRL, &uc);
++	if (!ret) {
++		uclass_foreach_dev(dev, uc)
++			printf("pinctrl %s drv=%s probe=%d\n", dev->name, dev->driver->name,
++			       device_probe(dev));
++	}
++	ret = uclass_get(UCLASS_GPIO, &uc);
++	if (!ret) {
++		int n = 0;
++
++		uclass_foreach_dev(dev, uc) {
++			printf("gpio %s drv=%s\n", dev->name, dev->driver->name);
++			n++;
++		}
++		if (!n)
++			printf("gpio: no GPIO device exists\n");
++	}
++
++	return 0;
++}
++
++U_BOOT_CMD(x4gpio, 1, 0, do_x4gpio, "probe pinctrl and list GPIO devices", "");
+diff --git a/configs/vontar_x4_defconfig b/configs/vontar_x4_defconfig
+index 9baa58e7..53552d20 100644
+--- a/configs/vontar_x4_defconfig
++++ b/configs/vontar_x4_defconfig
+@@ -21,7 +21,7 @@ CONFIG_REMAKE_ELF=y
+ CONFIG_FIT=y
+ CONFIG_SYS_MAXARGS=32
+ CONFIG_BOOTDELAY=3
+-CONFIG_BOOTCOMMAND="version; x4rng; rng 0 8; x4rd fdc00020 1; x4eth; x4usbphy; x4rd fde0c200 3; x4rd fde0c630 1; usb start; setenv stdin serial,usbkbd; usb tree; usb part 0; x4rd fde0c200 3; echo; echo Initialisation finished. The boot manager is NOT started.; echo Run efiboot from the UART to start it.; while true; do sleep 1; done"
++CONFIG_BOOTCOMMAND="version; x4gpio; x4eth; echo VENDOR STATE u2p fe03a000; x4rd fe03a000 16; echo PLL0 fe03c000; x4rd fe03c000 24; echo PLL1 fe03e000; x4rd fe03e000 24; echo DWC3 GBUS..GUCTL c100; x4rd fde0c100 16; echo GUSB2PHYCFG c200 GFLADJ c630; x4rd fde0c200 4; x4rd fde0c630 1; echo XHCI op fde00020; x4rd fde00020 12; echo PORTSC fde00420; x4rd fde00420 12; echo RESET fe002000 +40; x4rd fe002000 4; x4rd fe002040 2; echo; echo Dump only: nothing started.; while true; do sleep 1; done"
+ # CONFIG_DISPLAY_CPUINFO is not set
+ # CONFIG_DISPLAY_BOARDINFO is not set
+ CONFIG_SYS_PROMPT="x4 # "
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,7 +1,7 @@
-From 028657497eff93ed4db50c9fceb93da2f09a1d40 Mon Sep 17 00:00:00 2001
+From d173fc6b681b0d33d326d3720539b4fc6bc04da1 Mon Sep 17 00:00:00 2001
 From: Ivan Belokobylskiy <belokobylskij@gmail.com>
 Date: Tue, 1 Dec 2026 23:03:40 +0400
-Subject: [PATCH] [U-Boot] Restore RK3318 UART baudrate to 1500000
+Subject: [PATCH] Restore RK3318 UART baudrate to 1500000
 
 Problem: The H96 firmware console and host UART use 1500000 baud, but the chain U-Boot was changed to 115200 for diagnosis.
 

@@ -1,0 +1,58 @@
+From 5f29bf22b9e31ec043f43db9760e67fa01f860df Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Fri, 11 Dec 2026 17:42:32 +0400
+Subject: [PATCH] bring-up: stride back to 3840 (free-scale is disabled by the
+ chain script); RAM probe keeps 3917
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/mach-meson/board-sc2.c     | 2 +-
+ board/amlogic/vontar-x4/vontar-x4.c | 6 +++---
+ 2 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/arch/arm/mach-meson/board-sc2.c b/arch/arm/mach-meson/board-sc2.c
+index 8fb9d92a..d3178f24 100644
+--- a/arch/arm/mach-meson/board-sc2.c
++++ b/arch/arm/mach-meson/board-sc2.c
+@@ -63,7 +63,7 @@ struct mm_region *mem_map = sc2_mem_map;
+ DECLARE_GLOBAL_DATA_PTR;
+ 
+ #define TR_FB		0xdf800000UL
+-#define TR_STRIDE	3917	/* measured: between 3916 and 3918 bytes per row */
++#define TR_STRIDE	3840	/* 1920 px; free-scale is off in the chain script */
+ 
+ /* byte-wise RGB565 store: the row start may be odd and the MMU is off */
+ static inline void tr_put(volatile unsigned char *p, unsigned short v)
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index ef0d4e94..281a8971 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -97,7 +97,7 @@ static void __maybe_unused vontar_x4_fix_framebuffer(void)
+  * stage reached is visible on screen without a UART or any driver.
+  */
+ #define FB_BASE		0xdf800000UL
+-#define FB_STRIDE	3917	/* measured: between 3916 and 3918 */
++#define FB_STRIDE	3840	/* 1920 px; free-scale is off in the chain script */
+ #define FB_ROW(y)	(((unsigned long)(y)) * FB_STRIDE)
+ 
+ static inline void fb_put(volatile u8 *p, u16 v)
+@@ -217,14 +217,14 @@ static void vontar_x4_ram_probe(void)
+ 		for (k = 0; k < 8; k++)
+ 			buf[2 + k] = "0123456789ABCDEF"[(addrs[i] >> (28 - 4 * k)) & 0xf];
+ 		buf[10] = 0;
+-		sc2_text(8, 520 + i * 36, 2, buf, 0xffff, 0x0000, 600, FB_STRIDE);
++		sc2_text(8, 520 + i * 36, 2, buf, 0xffff, 0x0000, 600, 3917);
+ 		*p = 0x5a5a1234 + i;
+ 		if (*p != 0x5a5a1234 + i)
+ 			buf[10] = '!';
+ 		else
+ 			buf[10] = ' ';
+ 		buf[11] = 'O'; buf[12] = 'K'; buf[13] = 0;
+-		sc2_text(8, 520 + i * 36, 2, buf, 0xffff, 0x0000, 600, FB_STRIDE);
++		sc2_text(8, 520 + i * 36, 2, buf, 0xffff, 0x0000, 600, 3917);
+ 	}
+ }
+ #endif
+-- 
+2.54.0 (Apple Git-157)
+

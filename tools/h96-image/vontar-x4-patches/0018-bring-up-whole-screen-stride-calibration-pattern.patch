@@ -1,0 +1,57 @@
+From 6813fb0a8cc4dd9b19285fdbdb3ad526b1c34b04 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Fri, 11 Dec 2026 15:35:31 +0400
+Subject: [PATCH] bring-up: whole-screen stride calibration pattern
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ board/amlogic/vontar-x4/vontar-x4.c | 31 +++++++++++++++++++++++++++++
+ 1 file changed, 31 insertions(+)
+
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index f993fd9e..30471844 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -152,8 +152,39 @@ static void vontar_x4_show_regs(void)
+ static void vontar_x4_show_regs(void) { }
+ #endif
+ 
++/*
++ * Calibration pattern over the whole assumed 1920x1080 RGB565 buffer. Every
++ * linear row (3840 bytes) gets: a colour (changing every 16 rows, 4 colours),
++ * a white tick 6 px wide at x = 0, 480, 960, 1440 and 1914. If the hardware
++ * stride really is 3840 the ticks form straight vertical lines; any other
++ * stride turns them into slanted lines whose slope gives the real stride.
++ */
++static void vontar_x4_calibrate(void)
++{
++	static const u16 pal[4] = { 0xf800, 0x07e0, 0x001f, 0xffe0 };
++	unsigned int row, x, t;
++
++	for (row = 0; row < 1080; row++) {
++		volatile u16 *l = (volatile u16 *)(FB_BASE + (unsigned long)row * FB_STRIDE);
++		u16 c = pal[(row / 16) & 3];
++
++		for (x = 0; x < 1920; x++)
++			l[x] = c;
++		for (t = 0; t < 5; t++) {
++			unsigned int at = t == 4 ? 1914 : t * 480;
++
++			for (x = 0; x < 6; x++)
++				l[at + x] = 0xffff;
++		}
++		for (x = 0; x < 3840; x += 64)
++			asm volatile("dc civac, %0" : : "r" ((unsigned long)l + x) : "memory");
++	}
++	asm volatile("dsb sy" : : : "memory");
++}
++
+ int board_early_init_f(void)
+ {
++	vontar_x4_calibrate();
+ 	vontar_x4_mark(0, 0xf800);	/* red: early init, pre-relocation */
+ 	vontar_x4_show_regs();
+ 
+-- 
+2.54.0 (Apple Git-157)
+

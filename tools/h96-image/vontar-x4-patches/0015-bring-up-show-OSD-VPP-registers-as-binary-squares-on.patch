@@ -1,0 +1,63 @@
+From 42f02f4c7bae361ccebf0a6e7fdee31b45673722 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Fri, 11 Dec 2026 14:12:53 +0400
+Subject: [PATCH] bring-up: show OSD/VPP registers as binary squares on screen
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ board/amlogic/vontar-x4/vontar-x4.c | 36 +++++++++++++++++++++++++++++
+ 1 file changed, 36 insertions(+)
+
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index ad6a2c88..19f361ad 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -113,9 +113,45 @@ static void vontar_x4_mark(unsigned int stage, u16 colour)
+ 	asm volatile("dsb sy" : : : "memory");
+ }
+ 
++/*
++ * Show OSD/VPP registers on screen as 32 binary squares per register (white =
++ * 1, dark blue = 0, MSB left) at x = 1100.., rows 260 + 24 * k. Each register
++ * is painted right after it was read, so a hang shows which read killed it.
++ */
++static void vontar_x4_show_regs(void)
++{
++	static const u16 regs[] = {
++		0x1a10, 0x1a13, 0x1a1b, 0x1a1c, 0x1a1d, 0x1a1e, 0x1d21,
++		0x1dc8, 0x1dc9, 0x1dca, 0x1dcb, 0x1df1, 0x1df5, 0x1df6,
++	};
++	unsigned int k, bit, r, x;
++
++	for (k = 0; k < ARRAY_SIZE(regs); k++) {
++		u32 v = readl((void *)(VPU_BASE + ((unsigned long)regs[k] << 2)));
++
++		for (bit = 0; bit < 32; bit++) {
++			u16 c = (v >> (31 - bit)) & 1 ? 0xffff : 0x0010;
++			unsigned long base = FB_BASE +
++				(unsigned long)(260 + 24 * k) * FB_STRIDE +
++				(1100 + bit * 24) * 2;
++
++			for (r = 0; r < 18; r++) {
++				volatile u16 *l = (volatile u16 *)
++					(base + (unsigned long)r * FB_STRIDE);
++
++				for (x = 0; x < 20; x++)
++					l[x] = c;
++				asm volatile("dc civac, %0" : : "r" ((unsigned long)l) : "memory");
++			}
++		}
++		asm volatile("dsb sy" : : : "memory");
++	}
++}
++
+ int board_early_init_f(void)
+ {
+ 	vontar_x4_mark(0, 0xf800);	/* red: early init, pre-relocation */
++	vontar_x4_show_regs();
+ 
+ 	return 0;
+ }
+-- 
+2.54.0 (Apple Git-157)
+

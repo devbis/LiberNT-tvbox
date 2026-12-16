@@ -1,0 +1,84 @@
+From a98ba2f576b1282ebee8b0d72715286b85dd964f Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Fri, 11 Dec 2026 13:19:34 +0400
+Subject: [PATCH] board: vontar-x4: paint boot-stage markers into the vendor
+ framebuffer
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ board/amlogic/vontar-x4/vontar-x4.c | 31 +++++++++++++++++++++++++++++
+ configs/vontar_x4_defconfig         |  1 +
+ 2 files changed, 32 insertions(+)
+
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index 0a2fdcae..8ec6fa3d 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -14,6 +14,7 @@
+ #include <log.h>
+ #include <asm/global_data.h>
+ #include <asm/io.h>
++#include <cpu_func.h>
+ #include <linux/libfdt.h>
+ 
+ DECLARE_GLOBAL_DATA_PTR;
+@@ -90,14 +91,44 @@ static void vontar_x4_fix_framebuffer(void)
+ 	       width * bytes);
+ }
+ 
++/*
++ * Boot progress markers: paint a coloured band straight into the vendor OSD1
++ * framebuffer (RGB565, 1920 pixels, stride 3840 bytes at 0xdf800000), so the
++ * stage reached is visible on screen without a UART or any driver.
++ */
++#define FB_BASE		0xdf800000UL
++#define FB_STRIDE	3840
++#define FB_BAND_ROWS	40
++
++static void vontar_x4_mark(unsigned int stage, u16 colour)
++{
++	u16 *fb = (u16 *)(FB_BASE + (unsigned long)stage * FB_BAND_ROWS * FB_STRIDE);
++	unsigned int i;
++
++	for (i = 0; i < FB_BAND_ROWS * FB_STRIDE / 2; i++)
++		fb[i] = colour;
++	flush_dcache_range((unsigned long)fb,
++			   (unsigned long)fb + FB_BAND_ROWS * FB_STRIDE);
++}
++
++int board_early_init_f(void)
++{
++	vontar_x4_mark(0, 0xf800);	/* red: early init, pre-relocation */
++
++	return 0;
++}
++
+ int board_init(void)
+ {
++	vontar_x4_mark(1, 0xffe0);	/* yellow: relocated, board_init */
+ 	vontar_x4_fix_framebuffer();
++	vontar_x4_mark(2, 0x07e0);	/* green: OSD1 readback survived */
+ 
+ 	return 0;
+ }
+ 
+ int misc_init_r(void)
+ {
++	vontar_x4_mark(3, 0x001f);	/* blue: misc_init_r */
+ 	return 0;
+ }
+diff --git a/configs/vontar_x4_defconfig b/configs/vontar_x4_defconfig
+index 2272c0f2..f84bbefb 100644
+--- a/configs/vontar_x4_defconfig
++++ b/configs/vontar_x4_defconfig
+@@ -9,6 +9,7 @@ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="meson-sc2-vontar-x4"
+ CONFIG_OF_LIBFDT_OVERLAY=y
+ CONFIG_MESON_SC2=y
++CONFIG_BOARD_EARLY_INIT_F=y
+ CONFIG_SYS_LOAD_ADDR=0x20000000
+ CONFIG_DEBUG_UART_BASE=0xfe07a000
+ CONFIG_DEBUG_UART_CLOCK=24000000
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,7 +1,7 @@
-From 8dfa983dafeb9696d6f05ec3d1b200aee46fe76c Mon Sep 17 00:00:00 2001
+From 24413d4fddadf56ff63bcd94863a848b6401e3a2 Mon Sep 17 00:00:00 2001
 From: Ivan Belokobylskiy <belokobylskij@gmail.com>
 Date: Wed, 2 Dec 2026 18:30:43 +0400
-Subject: [PATCH] [video] rockchip: preserve RK3328 VOP across EFI handoff
+Subject: [PATCH] rockchip: preserve RK3328 VOP across EFI handoff
 
 Problem: The H96 HDMI output disappears when EFI exits boot services.
 
@@ -56,7 +56,7 @@ index f3405560..43d044d0 100644
 +	.flags	= DM_FLAG_PRE_RELOC | DM_FLAG_OS_PREPARE | DM_FLAG_LEAVE_PD_ON,
  };
 diff --git a/include/efi_loader.h b/include/efi_loader.h
-index 3e70ac07..7d97f18c 100644
+index 3a4d5026..c7e97f85 100644
 --- a/include/efi_loader.h
 +++ b/include/efi_loader.h
 @@ -205,6 +205,9 @@ extern efi_status_t efi_obj_list_initialized;

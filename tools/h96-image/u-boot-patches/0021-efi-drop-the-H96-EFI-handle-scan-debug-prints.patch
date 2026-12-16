@@ -1,4 +1,4 @@
-From b155bf6460f135333e2d9dd30e4f497869cb1877 Mon Sep 17 00:00:00 2001
+From 343e4d64d8b484e350f98400de45d9ec99ed05e9 Mon Sep 17 00:00:00 2001
 From: Ivan Belokobylskiy <belokobylskij@gmail.com>
 Date: Sat, 5 Dec 2026 01:12:05 +0400
 Subject: [PATCH] efi: drop the H96 EFI handle scan debug prints

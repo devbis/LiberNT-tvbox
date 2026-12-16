@@ -1,0 +1,67 @@
+From 8ecc7bf9e13b64c14a6408959826d789e6b8c9bb Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 12 Dec 2026 00:33:01 +0400
+Subject: [PATCH] board: vontar-x4: route stdout/stderr to vidconsole at last
+ stage init; flush the video console on newline
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ board/amlogic/vontar-x4/vontar-x4.c | 15 +++++++++++++++
+ configs/vontar_x4_defconfig         |  4 +++-
+ 2 files changed, 18 insertions(+), 1 deletion(-)
+
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index 1ba5bd3e..56d66243 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -10,6 +10,7 @@
+ 
+ #include <dm.h>
+ #include <env.h>
++#include <event.h>
+ #include <init.h>
+ #include <log.h>
+ #include <asm/global_data.h>
+@@ -316,6 +317,20 @@ int board_early_init_r(void)
+ 	return 0;
+ }
+ 
++/*
++ * The serial console's stdio name comes from its DT node ("serial@..."), so the
++ * usual "serial,vidconsole" is rejected as a whole. Route the console to the video
++ * console explicitly, just before the main loop.
++ */
++static int vontar_x4_last_stage_init(void)
++{
++	env_set("stdout", "vidconsole");
++	env_set("stderr", "vidconsole");
++
++	return 0;
++}
++EVENT_SPY_SIMPLE(EVT_LAST_STAGE_INIT, vontar_x4_last_stage_init);
++
+ int board_init(void)
+ {
+ 	vontar_x4_mark(3, 0x07e0);	/* green: board_init */
+diff --git a/configs/vontar_x4_defconfig b/configs/vontar_x4_defconfig
+index 920a0395..15425299 100644
+--- a/configs/vontar_x4_defconfig
++++ b/configs/vontar_x4_defconfig
+@@ -21,7 +21,7 @@ CONFIG_REMAKE_ELF=y
+ CONFIG_FIT=y
+ CONFIG_SYS_MAXARGS=32
+ CONFIG_BOOTDELAY=0
+-CONFIG_BOOTCOMMAND="x4rec; x4mark 40 0xf800; echo LiberNT X4 U-Boot; mmc list; for i in 0 1 2; do echo == mmc $i; mmc dev $i; mmc info; mmc part; done; x4mark 45 0xf81f; x4mark 46 0xffff; if bootefi 0x20000000:126a00 ${fdtcontroladdr}; then x4mark 47 0x07e0; else x4mark 48 0xf800; fi; x4log; while true; do sleep 1; done"
++CONFIG_BOOTCOMMAND="x4rec; setenv stdout vidconsole; setenv stderr vidconsole; x4mark 40 0xf800; echo LiberNT X4 U-Boot; mmc list; for i in 0 1 2; do echo == mmc $i; mmc dev $i; mmc info; mmc part; done; x4mark 45 0xf81f; x4mark 46 0xffff; if bootefi 0x20000000:126a00 ${fdtcontroladdr}; then x4mark 47 0x07e0; else x4mark 48 0xf800; fi; x4log; while true; do sleep 1; done"
+ # CONFIG_DISPLAY_CPUINFO is not set
+ # CONFIG_DISPLAY_BOARDINFO is not set
+ CONFIG_SYS_PROMPT="x4 # "
+@@ -63,3 +63,5 @@ CONFIG_CMD_PART=y
+ CONFIG_CONSOLE_RECORD=y
+ # CONFIG_CONSOLE_RECORD_INIT_F is not set
+ CONFIG_CONSOLE_RECORD_OUT_SIZE=0x10000
++CONFIG_LAST_STAGE_INIT=y
++CONFIG_CONSOLE_FLUSH_ON_NEWLINE=y
+-- 
+2.54.0 (Apple Git-157)
+

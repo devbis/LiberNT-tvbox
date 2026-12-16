@@ -1,4 +1,4 @@
-From c37084849a1c247fdecfc509d35d05522ea6d4b6 Mon Sep 17 00:00:00 2001
+From 8d6d194262f4aff49cff7b3c479466e56c8207c9 Mon Sep 17 00:00:00 2001
 From: Ivan Belokobylskiy <belokobylskij@gmail.com>
 Date: Tue, 1 Dec 2026 21:07:43 +0400
 Subject: [PATCH] Trace RK3318 live tree allocation
@@ -9,10 +9,10 @@ Subject: [PATCH] Trace RK3318 live tree allocation
  2 files changed, 18 insertions(+)
 
 diff --git a/common/board_r.c b/common/board_r.c
-index 76f9fc09..972b9116 100644
+index a397e209..8ba42bf1 100644
 --- a/common/board_r.c
 +++ b/common/board_r.c
-@@ -231,6 +231,10 @@ static int initr_malloc(void)
+@@ -230,6 +230,10 @@ static int initr_malloc(void)
  	 * reserve_noncached().
  	 */
  	start = gd->relocaddr - TOTAL_MALLOC_LEN;

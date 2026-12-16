@@ -1,0 +1,40 @@
+From 1f89624771336b46afa327455bf51d42e100d148 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 12 Dec 2026 11:23:19 +0400
+Subject: [PATCH] board: vontar-x4: default boot is the preloaded EFI
+ application again; USB paths as 'run usbtest' / 'run usbboot'
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ board/amlogic/vontar-x4/vontar-x4.env | 4 ++++
+ configs/vontar_x4_defconfig           | 2 +-
+ 2 files changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/board/amlogic/vontar-x4/vontar-x4.env b/board/amlogic/vontar-x4/vontar-x4.env
+index b5b5385e..cbd0d242 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.env
++++ b/board/amlogic/vontar-x4/vontar-x4.env
+@@ -2,3 +2,7 @@
+ stdin=serial
+ stdout=serial,vidconsole
+ stderr=serial,vidconsole
++
++/* USB experiments, run from the UART during the autoboot delay: "run usbtest" / "run usbboot" */
++usbtest=x4usbphy; usb start; usb tree; fatls usb 0:1
++usbboot=x4usbphy; usb start; fatload usb 0:1 0x20000000 EFI/BOOT/BOOTAA64.EFI && fatload usb 0:1 0x1e000000 dtb/amlogic/vontar-x4.dtb && fdt addr 0x1e000000 && fdt resize 0x10000 && bootefi 0x20000000 0x1e000000
+diff --git a/configs/vontar_x4_defconfig b/configs/vontar_x4_defconfig
+index 7d9aefeb..bcd16eb1 100644
+--- a/configs/vontar_x4_defconfig
++++ b/configs/vontar_x4_defconfig
+@@ -21,7 +21,7 @@ CONFIG_REMAKE_ELF=y
+ CONFIG_FIT=y
+ CONFIG_SYS_MAXARGS=32
+ CONFIG_BOOTDELAY=3
+-CONFIG_BOOTCOMMAND="version; rng 10; x4usbphy; usb start; usb tree; fatload usb 0:1 0x20000000 EFI/BOOT/BOOTAA64.EFI && fatload usb 0:1 0x1e000000 dtb/amlogic/vontar-x4.dtb && fdt addr 0x1e000000 && fdt resize 0x10000 && echo starting EFI application && bootefi 0x20000000 0x1e000000; echo EFI start failed; dhcp; while true; do sleep 1; done"
++CONFIG_BOOTCOMMAND="version; rng 10; bootefi 0x20000000:126a00 ${fdtcontroladdr}; echo EFI start failed; while true; do sleep 1; done"
+ # CONFIG_DISPLAY_CPUINFO is not set
+ # CONFIG_DISPLAY_BOARDINFO is not set
+ CONFIG_SYS_PROMPT="x4 # "
+-- 
+2.54.0 (Apple Git-157)
+

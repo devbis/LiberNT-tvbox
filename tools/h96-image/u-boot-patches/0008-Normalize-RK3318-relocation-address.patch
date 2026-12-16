@@ -1,4 +1,4 @@
-From 054ddc7d19df3cf0e9b8579f746b0a9b83c707b3 Mon Sep 17 00:00:00 2001
+From 617122e9c5af54f99eb1489c39814150ed963bad Mon Sep 17 00:00:00 2001
 From: Ivan Belokobylskiy <belokobylskij@gmail.com>
 Date: Tue, 1 Dec 2026 20:52:23 +0400
 Subject: [PATCH] Normalize RK3318 relocation address
@@ -8,10 +8,10 @@ Subject: [PATCH] Normalize RK3318 relocation address
  1 file changed, 33 insertions(+), 11 deletions(-)
 
 diff --git a/common/board_f.c b/common/board_f.c
-index 03cc13e5..18343f36 100644
+index 4e5c2d7b..3cb1a8e1 100644
 --- a/common/board_f.c
 +++ b/common/board_f.c
-@@ -60,6 +60,20 @@ DECLARE_GLOBAL_DATA_PTR;
+@@ -59,6 +59,20 @@ DECLARE_GLOBAL_DATA_PTR;
  #define RK3318_TRACE(_where) do { } while (0)
  #endif
  
@@ -32,7 +32,7 @@ index 03cc13e5..18343f36 100644
  /*
   * Why is gd allocated a register? Prior to reloc it might be better to
   * just pass it around to each function in this file?
-@@ -360,6 +374,10 @@ static int setup_dest_addr(void)
+@@ -359,6 +373,10 @@ static int setup_dest_addr(void)
  #endif
  	gd->ram_top = gd->ram_base + get_effective_memsize();
  	gd->ram_top = board_get_usable_ram_top(gd->mon_len);
@@ -43,7 +43,7 @@ index 03cc13e5..18343f36 100644
  	gd->relocaddr = gd->ram_top;
  	debug("Ram top: %08llX\n", (unsigned long long)gd->ram_top);
  
-@@ -501,17 +519,7 @@ static unsigned long reserve_stack_aligned(size_t size)
+@@ -500,17 +518,7 @@ static unsigned long reserve_stack_aligned(size_t size)
  	unsigned long start = gd->start_addr_sp;
  
  #ifdef CONFIG_TARGET_BOX_RK3318
@@ -62,7 +62,7 @@ index 03cc13e5..18343f36 100644
  #endif
  
  	return ALIGN_DOWN(start - size, 16);
-@@ -734,6 +742,20 @@ static int reloc_bloblist(void)
+@@ -733,6 +741,20 @@ static int reloc_bloblist(void)
  void mcheck_on_ramrelocation(size_t offset);
  static int setup_reloc(void)
  {

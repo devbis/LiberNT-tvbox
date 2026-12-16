@@ -1,0 +1,52 @@
+From 141f18f5248fa3ebbae32dca9c8e927185138c15 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Fri, 11 Dec 2026 16:36:05 +0400
+Subject: [PATCH] bring-up: use the measured OSD row pitch of 3916 bytes (1958
+ px)
+
+Fitted from seven marks written at a 3840-byte pitch and photographed.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/mach-meson/board-sc2.c     | 2 +-
+ board/amlogic/vontar-x4/vontar-x4.c | 4 ++--
+ 2 files changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/arch/arm/mach-meson/board-sc2.c b/arch/arm/mach-meson/board-sc2.c
+index 8bfa673a..00eae48c 100644
+--- a/arch/arm/mach-meson/board-sc2.c
++++ b/arch/arm/mach-meson/board-sc2.c
+@@ -60,7 +60,7 @@ struct mm_region *mem_map = sc2_mem_map;
+ #include <video_font_8x16.h>
+ 
+ #define TR_FB		0xdf800000UL
+-#define TR_STRIDE	2048	/* forced: 1024 px per row */
++#define TR_STRIDE	3916	/* measured from marks: 1958 px per row */
+ 
+ /*
+  * Draw text straight into the vendor OSD1 framebuffer (RGB565, stride 3840)
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index 4d8a6424..964a38ce 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -97,7 +97,7 @@ static void vontar_x4_fix_framebuffer(void)
+  * stage reached is visible on screen without a UART or any driver.
+  */
+ #define FB_BASE		0xdf800000UL
+-#define FB_STRIDE	2048	/* forced: 1024 px per row */
++#define FB_STRIDE	3916	/* measured from marks: 1958 px per row */
+ #define FB_BAND_ROWS	12
+ 
+ static void vontar_x4_mark(unsigned int stage, u16 colour)
+@@ -168,7 +168,7 @@ static void vontar_x4_marks(void)
+ 	for (i = 0; i < 7; i++) {
+ 		for (r = 0; r < 3; r++) {
+ 			volatile u16 *l = (volatile u16 *)(FB_BASE +
+-				(unsigned long)(rows[i] + r) * 3840 + 800 * 2);
++				(unsigned long)(rows[i] + r) * FB_STRIDE + 800 * 2);
+ 
+ 			for (x = 0; x < 64; x++)
+ 				l[x] = col[i];
+-- 
+2.54.0 (Apple Git-157)
+

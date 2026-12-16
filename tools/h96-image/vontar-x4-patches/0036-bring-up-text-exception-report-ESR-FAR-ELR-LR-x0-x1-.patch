@@ -1,0 +1,127 @@
+From 4aab9fabd65b46f4f816385b770f8e7085bc5153 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Fri, 11 Dec 2026 22:41:12 +0400
+Subject: [PATCH] bring-up: text exception report (ESR/FAR/ELR/LR/x0/x1/x18)
+ and per-step state text instead of bands
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/lib/interrupts_64.c    |  4 +--
+ arch/arm/mach-meson/board-sc2.c | 61 +++++++++++++++------------------
+ 2 files changed, 29 insertions(+), 36 deletions(-)
+
+diff --git a/arch/arm/lib/interrupts_64.c b/arch/arm/lib/interrupts_64.c
+index 9f89ce6e..f0b3c2dd 100644
+--- a/arch/arm/lib/interrupts_64.c
++++ b/arch/arm/lib/interrupts_64.c
+@@ -32,8 +32,8 @@ int disable_interrupts(void)
+ }
+ 
+ #ifdef CONFIG_SC2_INITCALL_TRACE
+-void sc2_exception(unsigned long esr, unsigned long elr, unsigned int kind);
+-#define SC2_EXC(kind)	sc2_exception(pt_regs->esr, pt_regs->elr, kind)
++void sc2_exception(const unsigned long *regs, unsigned long esr, unsigned long elr, unsigned int kind);
++#define SC2_EXC(kind)	sc2_exception((const unsigned long *)pt_regs->regs, pt_regs->esr, pt_regs->elr, kind)
+ #else
+ #define SC2_EXC(kind)
+ #endif
+diff --git a/arch/arm/mach-meson/board-sc2.c b/arch/arm/mach-meson/board-sc2.c
+index ceeb0109..dc3b097c 100644
+--- a/arch/arm/mach-meson/board-sc2.c
++++ b/arch/arm/mach-meson/board-sc2.c
+@@ -115,20 +115,26 @@ static void tr_hex64(char *out, unsigned long v, int digits)
+ 		out[i] = "0123456789ABCDEF"[v & 0xf];
+ }
+ 
+-/* One value per line, scale 3: RT, RA, SP, BD, EL+SCTLR, GD */
++/* "TAG hhhh..." at line y, scale 2 */
++static void tr_hexline(unsigned int y, const char *tag, unsigned long v, int digits)
++{
++	char buf[40];
++	int i = 0;
++
++	while (*tag && i < 6)
++		buf[i++] = *tag++;
++	buf[i++] = ' ';
++	tr_hex64(buf + i, v, digits);
++	buf[i + digits] = 0;
++	sc2_text(8, y, 2, buf, 0xffff, 0x0000, 900, TR_STRIDE);
++}
++
+ static void tr_line(unsigned int line, const char *tag, unsigned long v)
+ {
+-	char buf[16];
+-
+-	buf[0] = tag[0];
+-	buf[1] = tag[1];
+-	buf[2] = ' ';
+-	tr_hex64(buf + 3, v, 8);
+-	buf[11] = 0;
+-	sc2_text(8, 150 + line * 56, 3, buf, 0xffff, 0x0000, 700, TR_STRIDE);
++	tr_hexline(150 + line * 36, tag, v, 8);
+ }
+ 
+-static void __maybe_unused tr_state(void)
++static void tr_state(void)
+ {
+ 	unsigned long el, sctlr;
+ 
+@@ -168,36 +174,24 @@ void sc2_band(unsigned int row, unsigned short col)
+ 	asm volatile("dsb sy" : : : "memory");
+ }
+ 
+-/*
+- * Exception report for a console-less board: ESR, FAR and ELR (low 32 bits each)
+- * as bit bands, MSB at the top, 6 rows apart. Bright band = 1, dim = 0.
+- * ESR red (rows 300..486), FAR green (560..746), ELR cyan (880..1066), and
+- * "kind" as that many yellow bands at rows 240.. (1 bad_sync, 2 sync, 3 bad_error,
+- * 4 error, 5 irq/fiq).
+- */
+-static void sc2_bits(unsigned int row0, unsigned long v, unsigned short on)
+-{
+-	int i;
+-
+-	for (i = 31; i >= 0; i--)
+-		sc2_band(row0 + (31 - i) * 6, (v >> i) & 1 ? on : 0x2104);
+-}
+-
+-void sc2_exception(unsigned long esr, unsigned long elr, unsigned int kind)
++/* Exception report as text (lines from y=400, scale 2); stops afterwards. */
++void sc2_exception(const unsigned long *regs, unsigned long esr, unsigned long elr, unsigned int kind)
+ {
+ 	unsigned long el, far = 0;
+-	unsigned int k;
+ 
+ 	asm volatile("mrs %0, CurrentEL" : "=r" (el));
+ 	switch (el >> 2) {
+ 	case 2: asm volatile("mrs %0, far_el2" : "=r" (far)); break;
+ 	case 1: asm volatile("mrs %0, far_el1" : "=r" (far)); break;
+ 	}
+-	for (k = 0; k < kind; k++)
+-		sc2_band(240 + k * 6, 0xffe0);
+-	sc2_bits(300, esr, 0xf800);
+-	sc2_bits(560, far, 0x07e0);
+-	sc2_bits(880, elr, 0x07ff);
++	tr_hexline(400, "KIND", kind, 1);
++	tr_hexline(436, "ESR", esr, 8);
++	tr_hexline(472, "FAR", far, 16);
++	tr_hexline(508, "ELR", elr, 16);
++	tr_hexline(544, "LR", regs[30], 16);
++	tr_hexline(580, "X0", regs[0], 16);
++	tr_hexline(616, "X1", regs[1], 16);
++	tr_hexline(652, "X18", regs[18], 16);
+ 
+ 	/*
+ 	 * Stop here: the normal handler calls efi_restore_gd(), which before
+@@ -223,7 +217,6 @@ void sc2_initcall_trace(int failed, int id, const char *file, const char *name)
+ 		buf[i++] = name[n++];
+ 	buf[i] = 0;
+ 	sc2_text(8, 80, 3, buf, 0xffff, failed ? 0xf800 : 0x0000, 1200, TR_STRIDE);
+-	sc2_band((buf[0] == 'R' ? 520 : 160) + id * 6,
+-		failed ? 0xf800 : (id % 10 == 9) ? 0xffe0 : buf[0] == 'R' ? 0x07e0 : 0xffff);
++	tr_state();
+ }
+ #endif
+-- 
+2.54.0 (Apple Git-157)
+

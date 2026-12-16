@@ -1,0 +1,183 @@
+From 30be4dfa25f265d2394cb9e6762512483a228f43 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 12 Dec 2026 01:31:37 +0400
+Subject: [PATCH] board: vontar-x4: USB host: DWC3 node, SC2 USB2 PHY init
+ (vendor sequence), usb/x4rd diagnostics
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/dts/meson-sc2-vontar-x4.dts |  18 +++++
+ board/amlogic/vontar-x4/vontar-x4.c  | 102 +++++++++++++++++++++++++++
+ configs/vontar_x4_defconfig          |   8 ++-
+ 3 files changed, 127 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm/dts/meson-sc2-vontar-x4.dts b/arch/arm/dts/meson-sc2-vontar-x4.dts
+index 4e896e07..48b6cbfc 100644
+--- a/arch/arm/dts/meson-sc2-vontar-x4.dts
++++ b/arch/arm/dts/meson-sc2-vontar-x4.dts
+@@ -203,4 +203,22 @@
+ 			status = "okay";
+ 		};
+ 	};
++	/*
++	 * DWC3 host (xHCI), as in the vendor DT. The USB2/USB3 PHYs, power domain and
++	 * clocks are left as the vendor U-Boot set them up when it read the boot stick.
++	 */
++	usb: usb@fde00000 {
++		compatible = "snps,dwc3";
++		reg = <0x0 0xfde00000 0x0 0x100000>;
++		dr_mode = "host";
++		maximum-speed = "high-speed";
++		snps,dis-del-phy-power-chg-quirk;
++		snps,dis-u2-freeclk-exists-quirk;
++		snps,dis-u3-autosuspend-quirk;
++		snps,dis_enblslpm_quirk;
++		snps,dis_u2_susphy_quirk;
++		snps,dis_u3_susphy_quirk;
++		snps,quirk-frame-length-adjustment;
++		snps,tx-ipgap-linecheck-dis-quirk;
++	};
+ };
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index cebdf0d6..09605a37 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -20,6 +20,7 @@
+ #include <console.h>
+ #include <video.h>
+ #include <cpu_func.h>
++#include <linux/delay.h>
+ #include <linux/libfdt.h>
+ 
+ DECLARE_GLOBAL_DATA_PTR;
+@@ -478,3 +479,104 @@ static int do_x4video(struct cmd_tbl *cmdtp, int flag, int argc, char *const arg
+ }
+ 
+ U_BOOT_CMD(x4video, 1, 0, do_x4video, "probe the video device and report", "");
++
++/* x4rd <addr> [count]: read words with bus-abort protection and print them. */
++int sc2_probe_read(unsigned long addr, unsigned int *val);
++
++static int do_x4rd(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
++{
++	unsigned long addr;
++	unsigned int count = 1, i, val;
++
++	if (argc < 2)
++		return CMD_RET_USAGE;
++	addr = simple_strtoul(argv[1], NULL, 16);
++	if (argc > 2)
++		count = simple_strtoul(argv[2], NULL, 0);
++	for (i = 0; i < count; i++, addr += 4) {
++		if (sc2_probe_read(addr, &val))
++			printf("%08lx: ABRT\n", addr);
++		else
++			printf("%08lx: %08x\n", addr, val);
++	}
++
++	return 0;
++}
++
++U_BOOT_CMD(x4rd, 3, 0, do_x4rd, "read words, tolerating bus aborts", "<hex addr> [count]");
++
++/*
++ * USB2 PHY bring-up for the SC2 host port, a transcription of the vendor U-Boot
++ * (khadas: arch/arm/mach-meson/sc2/usb.c, usb2_phy_init() and set_usb_pll(); the
++ * SC2/"rev 1" branch). Constants match the live DT of this box: usb2phy@fe03a000
++ * (2 ports), reset block @fe002000, PLL blocks @fe03c000 and @fe03e000.
++ */
++#define X4_RESETCTRL_RESET0		0xfe002000UL	/* pulse reset, bit per block */
++#define X4_RESETCTRL_RESET0_LEVEL	0xfe002040UL	/* level reset */
++#define X4_USB_RESET_BIT		4		/* DWC3 controller */
++#define X4_PHY20_RESET_BIT		8
++#define X4_PHY21_RESET_BIT		9
++#define X4_U2P_BASE			0xfe03a000UL	/* u2p_r0/u2p_r1, 0x20 per port */
++#define X4_PHY_PLL(i)			((i) ? 0xfe03e000UL : 0xfe03c000UL)
++#define X4_USB_PHY2_ENABLE		0x10000000
++#define X4_USB_PHY2_RESET		0x20000000
++
++static void vontar_x4_usb_set_pll(unsigned long base)
++{
++	u32 tmp;
++
++	writel(0x09400414 | X4_USB_PHY2_RESET | X4_USB_PHY2_ENABLE, base + 0x40);
++	writel(0x927e0000, base + 0x44);
++	writel(0xac5f69e5, base + 0x48);
++	udelay(100);
++	writel((0x09400414 | X4_USB_PHY2_ENABLE) & ~X4_USB_PHY2_RESET, base + 0x40);
++	writel(0xfe18, base + 0x50);
++	writel(0x2a, base + 0x54);
++	/* set_pll_Calibration_default() */
++	tmp = readl(base + 0x8) & 0xfff;
++	tmp |= readl(base + 0x10);
++	writel(tmp, base + 0x10);
++	writel(0x3c, base + 0x0c);		/* tuning: disconnect threshold */
++	writel(0x78000, base + 0x34);
++}
++
++static void vontar_x4_usb_phy_init(void)
++{
++	unsigned int i, cnt;
++	u32 r0;
++
++	/* take the PHYs out of level reset */
++	writel(readl(X4_RESETCTRL_RESET0_LEVEL) | (3 << X4_PHY20_RESET_BIT),
++	       X4_RESETCTRL_RESET0_LEVEL);
++	/* reset the controller */
++	writel(1 << X4_USB_RESET_BIT, X4_RESETCTRL_RESET0);
++	udelay(500);
++
++	for (i = 0; i < 2; i++) {
++		unsigned long u2p = X4_U2P_BASE + i * 0x20;
++
++		r0 = readl(u2p);
++		r0 |= 1;			/* host_device = host */
++		r0 &= ~(1 << 3);		/* POR = 0 */
++		writel(r0, u2p);
++		udelay(10);
++		writel(1 << (X4_PHY20_RESET_BIT + i), X4_RESETCTRL_RESET0);
++		udelay(50);
++		for (cnt = 0; cnt <= 200 && !(readl(u2p + 4) & 1); cnt++)
++			udelay(5);		/* wait for phy_rdy, up to ~1 ms */
++	}
++
++	for (i = 0; i < 2; i++)
++		vontar_x4_usb_set_pll(X4_PHY_PLL(i));
++}
++
++static int do_x4usbphy(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
++{
++	vontar_x4_usb_phy_init();
++	printf("usb phy: u2p_r1[0]=%08x u2p_r1[1]=%08x\n",
++	       readl(X4_U2P_BASE + 4), readl(X4_U2P_BASE + 0x24));
++
++	return 0;
++}
++
++U_BOOT_CMD(x4usbphy, 1, 0, do_x4usbphy, "initialise the SC2 USB2 PHYs", "");
+diff --git a/configs/vontar_x4_defconfig b/configs/vontar_x4_defconfig
+index 2da4e407..9d542c64 100644
+--- a/configs/vontar_x4_defconfig
++++ b/configs/vontar_x4_defconfig
+@@ -21,7 +21,7 @@ CONFIG_REMAKE_ELF=y
+ CONFIG_FIT=y
+ CONFIG_SYS_MAXARGS=32
+ CONFIG_BOOTDELAY=0
+-CONFIG_BOOTCOMMAND="echo LiberNT X4 U-Boot; mmc list; mmc dev 1; mmc info; mmc part; if bootefi 0x20000000:126a00 ${fdtcontroladdr}; then echo bootefi returned OK; else echo bootefi FAILED; fi; while true; do sleep 1; done"
++CONFIG_BOOTCOMMAND="echo LiberNT X4 U-Boot; x4usbphy; x4rd fde00000 2; x4rd fde0c120 1; usb start; usb tree; fatls usb 0:1; if bootefi 0x20000000:126a00 ${fdtcontroladdr}; then echo bootefi returned OK; else echo bootefi FAILED; fi; while true; do sleep 1; done"
+ # CONFIG_DISPLAY_CPUINFO is not set
+ # CONFIG_DISPLAY_BOARDINFO is not set
+ CONFIG_SYS_PROMPT="x4 # "
+@@ -65,3 +65,9 @@ CONFIG_CONSOLE_RECORD=y
+ CONFIG_CONSOLE_RECORD_OUT_SIZE=0x10000
+ CONFIG_LAST_STAGE_INIT=y
+ CONFIG_CONSOLE_FLUSH_ON_NEWLINE=y
++CONFIG_USB=y
++CONFIG_USB_XHCI_HCD=y
++CONFIG_USB_XHCI_DWC3=y
++CONFIG_USB_DWC3=y
++CONFIG_USB_STORAGE=y
++CONFIG_CMD_USB=y
+-- 
+2.54.0 (Apple Git-157)
+

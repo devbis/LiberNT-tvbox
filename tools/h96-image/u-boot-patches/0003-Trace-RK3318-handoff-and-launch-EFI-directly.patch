@@ -1,4 +1,4 @@
-From 7f34176dd2d808feef8cb4472733952ca7f1bf81 Mon Sep 17 00:00:00 2001
+From a3c4ae9a37e4ba2c44ac334deb82b76e4642ef12 Mon Sep 17 00:00:00 2001
 From: Ivan Belokobylskiy <belokobylskij@gmail.com>
 Date: Tue, 1 Dec 2026 18:37:54 +0400
 Subject: [PATCH] Trace RK3318 handoff and launch EFI directly
@@ -11,10 +11,10 @@ Subject: [PATCH] Trace RK3318 handoff and launch EFI directly
  4 files changed, 24 insertions(+), 1 deletion(-)
 
 diff --git a/arch/arm/mach-rockchip/sdram.c b/arch/arm/mach-rockchip/sdram.c
-index 525d6bf7..60e59e81 100644
+index 7bf0bae9..180cbd70 100644
 --- a/arch/arm/mach-rockchip/sdram.c
 +++ b/arch/arm/mach-rockchip/sdram.c
-@@ -490,6 +490,7 @@ int dram_init(void)
+@@ -495,6 +495,7 @@ int dram_init(void)
  #ifdef CONFIG_TARGET_BOX_RK3318
  	gd->ram_base = CFG_SYS_SDRAM_BASE;
  	gd->ram_size = SZ_4G;
@@ -23,10 +23,10 @@ index 525d6bf7..60e59e81 100644
  #else
  	struct ram_info ram;
 diff --git a/common/board_f.c b/common/board_f.c
-index df2b0dc8..492d36df 100644
+index ce87c619..c0f28123 100644
 --- a/common/board_f.c
 +++ b/common/board_f.c
-@@ -54,6 +54,12 @@
+@@ -53,6 +53,12 @@
  
  DECLARE_GLOBAL_DATA_PTR;
  
@@ -39,7 +39,7 @@ index df2b0dc8..492d36df 100644
  /*
   * Why is gd allocated a register? Prior to reloc it might be better to
   * just pass it around to each function in this file?
-@@ -935,7 +941,9 @@ static void initcall_run_f(void)
+@@ -943,7 +949,9 @@ static void initcall_run_f(void)
  	INITCALL(init_func_i2c);
  #endif
  	INITCALL(announce_dram_init);
@@ -49,7 +49,7 @@ index df2b0dc8..492d36df 100644
  #if CONFIG_IS_ENABLED(POST)
  	INITCALL(post_init_f);
  #endif
-@@ -960,7 +968,9 @@ static void initcall_run_f(void)
+@@ -968,7 +976,9 @@ static void initcall_run_f(void)
  	 *  - monitor code
  	 *  - board info struct
  	 */
@@ -59,7 +59,7 @@ index df2b0dc8..492d36df 100644
  #if CONFIG_IS_ENABLED(OF_BOARD_FIXUP) && \
      !CONFIG_IS_ENABLED(OF_INITIAL_DTB_READONLY)
  	INITCALL(fix_fdt);
-@@ -971,13 +981,18 @@ static void initcall_run_f(void)
+@@ -979,13 +989,18 @@ static void initcall_run_f(void)
  	INITCALL(reserve_round_4k);
  	INITCALL(setup_relocaddr_from_bloblist);
  	INITCALL(arch_reserve_mmu);
@@ -78,7 +78,7 @@ index df2b0dc8..492d36df 100644
  #if CONFIG_IS_ENABLED(OF_BOARD_FIXUP) && \
      CONFIG_IS_ENABLED(OF_INITIAL_DTB_READONLY)
  	INITCALL(reloc_fdt);
-@@ -987,8 +1002,11 @@ static void initcall_run_f(void)
+@@ -995,8 +1010,11 @@ static void initcall_run_f(void)
  	INITCALL(reserve_bloblist);
  	INITCALL(reserve_arch);
  	INITCALL(reserve_stacks);

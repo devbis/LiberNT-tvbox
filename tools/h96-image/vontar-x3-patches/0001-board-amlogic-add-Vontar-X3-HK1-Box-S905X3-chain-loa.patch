@@ -1,0 +1,378 @@
+From 068c177c4885b1b264d37c05402c60fe9770a8a2 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 12 Dec 2026 18:30:03 +0400
+Subject: [PATCH] board: amlogic: add Vontar X3 (HK1 Box, S905X3) chain-loaded
+ board
+
+Add a board for the Vontar X3 TV box, started by the vendor U-Boot
+with "go 0x1000000" (TEXT_BASE 0x01000000) after the vendor has loaded
+a RAM ESP image. The board maps the image with blkmap and starts the
+EFI boot manager from it.
+
+- vontar_x3_defconfig based on meson-sm1-h96-max, with USB (DWC3 xHCI),
+  eMMC, Ethernet, HDMI (meson VPU) and blkmap/EFI enabled
+- vontar-x3.env: efiboot maps the ESP at 0x30000000 and runs bootefi
+  bootmgr
+- MESON_G12A_MEM_LIMIT: the usable DRAM of this box ends at 0xe0000000
+  although the boot ROM reports more; DC ZVA above it aborts. Make the
+  clamp and the device-memory mapping configurable
+- x3sys debug command, chainload/aml_autoscript.cmd for the vendor side
+- u-boot.lds: use .bss (NOLOAD) so ld.lld links
+- README with the hardware findings
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/cpu/armv8/u-boot.lds                 |  2 +-
+ arch/arm/dts/meson-sm1-h96-max-u-boot.dtsi    |  3 +
+ arch/arm/mach-meson/Kconfig                   | 10 +++
+ arch/arm/mach-meson/board-g12a.c              | 10 +--
+ board/amlogic/vontar-x3/MAINTAINERS           |  5 ++
+ board/amlogic/vontar-x3/Makefile              |  3 +
+ board/amlogic/vontar-x3/README                | 50 ++++++++++++
+ .../vontar-x3/chainload/aml_autoscript.cmd    | 10 +++
+ board/amlogic/vontar-x3/vontar-x3.c           | 56 +++++++++++++
+ board/amlogic/vontar-x3/vontar-x3.env         | 15 ++++
+ configs/vontar_x3_defconfig                   | 79 +++++++++++++++++++
+ 11 files changed, 237 insertions(+), 6 deletions(-)
+ create mode 100644 arch/arm/dts/meson-sm1-h96-max-u-boot.dtsi
+ create mode 100644 board/amlogic/vontar-x3/MAINTAINERS
+ create mode 100644 board/amlogic/vontar-x3/Makefile
+ create mode 100644 board/amlogic/vontar-x3/README
+ create mode 100644 board/amlogic/vontar-x3/chainload/aml_autoscript.cmd
+ create mode 100644 board/amlogic/vontar-x3/vontar-x3.c
+ create mode 100644 board/amlogic/vontar-x3/vontar-x3.env
+ create mode 100644 configs/vontar_x3_defconfig
+
+diff --git a/arch/arm/cpu/armv8/u-boot.lds b/arch/arm/cpu/armv8/u-boot.lds
+index 231ab28b..5f31cc87 100644
+--- a/arch/arm/cpu/armv8/u-boot.lds
++++ b/arch/arm/cpu/armv8/u-boot.lds
+@@ -154,7 +154,7 @@ SECTIONS
+ 	/*
+ 	 * arch/arm/lib/crt0_64.S assumes __bss_start - __bss_end % 8 == 0
+ 	 */
+-	.bss ADDR(.rela.dyn) (OVERLAY) : {
++	.bss (NOLOAD) : {
+ 		__bss_start = .;
+ 		*(.bss*)
+ 		. = ALIGN(8);
+diff --git a/arch/arm/dts/meson-sm1-h96-max-u-boot.dtsi b/arch/arm/dts/meson-sm1-h96-max-u-boot.dtsi
+new file mode 100644
+index 00000000..b69b2c6f
+--- /dev/null
++++ b/arch/arm/dts/meson-sm1-h96-max-u-boot.dtsi
+@@ -0,0 +1,3 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++
++#include "meson-sm1-u-boot.dtsi"
+diff --git a/arch/arm/mach-meson/Kconfig b/arch/arm/mach-meson/Kconfig
+index c687ef82..bc3c8d7c 100644
+--- a/arch/arm/mach-meson/Kconfig
++++ b/arch/arm/mach-meson/Kconfig
+@@ -206,3 +206,13 @@ endchoice
+ 
+ endif
+ endif
++
++config MESON_G12A_MEM_LIMIT
++	hex "Highest usable DRAM address on G12A/SM1 boards"
++	depends on MESON_G12A
++	default 0xf5000000
++	help
++	  The DRAM size reported by the boot ROM is clamped to this address and
++	  everything above it is mapped as device memory. Some TV boxes have less
++	  DRAM below 4 GiB than the SoC could address; accessing the missing part
++	  aborts (DC ZVA reports an alignment fault).
+diff --git a/arch/arm/mach-meson/board-g12a.c b/arch/arm/mach-meson/board-g12a.c
+index 17722cb8..9ab412a7 100644
+--- a/arch/arm/mach-meson/board-g12a.c
++++ b/arch/arm/mach-meson/board-g12a.c
+@@ -62,20 +62,20 @@ phys_size_t get_effective_memsize(void)
+ {
+ 	/* Size is reported in MiB, convert it in bytes */
+ 	return min(((readl(G12A_AO_SEC_GP_CFG0) & G12A_AO_MEM_SIZE_MASK)
+-			>> G12A_AO_MEM_SIZE_SHIFT) * SZ_1M, 0xf5000000);
++			>> G12A_AO_MEM_SIZE_SHIFT) * SZ_1M, CONFIG_MESON_G12A_MEM_LIMIT);
+ }
+ 
+ static struct mm_region g12a_mem_map[] = {
+ 	{
+ 		.virt = 0x0UL,
+ 		.phys = 0x0UL,
+-		.size = 0xf5000000UL,
++		.size = CONFIG_MESON_G12A_MEM_LIMIT,
+ 		.attrs = PTE_BLOCK_MEMTYPE(MT_NORMAL) |
+ 			 PTE_BLOCK_INNER_SHARE
+ 	}, {
+-		.virt = 0xf5000000UL,
+-		.phys = 0xf5000000UL,
+-		.size = 0x0b000000UL,
++		.virt = CONFIG_MESON_G12A_MEM_LIMIT,
++		.phys = CONFIG_MESON_G12A_MEM_LIMIT,
++		.size = 0x100000000UL - CONFIG_MESON_G12A_MEM_LIMIT,
+ 		.attrs = PTE_BLOCK_MEMTYPE(MT_DEVICE_NGNRNE) |
+ 			 PTE_BLOCK_NON_SHARE |
+ 			 PTE_BLOCK_PXN | PTE_BLOCK_UXN
+diff --git a/board/amlogic/vontar-x3/MAINTAINERS b/board/amlogic/vontar-x3/MAINTAINERS
+new file mode 100644
+index 00000000..3e709406
+--- /dev/null
++++ b/board/amlogic/vontar-x3/MAINTAINERS
+@@ -0,0 +1,5 @@
++VONTAR X3
++S:	Maintained
++F:	board/amlogic/vontar-x3/
++F:	configs/vontar_x3_defconfig
++F:	arch/arm/dts/meson-sm1-h96-max-u-boot.dtsi
+diff --git a/board/amlogic/vontar-x3/Makefile b/board/amlogic/vontar-x3/Makefile
+new file mode 100644
+index 00000000..bcc170f6
+--- /dev/null
++++ b/board/amlogic/vontar-x3/Makefile
+@@ -0,0 +1,3 @@
++# SPDX-License-Identifier: GPL-2.0+
++
++obj-y	:= vontar-x3.o
+diff --git a/board/amlogic/vontar-x3/README b/board/amlogic/vontar-x3/README
+new file mode 100644
+index 00000000..0fed0d73
+--- /dev/null
++++ b/board/amlogic/vontar-x3/README
+@@ -0,0 +1,50 @@
++Vontar X3 (HK1 Box, Amlogic S905X3 / SM1) chain-loaded U-Boot
++==============================================================
++
++Not flashed. The stock (vendor) U-Boot 2015.01 has no EFI support, so it loads this
++U-Boot (raw u-boot.bin, linked at 0x01000000) with `go`, after it has read the ESP as a
++RAM image. This U-Boot maps the image as a block device (blkmap) and starts the
++LiberNT boot manager from it:
++
++    vendor U-Boot --aml_autoscript/go--> this U-Boot --bootefi bootmgr--> EFI loader
++
++Build (macOS, LLVM; needs aarch64-linux-gnu-{ar,nm,objcopy,...} wrappers for llvm-*):
++
++    gmake O=build-x3 ARCH=arm HOSTCC=clang CROSS_COMPILE=aarch64-linux-gnu- LD=ld.lld \
++          OBJCOPY=llvm-objcopy NM=llvm-nm STRIP=llvm-strip CC=clang \
++          CLANG_FLAGS=--target=aarch64-linux-gnu vontar_x3_defconfig u-boot.bin
++
++Hardware facts found on the box
++-------------------------------
++
++ * DRAM is [0, 0xe0000000) (3.5 GiB) although the boot ROM reports 3928 MiB. Above
++   0xe0000000 DC ZVA raises an alignment fault, so CONFIG_MESON_G12A_MEM_LIMIT=0xe0000000.
++   Without it U-Boot relocates to 0xf4f26000 and any DC ZVA there (the LiberNT loader's
++   memset) aborts.
++ * USB (DWC3 xHCI, SM1 USB PHY) works in this U-Boot when the vendor U-Boot ran `usb start`
++   first (the "update" path does): the stick enumerates at 5 Gb/s and `load usb 0:1` reads a
++   16 MiB file at 37 MiB/s with a matching CRC. (The Armbian G12A U-Boot crashes on `usb start`
++   or does not see the stick.) The 2.4 GHz keyboard dongle (040a:2814) fails with
++   "Failed to get keyboard state".
++ * Console: AO UART 0xff803000, 115200 8N1.
++
++Boot
++----
++
++Vendor side (USB stick, "update" mode: reset button at power-on or `reboot update`):
++chainload/aml_autoscript.cmd. For a bench without a stick, preload esp.img and u-boot.bin
++from the eMMC cache partition (`ext4load mmc 1:2 ...`) and `go 0x1000000`.
++
++`run efiboot` (default bootcommand) maps esp.img at 0x30000000 (16 MiB FAT), loads the board
++DTB from it and starts EFI/BOOT/BOOTAA64.EFI through the EFI boot manager so the loader gets
++its device path and can read EFI/LiberNT/Boot/BCD.
++
++Status
++------
++
++Verified on hardware: vendor -> this U-Boot -> LiberNT boot manager reads the BCD from the
++RAM ESP and looks for the OS device (reports "application device was not found" with the
++16 MiB ESP only). Not done: OS partition (needs USB mass storage in U-Boot or a loader that
++reads the OS from RAM/eMMC; with the hybrid MBR U-Boot lists the stick as a DOS disk, so the
++BCD's GPT partition GUID will not match: use a pure GPT stick once the vendor side is verified
++to read it), HDMI console, Ethernet (no cable here), x3sys is a debug aid.
+diff --git a/board/amlogic/vontar-x3/chainload/aml_autoscript.cmd b/board/amlogic/vontar-x3/chainload/aml_autoscript.cmd
+new file mode 100644
+index 00000000..63480dd3
+--- /dev/null
++++ b/board/amlogic/vontar-x3/chainload/aml_autoscript.cmd
+@@ -0,0 +1,10 @@
++# Vendor U-Boot (2015.01) script: runs from the USB stick via "update"
++# (toothpick/reset button at power-on, or "reboot update" in Android).
++# Chain-loads this U-Boot and hands it the ESP as a RAM image.
++echo "LiberNT Vontar X3: chain-load"
++if fatload usb 0 0x30000000 esp.img; then
++  if fatload usb 0 0x1000000 u-boot.bin; then
++    go 0x1000000
++  fi
++fi
++echo "LiberNT Vontar X3: chain-load failed"
+diff --git a/board/amlogic/vontar-x3/vontar-x3.c b/board/amlogic/vontar-x3/vontar-x3.c
+new file mode 100644
+index 00000000..21ccc41b
+--- /dev/null
++++ b/board/amlogic/vontar-x3/vontar-x3.c
+@@ -0,0 +1,56 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * Vontar X3 (HK1 Box, Amlogic S905X3), chain-loaded from the vendor U-Boot.
++ */
++
++#include <env.h>
++#include <init.h>
++#include <net.h>
++#include <asm/arch/eth.h>
++
++int misc_init_r(void)
++{
++	meson_generate_serial_ethaddr();
++
++	env_set("serial#", "VONTARX3");
++
++	return 0;
++}
++
++#include <command.h>
++#include <vsprintf.h>
++#include <asm/system.h>
++
++/* x3sys: print the CPU state that matters for the EFI loaders; x3sys zva <addr>: try DC ZVA */
++static int do_x3sys(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
++{
++	unsigned long v;
++
++	if (argc > 2 && !strcmp(argv[1], "zva")) {
++		unsigned long a = hextoul(argv[2], NULL);
++
++		printf("dc zva, %lx ...\n", a);
++		asm volatile("dc zva, %0" : : "r" (a) : "memory");
++		printf("ok\n");
++		return 0;
++	}
++
++	asm volatile("mrs %0, CurrentEL" : "=r" (v));
++	printf("CurrentEL = EL%lu\n", (v >> 2) & 3);
++	asm volatile("mrs %0, midr_el1" : "=r" (v));
++	printf("MIDR_EL1  = 0x%lx\n", v);
++	asm volatile("mrs %0, dczid_el0" : "=r" (v));
++	printf("DCZID_EL0 = 0x%lx\n", v);
++	printf("SCTLR     = 0x%x\n", get_sctlr());
++	if (current_el() == 2) {
++		asm volatile("mrs %0, tcr_el2" : "=r" (v));
++		printf("TCR_EL2   = 0x%lx\n", v);
++		asm volatile("mrs %0, mair_el2" : "=r" (v));
++		printf("MAIR_EL2  = 0x%lx\n", v);
++		asm volatile("mrs %0, hcr_el2" : "=r" (v));
++		printf("HCR_EL2   = 0x%lx\n", v);
++	}
++	return 0;
++}
++
++U_BOOT_CMD(x3sys, 3, 0, do_x3sys, "CPU state / DC ZVA test", "[zva <addr>]");
+diff --git a/board/amlogic/vontar-x3/vontar-x3.env b/board/amlogic/vontar-x3/vontar-x3.env
+new file mode 100644
+index 00000000..44bd7725
+--- /dev/null
++++ b/board/amlogic/vontar-x3/vontar-x3.env
+@@ -0,0 +1,15 @@
++/* Default environment for the Vontar X3 (chain-loaded from the vendor U-Boot) */
++stdin=serial,usbkbd
++stdout=serial
++stderr=serial
++
++/*
++ * Boot manager from the RAM-mapped ESP. The vendor U-Boot preloads esp.img
++ * (a raw FAT image, 16 MiB) at 0x30000000 before it jumps here.
++ * Run "run efiboot" (the default boot command does).
++ */
++esp_addr=0x30000000
++esp_blocks=0x8000
++efi_addr=0x20000000
++fdt_addr_x3=0x1e000000
++efiboot=blkmap create esp; blkmap map esp 0 ${esp_blocks} mem ${esp_addr}; blkmap get esp dev esp_dev; fatload blkmap ${esp_dev} ${fdt_addr_x3} dtb/amlogic/meson-sm1-hk1box-vontar-x3.dtb && fdt addr ${fdt_addr_x3} && fdt resize 0x10000 && setenv fdt_addr ${fdt_addr_x3} && efidebug boot add -b 0001 LiberNT blkmap ${esp_dev}:0 EFI/BOOT/BOOTAA64.EFI -s '' && efidebug boot order 1 && bootefi bootmgr
+diff --git a/configs/vontar_x3_defconfig b/configs/vontar_x3_defconfig
+new file mode 100644
+index 00000000..bc2765bd
+--- /dev/null
++++ b/configs/vontar_x3_defconfig
+@@ -0,0 +1,79 @@
++CONFIG_ARM=y
++CONFIG_SYS_BOARD="vontar-x3"
++CONFIG_ARCH_MESON=y
++CONFIG_TEXT_BASE=0x01000000
++CONFIG_NR_DRAM_BANKS=1
++CONFIG_HAS_CUSTOM_SYS_INIT_SP_ADDR=y
++CONFIG_CUSTOM_SYS_INIT_SP_ADDR=0x18000000
++CONFIG_ENV_SIZE=0x2000
++CONFIG_DM_GPIO=y
++CONFIG_DEFAULT_DEVICE_TREE="amlogic/meson-sm1-h96-max"
++CONFIG_OF_LIBFDT_OVERLAY=y
++CONFIG_DM_RESET=y
++CONFIG_MESON_G12A=y
++CONFIG_SYS_LOAD_ADDR=0x20000000
++CONFIG_DEBUG_UART_BASE=0xff803000
++CONFIG_DEBUG_UART_CLOCK=24000000
++CONFIG_IDENT_STRING=" vontar-x3"
++CONFIG_DEBUG_UART=y
++CONFIG_REMAKE_ELF=y
++CONFIG_FIT=y
++CONFIG_SYS_MAXARGS=32
++CONFIG_BOOTDELAY=3
++CONFIG_BOOTCOMMAND="run efiboot"
++# CONFIG_DISPLAY_CPUINFO is not set
++CONFIG_SYS_PROMPT="x3 # "
++CONFIG_MISC_INIT_R=y
++CONFIG_CMD_CACHE=y
++CONFIG_CMD_MEMINFO=y
++# CONFIG_CMD_IMI is not set
++# CONFIG_CMD_LOADS is not set
++CONFIG_CMD_GPIO=y
++CONFIG_CMD_MMC=y
++CONFIG_CMD_USB=y
++CONFIG_CMD_FAT=y
++CONFIG_CMD_FS_GENERIC=y
++CONFIG_CMD_PART=y
++CONFIG_CMD_BLKMAP=y
++CONFIG_BLKMAP=y
++CONFIG_FS_FAT=y
++CONFIG_EFI_PARTITION=y
++CONFIG_DOS_PARTITION=y
++CONFIG_PARTITION_UUIDS=y
++CONFIG_OF_CONTROL=y
++CONFIG_ENV_RELOC_GD_ENV_ADDR=y
++CONFIG_MMC_MESON_GX=y
++CONFIG_PINCTRL=y
++CONFIG_PINCTRL_MESON_G12A=y
++CONFIG_POWER_DOMAIN=y
++CONFIG_MESON_EE_POWER_DOMAIN=y
++CONFIG_DM_REGULATOR=y
++CONFIG_DM_REGULATOR_FIXED=y
++CONFIG_DEBUG_UART_ANNOUNCE=y
++CONFIG_MESON_SERIAL=y
++CONFIG_USB=y
++CONFIG_USB_XHCI_HCD=y
++CONFIG_USB_XHCI_DWC3=y
++CONFIG_USB_DWC3=y
++CONFIG_USB_DWC3_MESON_G12A=y
++CONFIG_MESON_G12A_USB_PHY=y
++CONFIG_USB_KEYBOARD=y
++CONFIG_SYS_USB_EVENT_POLL_VIA_CONTROL_EP=y
++CONFIG_DM_MDIO=y
++CONFIG_DM_MDIO_MUX=y
++CONFIG_ETH_DESIGNWARE_MESON8B=y
++CONFIG_MDIO_MUX_MESON_G12A=y
++CONFIG_PHY_REALTEK=y
++CONFIG_NET_RANDOM_ETHADDR=y
++# CONFIG_TOOLS_MKEFICAPSULE is not set
++CONFIG_CMD_EFIDEBUG=y
++CONFIG_ARMV8_SET_SMPEN=y
++CONFIG_MESON_G12A_MEM_LIMIT=0xe0000000
++CONFIG_CMD_CLK=y
++CONFIG_CLK=y
++CONFIG_VIDEO=y
++# CONFIG_VIDEO_BPP8 is not set
++# CONFIG_VIDEO_BPP16 is not set
++CONFIG_VIDEO_MESON=y
++CONFIG_VIDEO_DT_SIMPLEFB=y
++CONFIG_SYS_WHITE_ON_BLACK=y
+-- 
+2.54.0 (Apple Git-157)
+
