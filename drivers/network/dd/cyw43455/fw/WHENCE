@@ -7,6 +7,11 @@ File: brcmfmac4334-sdio.bin
   Corporation. Redistributable in binary form, without modification, under the
   terms in LICENCE.broadcom_bcm43xx (this directory).
 
+File: brcmfmac4339-sdio.bin
+  Broadcom BCM4339 SDIO firmware from the Vontar X3 Armbian installation.
+  See LICENCE.broadcom_bcm43xx in this directory. The SM1 board calibration
+  is in tools/tvbox/boards/s905x3/blobs/nvram_4339.txt.
+
 File: brcmfmac43430-sdio.bin
 File: brcmfmac43430-sdio.clm_blob
   Cypress firmware image and regulatory (CLM) blob, distributed by
