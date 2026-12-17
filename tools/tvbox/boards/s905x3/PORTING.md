@@ -241,12 +241,9 @@ by Linux's Broadcom Bluetooth support
 ([Broadcom HCD loader](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/refs/heads/master/drivers/bluetooth/btbcm.c),
 [Broadcom UART driver](https://github.com/torvalds/linux/blob/master/drivers/bluetooth/hci_bcm.c)).
 
-The matching `BCM4335C0.hcd` is an external firmware input, not part of
-LiberNT's source. It was copied read-only from the Armbian reference into
-`../vontar-x3/firmware/`. Configure the build with
-`-DBRCM_BT_FIRMWARE_DIR=/path/to/vontar-x3/firmware` to stage it into the
-image. The controller firmware is supplied for this Broadcom radio; do not
-commit it to LiberNT. The driver target builds with this integration, but the
+The TV box build passes the `drivers/bluetooth/brcmbtuart/fw` directory as
+`BRCM_BT_FIRMWARE_DIR` to stage the Armbian reference unit's `BCM4335C0.hcd`.
+The driver target builds with this integration, but the
 radio startup, discovery, pairing, and input/audio profiles have not been
 tested on hardware. This is an initial Vontar X3 / SM1 UART transport, not yet
 a generic Bluetooth implementation for all ARM64 TV boxes.
@@ -284,17 +281,15 @@ a source of copied code.
 The firmware loader accepts BCM4339 without a CLM blob and leaves regulatory
 defaults to firmware. As on the reference Linux installation, regulatory
 availability may be limited without CLM data. Firmware and board calibration
-NVRAM are external build inputs. `linux-firmware` lists the BCM4339 binary
+NVRAM come from the reference Armbian installation. `linux-firmware` lists the BCM4339 binary
 under Broadcom's firmware license, which permits distribution only for use
 with the corresponding Broadcom IC and requires a copy of the agreement
 ([firmware listing](https://kernel.googlesource.com/pub/scm/linux/kernel/git/firmware/linux-firmware/%2B/refs/heads/main/WHENCE),
 [Broadcom license](https://kernel.googlesource.com/pub/scm/linux/kernel/git/firmware/linux-firmware/%2B/refs/tags/20240115/LICENCE.broadcom_bcm43xx)).
 The build stages that license beside the firmware and refuses the firmware
-input unless the license input is also supplied. Board NVRAM remains external
-because it contains calibration for a specific radio/board. It is staged under
-the driver's common `brcmfmac4339-sdio.txt` lookup name; each board profile
-supplies its own source file. For the reference box, pass Armbian's
-`brcmfmac4339-sdio.amlogic,sm1.txt` as `BRCM4339_NVRAM`. The BCM4339 loader
+input unless the license input is also supplied. The X3 build uses `blobs/nvram_4339.txt`, copied from
+`brcmfmac4339-sdio.amlogic,sm1.txt` without the reference unit's macaddr line or trailing spaces.
+It is staged as `brcmfmac4339-sdio.txt`. The BCM4339 loader
 removes a fixed `macaddr=` entry from this file so the firmware uses the
 radio's per-device address rather than the source file's address.
 
@@ -305,18 +300,11 @@ start-order race between the two function drivers. The general SDIO bus
 enumerator publishes the functions independently, and function 3 remains
 available to the board's Bluetooth path.
 
-For this workspace, the firmware and board NVRAM were copied read-only from
-the Armbian host into `../vontar-x3/firmware/`. These files remain outside the
-LiberNT Git repository. The active ARM64 build cache points to those inputs and
-to LiberNT's tracked Broadcom license file.
-
-Example CMake inputs:
-
-```text
--DBRCM4339_FIRMWARE=/path/to/brcmfmac4339-sdio.bin
--DBRCM4339_LICENSE=/path/to/LICENCE.broadcom_bcm43xx
--DBRCM4339_NVRAM=/path/to/brcmfmac4339-sdio.amlogic,sm1.txt
-```
+The TV box workflow takes the Wi-Fi firmware and license from
+`drivers/network/dd/cyw43455/fw` and the calibration from this board's
+`blobs/` directory.
+Before uploading the system it compares all four radio files in
+`Windows/system32/drivers/brcm` against their build inputs.
 
 The generic CYW43xx build option does not select NVRAM from the live DTB at
 runtime. Each board image must supply the NVRAM that matches its radio and RF
@@ -568,7 +556,7 @@ memory, interrupts, timer, serial output, and boot storage.
 - Read-only inventory complete: the reference board has a Mali-G31, BCM4339
   SDIO Wi-Fi, Broadcom Bluetooth, HDMI audio, and RTL8211F Ethernet. Ethernet
   has an initial miniport. BCM4339 Wi-Fi has an initial shared ARM64 miniport
-  integration; its firmware and board NVRAM remain external inputs. Bluetooth
+  integration with firmware and board NVRAM in the TV box image. Bluetooth
   now has a Vontar UART/HCI transport source integration. HDMI audio also has a
   source implementation. These features have not been validated on hardware.
 - Bring up display output and input required to reach and use the desktop; add
@@ -604,7 +592,7 @@ The first practical target is intentionally limited to three functions; Mali
 3. **Wi-Fi:** connect through the Vontar X3's BCM4339 SDIO radio. The initial
    shared ARM64 driver integration is included in the successful image build.
    Builds that include BCM4339 firmware also require its Broadcom license and
-   the board-specific NVRAM as external inputs. Working support means firmware
+   the board-specific NVRAM. Working support means firmware
    starts, the adapter scans and connects to an access point, and the network
    stack obtains usable connectivity; code integration alone does not count as
    working Wi-Fi.
