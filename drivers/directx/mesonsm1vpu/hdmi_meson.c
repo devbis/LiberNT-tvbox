@@ -1217,6 +1217,35 @@ Msm1HdmiEdidAllowsMode(
     return FALSE;
 }
 
+/* The sink's hot-plug line.  Maps the transmitter for the read alone, so it can be polled from a thread. */
+BOOLEAN
+Msm1HdmiSinkPresent(_In_ PFDT_DRIVER_TREE VpuTree)
+{
+    HDMI_ENV Env;
+    BOOLEAN Present = FALSE;
+
+    RtlZeroMemory(&Env, sizeof(Env));
+    Env.VpuTree = VpuTree;
+    if (NT_SUCCESS(HdmiMapBlock(&Env.TxTree, &Env.TxOpen, &Env.Tx, &Env.TxSize,
+                                "amlogic,meson-g12a-dw-hdmi", HDMI_TX_PHYS, HDMI_TX_MIN_SIZE)))
+        Present = TopRead(&Env, TOP_STAT0) != 0;
+    HdmiReleaseEnv(&Env);
+    return Present;
+}
+
+/* The encoder line the active picture starts at and the frame's line count, for a size the table has. */
+BOOLEAN
+Msm1HdmiVerticalWindow(_In_ ULONG Width, _In_ ULONG Height, _Out_ PULONG FirstLine, _Out_ PULONG TotalLines)
+{
+    const HDMI_TIMING *T = HdmiFindTiming(Width, Height);
+
+    if (T == NULL)
+        return FALSE;
+    *FirstLine = T->VTotal - T->VSyncStart;     /* where the generated image puts VAVON_BLINE */
+    *TotalLines = T->VTotal;
+    return TRUE;
+}
+
 BOOLEAN
 Msm1HdmiModeSupported(_In_ ULONG Width, _In_ ULONG Height)
 {
