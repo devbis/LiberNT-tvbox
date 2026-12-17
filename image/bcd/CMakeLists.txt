@@ -423,7 +423,7 @@ ${_object}\\Elements\\12000030\",\"Element\",,\"${_image_options}\"")
     bootloader_bcd_store(${CMAKE_CURRENT_BINARY_DIR}/standard)
     add_custom_target(bootloaderstandardbcd DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/standard/BCD)
 
-    if(H96_MAX_V11_SUPPORT AND H96_MAX_V11_SYSTEM_ONLY)
+    if(H96_MAX_V11_SUPPORT AND TVBOX_SYSTEM_ONLY)
         # Vendor U-Boot on X3 consumes a DOS partition table.
         function(tvbox_mbr_bcd)
             bootloader_mbr_device(${_standard_start} ${_standard_signature})
