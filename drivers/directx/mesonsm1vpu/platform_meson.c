@@ -298,16 +298,39 @@ Msm1SetMode(
     _In_ const SOFTGPU_DISPLAY_MODE *Mode)
 {
     PMSM1_CONTEXT Context;
+    KIRQL OldIrql;
+    NTSTATUS Status;
 
     if (Device == NULL || Mode == NULL || Device->PlatformContext == NULL)
         return STATUS_INVALID_PARAMETER;
     Context = Device->PlatformContext;
-    if (Mode->Width != Context->Width || Mode->Height != Context->Height ||
-        Mode->Pitch < Context->Width * SOFTGPU_DISPLAY_BYTES_PER_PIXEL)
+    if (Mode->Pitch < Mode->Width * SOFTGPU_DISPLAY_BYTES_PER_PIXEL ||
+        (ULONGLONG)Mode->Pitch * Mode->Height > Context->BufferSize)
     {
         return STATUS_GRAPHICS_INVALID_VIDEO_PRESENT_SOURCE_MODE;
     }
-    return STATUS_SUCCESS;
+    if (Mode->Width == Context->Width && Mode->Height == Context->Height)
+        return STATUS_SUCCESS;
+    if (!Msm1HdmiModeSupported(Mode->Width, Mode->Height))
+        return STATUS_GRAPHICS_INVALID_VIDEO_PRESENT_SOURCE_MODE;
+
+    /* Re-time the live output, then point the OSD at the new frame size; the buffer stays the 1080p-sized one */
+    DbgPrintEx(101, 0, "MESONSM1VPU: SetMode %lux%lu -> %lux%lu\n",
+               Context->Width, Context->Height, Mode->Width, Mode->Height);
+    Status = Msm1HdmiSetMode(&Context->Tree, Context->Vpu, Context->VpuSize, Mode->Width, Mode->Height);
+    if (!NT_SUCCESS(Status))
+    {
+        DbgPrintEx(101, 0, "MESONSM1VPU: HDMI re-time failed 0x%08lx\n", Status);
+        return Status;
+    }
+    KeAcquireSpinLock(&Context->Lock, &OldIrql);
+    Context->Width = Mode->Width;
+    Context->Height = Mode->Height;
+    Context->Pitch = Mode->Pitch;
+    Status = Msm1ApplyPrimaryLocked(Context);
+    KeReleaseSpinLock(&Context->Lock, OldIrql);
+    DbgPrintEx(101, 0, "MESONSM1VPU: SetMode result 0x%08lx\n", Status);
+    return Status;
 }
 
 /*
@@ -502,6 +525,25 @@ SoftGpuPlatformQueryStart(
     Config->Modes[0].Pitch = Pitch;
     Config->Modes[0].PlatformMode = 0;
     Config->SetMode = Msm1SetMode;
+    {
+        static const struct { ULONG W, H; } Extra[] = { { 1920, 1080 }, { 1280, 720 } };
+        ULONG k;
+
+        for (k = 0; k < (sizeof(Extra) / sizeof(Extra[0])) && Config->ModeCount < SOFTGPU_MAX_DISPLAY_MODES; ++k)
+        {
+            ULONG ExtraPitch = Extra[k].W * SOFTGPU_DISPLAY_BYTES_PER_PIXEL;
+
+            if ((Extra[k].W == Width && Extra[k].H == Height) ||
+                !Msm1HdmiModeSupported(Extra[k].W, Extra[k].H) ||
+                (ULONGLONG)ExtraPitch * Extra[k].H > SlabSize)
+                continue;
+            Config->Modes[Config->ModeCount].Width = Extra[k].W;
+            Config->Modes[Config->ModeCount].Height = Extra[k].H;
+            Config->Modes[Config->ModeCount].Pitch = ExtraPitch;
+            Config->Modes[Config->ModeCount].PlatformMode = Config->ModeCount;
+            Config->ModeCount++;
+        }
+    }
 
     Context->PrimaryVisible = TRUE;
     Status = Msm1ApplyPrimaryLocked(Context);
