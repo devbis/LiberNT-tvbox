@@ -2755,7 +2755,7 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
         ActiveSourceId = VidPn->Paths[0].VidPnSourceId;
         ActiveTargetId = VidPn->Paths[0].VidPnTargetId;
         if (ActiveSourceId >= VidPn->NumSources || ActiveSourceId >= DXGKP_MAX_SOURCES)
-            return STATUS_GRAPHICS_INVALID_VIDPN_TOPOLOGY;
+            return DXGKP_TOPOLOGY_REJECTED();
         /*
          * A target id is the miniport's child uid, not a slot number: this
          * Intel part numbers its connected output 49 while declaring ten
@@ -2772,7 +2772,7 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
             DXGKRNL_ERR("DxgkpCommitVidPnToMiniport: path target id %lu names no "
                         "target among the %lu this VidPN describes\n",
                         ActiveTargetId, VidPn->NumTargets);
-            return STATUS_GRAPHICS_INVALID_VIDPN_TOPOLOGY;
+            return DXGKP_TOPOLOGY_REJECTED();
         }
         /*
          * Paths[0] is the desktop path; the others clone a source to more
@@ -2780,7 +2780,7 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
          * and a target this VidPN has a slot for, and no target twice.
          */
         if (VidPn->NumPaths > DXGKP_MAX_PATHS)
-            return STATUS_GRAPHICS_INVALID_VIDPN_TOPOLOGY;
+            return DXGKP_TOPOLOGY_REJECTED();
         for (i = 1; i < VidPn->NumPaths; i++)
         {
             SIZE_T Other;
@@ -2789,12 +2789,12 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
                 VidPn->Paths[i].VidPnSourceId >= DXGKP_MAX_SOURCES ||
                 DxgkVidPnTargetIndexFromId(VidPn, VidPn->Paths[i].VidPnTargetId) == MAXULONG)
             {
-                return STATUS_GRAPHICS_INVALID_VIDPN_TOPOLOGY;
+                return DXGKP_TOPOLOGY_REJECTED();
             }
             for (Other = 0; Other < i; Other++)
             {
                 if (VidPn->Paths[Other].VidPnTargetId == VidPn->Paths[i].VidPnTargetId)
-                    return STATUS_GRAPHICS_INVALID_VIDPN_TOPOLOGY;
+                    return DXGKP_TOPOLOGY_REJECTED();
             }
         }
     }
@@ -2919,11 +2919,30 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
 #endif
                 (VOID)DxgkVidPnQueryTargetMonitorPreferredSize(VidPn, ActiveTargetId,
                                                                &MonitorWidth, &MonitorHeight);
+                UINT PostWidth = Adapter->PostDisplayWidth;
+                UINT PostHeight = Adapter->PostDisplayHeight;
+
+                /*
+                 * With no monitor timing the POST size stands in for it, but it is the
+                 * previous owner's output: a driver that does not carry the firmware
+                 * timing over programs its own, and pivoting on a size it does not
+                 * enumerate makes it refuse the VidPN (the Vontar X3 powers up HDMI at
+                 * 1080p while the loader had lit 720x576).  Ask it without a pivot.
+                 */
+                if ((MonitorWidth == 0 || MonitorHeight == 0) && !Adapter->FirmwareTimingValid &&
+                    PostWidth != 0 && PostHeight != 0)
+                {
+                    DXGKRNL_WARN("DxgkpCommitVidPnToMiniport: no monitor timing and the driver "
+                                 "keeps no firmware timing; not pinning POST %ux%u\n",
+                                 PostWidth, PostHeight);
+                    PostWidth = 0;
+                    PostHeight = 0;
+                }
                 DxgkPostDisplayCoreDesktopSourceSize(MonitorWidth, MonitorHeight,
                                                      Rotation == D3DKMDT_VPPR_ROTATE90 ||
                                                          Rotation == D3DKMDT_VPPR_ROTATE270,
-                                                     Adapter->PostDisplayWidth,
-                                                     Adapter->PostDisplayHeight,
+                                                     PostWidth,
+                                                     PostHeight,
                                                      &DesktopWidth, &DesktopHeight);
                 SourcePinned =
                     TransformationsPinned &&
@@ -3553,7 +3572,7 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
             goto Cleanup;
         if (!VidPnAccepted)
         {
-            Status = STATUS_GRAPHICS_INVALID_VIDPN_TOPOLOGY;
+            Status = DXGKP_TOPOLOGY_REJECTED();
             goto Cleanup;
         }
         DXGKRNL_TRACE("DxgkpCommitVidPnToMiniport: miniport accepted the VidPN after "
