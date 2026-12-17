@@ -621,6 +621,9 @@ SoftGpuPlatformQueryStart(
     Config->Modes[0].Pitch = Pitch;
     Config->Modes[0].PlatformMode = 0;
     Config->SetMode = Msm1SetMode;
+    Config->ChipType = L"Amlogic S905X3 (SM1) VPU";
+    Config->DacType = L"Internal HDMI transmitter (Synopsys DesignWare)";
+    Config->BiosString = L"U-Boot";
     {
         static const struct { ULONG W, H; } Extra[] = { { 1920, 1080 }, { 1280, 720 } };
         ULONG k;
