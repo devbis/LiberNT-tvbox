@@ -940,6 +940,16 @@ MaliRangesOverlap(_In_ ULONGLONG A, _In_ ULONGLONG ASize, _In_ ULONGLONG B, _In_
     return A < B + BSize && B < A + ASize;
 }
 
+/* A rejected Render leaves no trace otherwise; the UMD only sees an I/O error */
+static NTSTATUS
+MaliReject(
+    _In_ ULONG Line,
+    _In_ NTSTATUS Status)
+{
+    DPRINT1("MALI-G31: Render rejected at platform_mali.c:%lu status 0x%08lx\n", Line, (ULONG)Status);
+    return Status;
+}
+
 static NTSTATUS
 MaliBuildPacket(
     _In_ PSOFTGPU_DEVICE Device,
@@ -961,21 +971,21 @@ MaliBuildPacket(
     if (Submit->Version != MALI_SUBMIT_VERSION || Submit->MappingCount == 0 ||
         Submit->MappingCount > MALI_MAX_MAPPINGS || Submit->Flags != 0)
     {
-        return STATUS_INVALID_PARAMETER;
+        return MaliReject(__LINE__, STATUS_INVALID_PARAMETER);
     }
     Required = FIELD_OFFSET(MALI_SUBMIT, Mappings) + Submit->MappingCount * sizeof(MALI_SUBMIT_MAPPING);
     if (Submit->Size < Required || Submit->Size > Render->CommandLength)
-        return STATUS_INVALID_PARAMETER;
+        return MaliReject(__LINE__, STATUS_INVALID_PARAMETER);
     if (Submit->JobSlot >= MALI_JOB_SLOT_COUNT || !(Context->Hw.Info.JsPresent & (1UL << Submit->JobSlot)) ||
         !(Context->Hw.Info.AsPresent & (1UL << Submit->JobSlot)) ||
         Submit->JobChain == 0 || Submit->JobChain >= MALI_GPU_VA_LIMIT)
     {
-        return STATUS_INVALID_PARAMETER;
+        return MaliReject(__LINE__, STATUS_INVALID_PARAMETER);
     }
     if (Render->pAllocationList == NULL || Render->AllocationListSize == 0)
-        return STATUS_INVALID_PARAMETER;
+        return MaliReject(__LINE__, STATUS_INVALID_PARAMETER);
     if (Device->FrameBufferSize > MAXULONGLONG - SlabBase)
-        return STATUS_INTEGER_OVERFLOW;
+        return MaliReject(__LINE__, STATUS_INTEGER_OVERFLOW);
     SlabEnd = SlabBase + Device->FrameBufferSize;
 
     Packet->Magic = MALI_DMA_PACKET_MAGIC;
@@ -996,33 +1006,33 @@ MaliBuildPacket(
             ((Map->GpuVa | Map->Offset | Map->Size) & (MALI_PGT_PAGE_SIZE - 1)) != 0 ||
             Map->GpuVa >= MALI_GPU_VA_LIMIT || Map->Size > MALI_GPU_VA_LIMIT - Map->GpuVa)
         {
-            return STATUS_INVALID_PARAMETER;
+            return MaliReject(__LINE__, STATUS_INVALID_PARAMETER);
         }
         Entry = &Render->pAllocationList[Map->AllocationIndex];
         Open = (PSOFTGPU_OPENALLOC)Entry->hDeviceSpecificAllocation;
         if (Open == NULL || Open->Magic != SOFTGPU_OPENALLOC_MAGIC || Open->Device != KmdDevice ||
             Open->Size == 0 || Entry->SegmentId != SOFTGPU_SEGMENT_ID || Entry->PhysicalAddress.QuadPart <= 0)
         {
-            return STATUS_INVALID_PARAMETER;
+            return MaliReject(__LINE__, STATUS_INVALID_PARAMETER);
         }
         if ((Map->Flags & MALI_MAP_WRITE) && !Entry->WriteOperation)
-            return STATUS_INVALID_PARAMETER;
+            return MaliReject(__LINE__, STATUS_INVALID_PARAMETER);
         if (Map->Offset > Open->Size || Map->Size > Open->Size - Map->Offset)
-            return STATUS_INVALID_PARAMETER;
+            return MaliReject(__LINE__, STATUS_INVALID_PARAMETER);
 
         Physical = (ULONGLONG)Entry->PhysicalAddress.QuadPart;
         if (Physical < SlabBase || Physical >= SlabEnd || Open->Size > SlabEnd - Physical)
-            return STATUS_INVALID_ADDRESS;
+            return MaliReject(__LINE__, STATUS_INVALID_ADDRESS);
         Physical += Map->Offset;
         if ((Physical & (MALI_PGT_PAGE_SIZE - 1)) != 0)
-            return STATUS_INVALID_PARAMETER;
+            return MaliReject(__LINE__, STATUS_INVALID_PARAMETER);
 
         for (Other = 0; Other < Index; ++Other)
         {
             if (MaliRangesOverlap(Map->GpuVa, Map->Size, Submit->Mappings[Other].GpuVa,
                                   Submit->Mappings[Other].Size))
             {
-                return STATUS_INVALID_PARAMETER;
+                return MaliReject(__LINE__, STATUS_INVALID_PARAMETER);
             }
         }
         if (Submit->JobChain >= Map->GpuVa && Submit->JobChain - Map->GpuVa < Map->Size)
@@ -1035,7 +1045,7 @@ MaliBuildPacket(
     }
     PagesNeeded += MaliPgtPagesForMappings(Packet->Mappings, Packet->MappingCount);
     if (PagesNeeded > Context->Pgt[Submit->JobSlot].Capacity)
-        return STATUS_GRAPHICS_INSUFFICIENT_DMA_BUFFER;
+        return MaliReject(__LINE__, STATUS_GRAPHICS_INSUFFICIENT_DMA_BUFFER);
     return ChainMapped ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
 }
 
@@ -1052,18 +1062,18 @@ SoftGpuPlatformRender(
     if (Device == NULL || KmdDevice == NULL || Render == NULL || Render->pCommand == NULL ||
         Render->CommandLength < FIELD_OFFSET(MALI_SUBMIT, Mappings))
     {
-        return STATUS_INVALID_PARAMETER;
+        return MaliReject(__LINE__, STATUS_INVALID_PARAMETER);
     }
     Submit = Render->pCommand;
     if (Submit->Magic != MALI_SUBMIT_MAGIC)
-        return STATUS_NOT_SUPPORTED;
+        return MaliReject(__LINE__, STATUS_NOT_SUPPORTED);
     Context = Device->PlatformContext;
     if (Context == NULL || !Context->HwReady)
-        return STATUS_DEVICE_NOT_READY;
+        return MaliReject(__LINE__, STATUS_DEVICE_NOT_READY);
     if (Render->pDmaBuffer == NULL || Render->DmaSize < 16 || Render->pDmaBufferPrivateData == NULL ||
         Render->DmaBufferPrivateDataSize < sizeof(MALI_DMA_PACKET))
     {
-        return STATUS_GRAPHICS_INSUFFICIENT_DMA_BUFFER;
+        return MaliReject(__LINE__, STATUS_GRAPHICS_INSUFFICIENT_DMA_BUFFER);
     }
 
     Status = MaliBuildPacket(Device, KmdDevice, Context, Render, Render->pDmaBufferPrivateData);
