@@ -1092,6 +1092,11 @@ EngpUpdateMonitorDevices(
     NTSTATUS Status;
     HANDLE hkRegistry;
 
+    /* The disconnected display has no video device object to ask for relations or monitors:
+     * it has none, and EnumDisplayDevices by name reaches this for it. */
+    if (EngpIsDisconnectedGraphicsDevice(pGraphicsDevice))
+        return STATUS_SUCCESS;
+
     /* Request right PDO for device relations */
     Status = EngpPnPTargetRelationRequest(pGraphicsDevice->DeviceObject, &pDeviceRelations);
     if (!NT_SUCCESS(Status))
