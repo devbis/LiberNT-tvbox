@@ -743,6 +743,7 @@ typedef struct _HDMI_EDID_INFO
     BOOLEAN Valid;
     BOOLEAN HdmiSink;
     BOOLEAN Supports1080p60;
+    BOOLEAN Supports720p60;
     ULONG Blocks;
     ULONG PreferredWidth;
     ULONG PreferredHeight;
@@ -832,6 +833,8 @@ HdmiEdidNoteTiming(_In_reads_bytes_(18) const UCHAR *Dtd, _Inout_ PHDMI_EDID_INF
     }
     if (HActive == 1920 && VActive == 1080 && Hz >= 59 && Hz <= 61)
         Info->Supports1080p60 = TRUE;
+    if (HActive == 1280 && VActive == 720 && Hz >= 59 && Hz <= 61)
+        Info->Supports720p60 = TRUE;
 }
 
 static VOID
@@ -878,6 +881,8 @@ HdmiEdidParse(_In_reads_bytes_(Blocks * EDID_BLOCK_SIZE) const UCHAR *Edid, _In_
                         Vic &= 0x7f;
                     if (Vic == CEA_VIC_1080P60)
                         Info->Supports1080p60 = TRUE;
+                    if (Vic == 4)
+                        Info->Supports720p60 = TRUE;
                 }
             }
             else if (Tag == 3 && Len >= 3 && Ext[Pos + 1] == 0x03 && Ext[Pos + 2] == 0x0c &&
@@ -1187,6 +1192,29 @@ Msm1HdmiColdStart(
     _Out_ PULONG Height)
 {
     return HdmiStart(VpuTree, Vpu, VpuSize, HdmiFindTiming(1920, 1080), TRUE, Width, Height);
+}
+
+/*
+ * Whether the sink advertises a size, by the EDID the driver published.  No usable EDID means an unknown sink, and
+ * an unknown sink is offered every timing the driver has.
+ */
+BOOLEAN
+Msm1HdmiEdidAllowsMode(
+    _In_reads_bytes_(Length) const UCHAR *Edid,
+    _In_ ULONG Length,
+    _In_ ULONG Width,
+    _In_ ULONG Height)
+{
+    HDMI_EDID_INFO Info;
+
+    HdmiEdidParse(Edid, Length / EDID_BLOCK_SIZE, &Info);
+    if (!Info.Valid)
+        return TRUE;
+    if (Width == 1920 && Height == 1080)
+        return Info.Supports1080p60;
+    if (Width == 1280 && Height == 720)
+        return Info.Supports720p60;
+    return FALSE;
 }
 
 BOOLEAN
