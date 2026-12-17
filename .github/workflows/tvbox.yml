@@ -2,7 +2,7 @@ name: TV box system and bootloaders
 on:
   push:
     branches: [tvbox]
-    tags: ['h96-*']
+    tags: ['tvbox-*']
   workflow_dispatch:
     inputs:
       build_type:
@@ -304,7 +304,7 @@ jobs:
         if [ "$GITHUB_REF_TYPE" = "tag" ]; then
           TAG="$GITHUB_REF_NAME"
         else
-          TAG="h96-${BUILD_TYPE}-$(date -u +%Y%m%d)-${GITHUB_SHA::7}"
+          TAG="tvbox-${BUILD_TYPE}-$(date -u +%Y%m%d)-${GITHUB_SHA::7}"
         fi
         echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
@@ -322,6 +322,10 @@ jobs:
         name: LiberNT-H96-Max-V11-SD-${{ env.BUILD_TYPE }}
         path: release-artifacts
 
+    - name: Generate checksums for the compressed images
+      working-directory: release-artifacts
+      run: sha256sum *.img.xz > SHA256SUMS
+
     - name: Write release notes
       env:
         RELEASE_TAG: ${{ steps.release.outputs.tag }}
@@ -329,7 +333,9 @@ jobs:
         cat > release-notes.md <<EOF
         LiberNT TV box images (${BUILD_TYPE})
 
-        Download the .img.xz file for your board and decompress it. Write the .img file to the entire card or USB drive using balenaEtcher or Rufus in DD mode. **This erases the selected drive.**
+        Download SHA256SUMS and the .img.xz file for your board. Compare the SHA-256 hash of the compressed file with its entry in SHA256SUMS before decompressing it.
+
+        Write the .img file to the entire card or USB drive using balenaEtcher or Rufus in DD mode. **This erases the selected drive.**
 
         On Linux or macOS, replace IMAGE.img and the device name below with your actual paths. Check the target drive and unmount its volumes before writing.
 
