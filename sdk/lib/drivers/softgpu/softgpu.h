@@ -153,6 +153,8 @@ InbvGetGopFrameBufferInfo(
 #define SOFTGPU_PRESENT_CHUNK_ROWS      SOFTGPU_POINTER_MAX_HEIGHT
 #define SOFTGPU_MAX_DISPLAY_MODES       32UL
 #define SOFTGPU_EDID_SIZE               128UL
+/* Room for the base block and the extension blocks a sink may publish (four 128-byte blocks) */
+#define SOFTGPU_EDID_STORE_SIZE         (4UL * SOFTGPU_EDID_SIZE)
 #define SOFTGPU_ACPI_OUTPUT_SIZE        512UL
 #define SOFTGPU_ACPI_DOD_ID_SCHEME      0x80000000UL
 #define SOFTGPU_ACPI_DOD_TYPE_MASK      0x00000F00UL
@@ -390,7 +392,7 @@ typedef struct _SOFTGPU_DEVICE
     ULONG               PreferredMode;
     SOFTGPU_DISPLAY_MODE Modes[SOFTGPU_MAX_DISPLAY_MODES];
     PSOFTGPU_PLATFORM_SET_MODE PlatformSetMode;
-    UCHAR               Edid[SOFTGPU_EDID_SIZE];
+    UCHAR               Edid[SOFTGPU_EDID_STORE_SIZE];
     ULONG               EdidLength;
     ULONG               ChildAcpiUid;
     D3DKMDT_VIDEO_OUTPUT_TECHNOLOGY ChildOutputTechnology;
@@ -457,7 +459,7 @@ typedef struct _SOFTGPU_PLATFORM_CONFIG
     ULONG               CurrentMode;
     SOFTGPU_DISPLAY_MODE Modes[SOFTGPU_MAX_DISPLAY_MODES];
     PSOFTGPU_PLATFORM_SET_MODE SetMode;
-    UCHAR               Edid[SOFTGPU_EDID_SIZE];
+    UCHAR               Edid[SOFTGPU_EDID_STORE_SIZE];
     ULONG               EdidLength;
     BOOLEAN             RenderOnly;
 } SOFTGPU_PLATFORM_CONFIG, *PSOFTGPU_PLATFORM_CONFIG;
@@ -534,6 +536,15 @@ SoftGpuPlatformQueryScanLine(
 
 NTSTATUS
 SoftGpuPlatformQueryDescriptor(
+    _In_ PSOFTGPU_DEVICE Device,
+    _Inout_ PDXGK_DEVICE_DESCRIPTOR DeviceDescriptor);
+
+/*
+ * Serves the EDID a platform published in Device->Edid, at any offset and length (dxgkrnl reads the base block
+ * first and the extension blocks after it).  For platforms whose sink is read by the driver itself.
+ */
+NTSTATUS
+SoftGpuQueryEdidDescriptor(
     _In_ PSOFTGPU_DEVICE Device,
     _Inout_ PDXGK_DEVICE_DESCRIPTOR DeviceDescriptor);
 
