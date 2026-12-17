@@ -203,6 +203,14 @@ SoftGpuCheckPinnedSourceMode(
     {
         *Supported = PinnedMode == NULL ||
                      SoftGpuSourceModeMatchesDisplay(Device, PinnedMode, NULL);
+        if (!*Supported)
+        {
+            DPRINT1("SOFTGPU: IsSupportedVidPn: pinned source mode %ldx%ld stride %lu fmt %lu is not a display mode\n",
+                    (LONG)PinnedMode->Format.Graphics.PrimSurfSize.cx,
+                    (LONG)PinnedMode->Format.Graphics.PrimSurfSize.cy,
+                    (ULONG)PinnedMode->Format.Graphics.Stride,
+                    (ULONG)PinnedMode->Format.Graphics.PixelFormat);
+        }
     }
 
     if (PinnedMode != NULL)
@@ -252,6 +260,13 @@ SoftGpuCheckPinnedTargetMode(
     {
         *Supported = PinnedMode == NULL ||
                      SoftGpuTargetModeMatchesDisplay(Device, PinnedMode, NULL);
+        if (!*Supported)
+        {
+            DPRINT1("SOFTGPU: IsSupportedVidPn: pinned target mode %ldx%ld scanline order %lu is not a display mode\n",
+                    (LONG)PinnedMode->VideoSignalInfo.ActiveSize.cx,
+                    (LONG)PinnedMode->VideoSignalInfo.ActiveSize.cy,
+                    (ULONG)PinnedMode->VideoSignalInfo.ScanLineOrdering);
+        }
     }
 
     if (PinnedMode != NULL)
@@ -446,7 +461,10 @@ SoftGpuDdiIsSupportedVidPn(
         return STATUS_SUCCESS;
     }
     if (NumPaths != 1)
+    {
+        DPRINT1("SOFTGPU: IsSupportedVidPn: %lu paths; only a single path is accepted\n", (ULONG)NumPaths);
         return STATUS_SUCCESS;
+    }
 
     Status = TopologyInterface->pfnAcquireFirstPathInfo(hTopology, &Path);
     if (!NT_SUCCESS(Status))
@@ -468,7 +486,10 @@ SoftGpuDdiIsSupportedVidPn(
     if (!NT_SUCCESS(ReleaseStatus))
         return ReleaseStatus;
     if (!PathSupported)
+    {
+        DPRINT1("SOFTGPU: IsSupportedVidPn: the path (source/target ids, scaling or rotation) is not supported\n");
         return STATUS_SUCCESS;
+    }
 
     Status = SoftGpuCheckPinnedSourceMode(Device,
                                           IsSupportedVidPn->hDesiredVidPn,
@@ -2568,6 +2589,28 @@ SoftGpuDdiQueryDeviceDescriptor(
 
     DPRINT("SOFTGPU: QueryDeviceDescriptor ChildUid=%lu\n", ChildUid);
     return SoftGpuPlatformQueryDescriptor(Device, DeviceDescriptor);
+}
+
+NTSTATUS
+SoftGpuQueryEdidDescriptor(
+    _In_ PSOFTGPU_DEVICE Device,
+    _Inout_ PDXGK_DEVICE_DESCRIPTOR DeviceDescriptor)
+{
+    ULONG Length;
+
+    if (Device == NULL || DeviceDescriptor == NULL)
+        return STATUS_INVALID_PARAMETER;
+    if (Device->EdidLength == 0)
+        return STATUS_MONITOR_NO_DESCRIPTOR;
+    if (DeviceDescriptor->DescriptorOffset >= Device->EdidLength)
+        return STATUS_MONITOR_NO_MORE_DESCRIPTOR_DATA;
+    if (DeviceDescriptor->DescriptorBuffer == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    Length = min(DeviceDescriptor->DescriptorLength, Device->EdidLength - DeviceDescriptor->DescriptorOffset);
+    RtlCopyMemory(DeviceDescriptor->DescriptorBuffer, Device->Edid + DeviceDescriptor->DescriptorOffset, Length);
+    DeviceDescriptor->DescriptorLength = Length;
+    return STATUS_SUCCESS;
 }
 
 /* EOF */

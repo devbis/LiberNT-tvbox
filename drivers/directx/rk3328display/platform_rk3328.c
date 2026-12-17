@@ -594,20 +594,7 @@ NTSTATUS
 SoftGpuPlatformQueryDescriptor(_In_ const PSOFTGPU_DEVICE Device,
                                _Inout_ PDXGK_DEVICE_DESCRIPTOR DeviceDescriptor)
 {
-    ULONG Length;
-
-    if (Device == NULL || DeviceDescriptor == NULL)
-        return STATUS_INVALID_PARAMETER;
-    if (Device->EdidLength == 0)
-        return STATUS_MONITOR_NO_DESCRIPTOR;
-    if (DeviceDescriptor->DescriptorOffset >= Device->EdidLength)
-        return STATUS_MONITOR_NO_MORE_DESCRIPTOR_DATA;
-    if (DeviceDescriptor->DescriptorBuffer == NULL)
-        return STATUS_INVALID_PARAMETER;
-    Length = min(DeviceDescriptor->DescriptorLength, Device->EdidLength - DeviceDescriptor->DescriptorOffset);
-    RtlCopyMemory(DeviceDescriptor->DescriptorBuffer, Device->Edid + DeviceDescriptor->DescriptorOffset, Length);
-    DeviceDescriptor->DescriptorLength = Length;
-    return STATUS_SUCCESS;
+    return SoftGpuQueryEdidDescriptor(Device, DeviceDescriptor);
 }
 
 MEMORY_CACHING_TYPE
