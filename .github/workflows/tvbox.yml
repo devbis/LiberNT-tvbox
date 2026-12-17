@@ -121,7 +121,7 @@ jobs:
         [ "$BUILD_TYPE" = "release" ] && FLAGS="$FLAGS --release"
         ./configure.sh $FLAGS -a arm64 \
           -DLNTCONFIG_PROFILE=profile_tvbox \
-          -DH96_MAX_V11_SYSTEM_ONLY=ON \
+          -DTVBOX_SYSTEM_ONLY=ON \
           -DMESA_GALLIUM_FROM_SOURCE=ON \
           -DBRCM4334_NVRAM="$BLOBS/nvram_4334.txt" \
           -DBRCM4339_FIRMWARE="$WIFI/brcmfmac4339-sdio.bin" \
@@ -135,7 +135,7 @@ jobs:
 
     - name: Verify the profile took effect
       run: |
-        for key in H96_MAX_V11_SUPPORT H96_MAX_V11_SYSTEM_ONLY RK3328_USB_SUPPORT MESA_GALLIUM_FROM_SOURCE \
+        for key in H96_MAX_V11_SUPPORT TVBOX_SYSTEM_ONLY RK3328_USB_SUPPORT MESA_GALLIUM_FROM_SOURCE \
                    VONTAR_X3_SUPPORT AMLOGIC_G12A_USB_SUPPORT AMLOGIC_G12A_ETHERNET_SUPPORT MESON_SM1_CPUFREQ_SUPPORT; do
           grep -q "^$key:BOOL=ON" ${{steps.configure.outputs.outdir}}/CMakeCache.txt || { echo "$key is not ON"; exit 1; }
         done
