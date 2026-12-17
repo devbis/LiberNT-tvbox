@@ -3864,7 +3864,7 @@ DxgkpValidateRecommendedTopology(
     if (VidPn->Signature != DXGKP_VIDPN_SIGNATURE)
         return STATUS_GRAPHICS_INVALID_VIDPN;
     if (VidPn->NumPaths > DXGKP_MAX_PATHS)
-        return STATUS_GRAPHICS_INVALID_VIDPN_TOPOLOGY;
+        return DXGKP_TOPOLOGY_REJECTED();
     for (Index = 0; Index < VidPn->NumPaths; Index++)
     {
         if (VidPn->Paths[Index].VidPnSourceId >= VidPn->NumSources ||
@@ -3877,7 +3877,7 @@ DxgkpValidateRecommendedTopology(
                         VidPn->Paths[Index].VidPnSourceId,
                         VidPn->Paths[Index].VidPnTargetId,
                         VidPn->NumSources, VidPn->NumTargets);
-            return STATUS_GRAPHICS_INVALID_VIDPN_TOPOLOGY;
+            return DXGKP_TOPOLOGY_REJECTED();
         }
         for (Other = 0; Other < Index; Other++)
         {
@@ -3886,7 +3886,7 @@ DxgkpValidateRecommendedTopology(
             DXGKRNL_ERR("DxgkpValidateRecommendedTopology: recommended paths %Iu and "
                         "%Iu both drive target %u\n",
                         Other, Index, VidPn->Paths[Index].VidPnTargetId);
-            return STATUS_GRAPHICS_INVALID_VIDPN_TOPOLOGY;
+            return DXGKP_TOPOLOGY_REJECTED();
         }
     }
     return STATUS_SUCCESS;
@@ -5301,7 +5301,7 @@ VidPnTopology_AcquirePathInfo(
         }
     }
 
-    return STATUS_GRAPHICS_INVALID_VIDPN_TOPOLOGY;
+    return DXGKP_TOPOLOGY_REJECTED();
 }
 
 static NTSTATUS APIENTRY
@@ -5411,7 +5411,7 @@ VidPnTopology_UpdatePathSupportInfo(
         }
     }
 
-    return STATUS_GRAPHICS_INVALID_VIDPN_TOPOLOGY;
+    return DXGKP_TOPOLOGY_REJECTED();
 }
 
 static NTSTATUS APIENTRY
@@ -5471,7 +5471,7 @@ VidPnTopology_AddPath(
     {
         DXGKRNL_WARN("VidPnTopology_AddPath: topology full (%Iu paths)\n",
                      VidPn->NumPaths);
-        return STATUS_GRAPHICS_INVALID_VIDPN_TOPOLOGY;
+        return DXGKP_TOPOLOGY_REJECTED();
     }
 
     /* Validate source/target IDs. */
@@ -5481,7 +5481,7 @@ VidPnTopology_AddPath(
         DXGKRNL_WARN("VidPnTopology_AddPath: src=%u tgt=%u out of range\n",
                      pVidPnPresentPath->VidPnSourceId,
                      pVidPnPresentPath->VidPnTargetId);
-        return STATUS_GRAPHICS_INVALID_VIDPN_TOPOLOGY;
+        return DXGKP_TOPOLOGY_REJECTED();
     }
 
     /* Check for duplicate target (each target can only appear once). */
@@ -5493,7 +5493,7 @@ VidPnTopology_AddPath(
             {
                 DXGKRNL_WARN("VidPnTopology_AddPath: target %u already in topology\n",
                              pVidPnPresentPath->VidPnTargetId);
-                return STATUS_GRAPHICS_INVALID_VIDPN_TOPOLOGY;
+                return DXGKP_TOPOLOGY_REJECTED();
             }
         }
     }
@@ -5543,7 +5543,7 @@ VidPnTopology_RemovePath(
         }
     }
 
-    return STATUS_GRAPHICS_INVALID_VIDPN_TOPOLOGY;
+    return DXGKP_TOPOLOGY_REJECTED();
 }
 
 /* ========================================================================
@@ -7636,7 +7636,7 @@ DxgkpEnsureSharedPrimaryLocked(
         {
             DXGKRNL_WARN("DxgkpEnsureSharedPrimary: no VidPN has been committed, "
                          "so the adapter has no mode to build a primary from\n");
-            return STATUS_GRAPHICS_INVALID_VIDPN_TOPOLOGY;
+            return DXGKP_TOPOLOGY_REJECTED();
         }
     }
 
@@ -9708,7 +9708,7 @@ DxgkpEnsureDisplayModeCacheLocked(
     }
     if (Current == NULL || Current->NumPaths == 0)
     {
-        Status = STATUS_GRAPHICS_INVALID_VIDPN_TOPOLOGY;
+        Status = DXGKP_TOPOLOGY_REJECTED();
         goto Cleanup;
     }
     while (VidPnSourceId != D3DDDI_ID_ALL && PathIndex < Current->NumPaths && Current->Paths[PathIndex].VidPnSourceId != VidPnSourceId)
@@ -9723,7 +9723,7 @@ DxgkpEnsureDisplayModeCacheLocked(
     if (SourceId >= DXGKP_MAX_SOURCES || TargetIndex == MAXULONG ||
         Current->SourceModeSets[SourceId] == NULL || Current->TargetModeSets[TargetIndex] == NULL)
     {
-        Status = STATUS_GRAPHICS_INVALID_VIDPN_TOPOLOGY;
+        Status = DXGKP_TOPOLOGY_REJECTED();
         goto Cleanup;
     }
     Cache = ExAllocatePoolZero(PagedPool, sizeof(*Cache), TAG_DXGK_MODESET);

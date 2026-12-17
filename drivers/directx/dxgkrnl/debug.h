@@ -84,6 +84,15 @@
 #define DXGKRNL_ERR(fmt, ...) \
     DPRINT1("DXGKRNL: ERROR: " fmt, ##__VA_ARGS__)
 
+/* The invalid-topology status is returned from many places; a bare status says nothing about which refused */
+FORCEINLINE NTSTATUS
+DxgkpTopologyRejected(_In_ PCSTR File, _In_ ULONG Line)
+{
+    DXGKRNL_ERR("INVALID_VIDPN_TOPOLOGY returned at %s:%lu\n", File, Line);
+    return STATUS_GRAPHICS_INVALID_VIDPN_TOPOLOGY;
+}
+#define DXGKP_TOPOLOGY_REJECTED() DxgkpTopologyRejected(__FILE__, __LINE__)
+
 /*
  * DxgkRosAssert
  *
