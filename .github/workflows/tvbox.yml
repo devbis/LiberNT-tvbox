@@ -20,10 +20,10 @@ permissions:
 
 env:
   BUILD_TYPE: ${{ inputs.build_type || 'release' }}
-  # The Mesa feed carrying the Mali-450 (lima) driver. Override with the repository variables
+  # The TV-box Mesa feed with Lima (RK3318) and Panfrost (S905X3). Override with the repository variables
   # H96_MESA_FEED_URL / H96_MESA_FEED_BRANCH when it lives elsewhere.
   MESA_FEED_URL: ${{ vars.H96_MESA_FEED_URL || 'https://github.com/devbis/libernt-mesa.git' }}
-  MESA_FEED_BRANCH: ${{ vars.H96_MESA_FEED_BRANCH || 'libernt-h96-mali450' }}
+  MESA_FEED_BRANCH: ${{ vars.H96_MESA_FEED_BRANCH || 'libernt-tvbox' }}
 
 jobs:
   system:
