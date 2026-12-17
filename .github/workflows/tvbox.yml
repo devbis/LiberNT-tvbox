@@ -44,7 +44,7 @@ jobs:
       run: |
         sudo grep -rlE 'packages\.microsoft\.com' /etc/apt/sources.list /etc/apt/sources.list.d 2>/dev/null | xargs -r sudo rm -f
         for attempt in 1 2 3 4; do
-          if sudo apt-get update && sudo apt-get install -y cmake ninja-build flex bison ccache wget xz-utils tar zip python3-mako python3-yaml python3-packaging glslang-tools msitools ntfs-3g; then
+          if sudo apt-get update && sudo apt-get install -y cmake ninja-build flex bison ccache wget xz-utils tar python3-mako python3-yaml python3-packaging glslang-tools msitools ntfs-3g; then
             break
           fi
           if [ "$attempt" -eq 4 ]; then
@@ -235,34 +235,18 @@ jobs:
         mkdir "$RUNNER_TEMP/system"
         tar -xf "$RUNNER_TEMP/tvbox-system.tar" -C "$RUNNER_TEMP/system"
 
-    - name: Assemble the SD image
-      id: sd
+    - name: Assemble and compress the SD image
       run: |
         NAME=LiberNT-H96-Max-V11-SD-${BUILD_TYPE}-${GITHUB_SHA::11}
-        mkdir -p "$RUNNER_TEMP/out/$NAME"
         tools/tvbox/boards/rk3318/assemble-sd-image.sh \
-          "$RUNNER_TEMP/system" \
-          "$RUNNER_TEMP/bootloader" \
-          "$RUNNER_TEMP/out/$NAME/$NAME.img"
-        cat > "$RUNNER_TEMP/out/$NAME/WRITE-TO-SD.txt" <<EOF
-        Write $NAME.img to a microSD card (this erases the card), insert it into the H96 Max V11
-        and power the box on while the card is present.
-
-          Linux:   sudo dd if=$NAME.img of=/dev/sdX bs=4M conv=fsync status=progress
-          macOS:   sudo dd if=$NAME.img of=/dev/rdiskN bs=4m
-          Windows: balenaEtcher or Rufus (DD mode)
-
-        Built from commit $GITHUB_SHA ($BUILD_TYPE).
-        EOF
-        (cd "$RUNNER_TEMP/out" && zip -r -6 "$NAME.zip" "$NAME")
-        ls -lh "$RUNNER_TEMP/out"
-        echo "zip=$RUNNER_TEMP/out/$NAME.zip" >> "$GITHUB_OUTPUT"
+          "$RUNNER_TEMP/system" "$RUNNER_TEMP/bootloader" "$RUNNER_TEMP/out/$NAME.img"
+        xz -T2 -3 "$RUNNER_TEMP/out/$NAME.img"
 
     - name: Upload the SD image
       uses: actions/upload-artifact@v7
       with:
         name: LiberNT-H96-Max-V11-SD-${{ env.BUILD_TYPE }}
-        path: ${{ steps.sd.outputs.zip }}
+        path: ${{ runner.temp }}/out/*.img.xz
         if-no-files-found: error
         compression-level: 0
 
@@ -343,13 +327,26 @@ jobs:
         RELEASE_TAG: ${{ steps.release.outputs.tag }}
       run: |
         cat > release-notes.md <<EOF
-        LiberNT TV box images (${BUILD_TYPE}). Writing a disk image erases the selected drive.
+        LiberNT TV box images (${BUILD_TYPE})
+
+        Download the .img.xz file for your board and decompress it. Write the .img file to the entire card or USB drive using balenaEtcher or Rufus in DD mode. **This erases the selected drive.**
+
+        On Linux or macOS, replace IMAGE.img and the device name below with your actual paths. Check the target drive and unmount its volumes before writing.
+
+        ~~~sh
+        # Linux
+        sudo dd if=IMAGE.img of=/dev/sdX bs=4M conv=fsync status=progress
+        # macOS
+        sudo dd if=IMAGE.img of=/dev/rdiskN bs=4m && sync
+        ~~~
+
+
         EOF
         if [[ "${{ needs.sd-image.result }}" == success ]]; then
-          echo "- H96 Max V11 (RK3318): unzip and follow WRITE-TO-SD.txt." >> release-notes.md
+          echo "- H96 Max V11 (RK3318): write to a microSD card, insert it into the box and power on." >> release-notes.md
         fi
         if [[ "${{ needs.usb-image.result }}" == success ]]; then
-          echo "- Vontar X3 (S905X3, experimental): decompress the .img.xz and write the image to a USB drive. Insert it into the USB 3 port and hold reset in the AV jack while powering on." >> release-notes.md
+          echo "- Vontar X3 (S905X3, experimental): write to a USB drive. Insert it into the USB 3 port and hold reset in the AV jack while powering on." >> release-notes.md
         fi
         cat >> release-notes.md <<EOF
 

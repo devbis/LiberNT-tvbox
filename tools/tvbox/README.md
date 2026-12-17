@@ -10,7 +10,7 @@ parallel. Separate jobs assemble the RK3318 SD and S905X3 USB images.
 | bootloader-rk3318 | u-boot-dtb.bin and LiberNT-H96-Max-V11-U-Boot-Chain.uImage |
 | bootloader-s905x3 | u-boot.bin, aml_autoscript, and the X3 handoff DTB |
 | bootloader-s905x4 | x4-chain.uImage, aml_autoscript, and the X4 handoff DTB |
-| LiberNT-H96-Max-V11-SD | ZIP with the verified RK3318 SD image and writing instructions |
+| LiberNT-H96-Max-V11-SD | Verified RK3318 SD image compressed with xz |
 | LiberNT-Vontar-X3-USB | Experimental S905X3 USB disk image compressed with xz |
 
 The workflow defaults to release. Manual runs also offer debug. Set H96_MESA_FEED_URL and
@@ -41,7 +41,11 @@ to assemble and verify the X3 image. The active FAT32 partition starts at LBA 20
 and contains `aml_autoscript`, `u-boot.bin` and `esp.img`. The BCD identifies the
 shared NTFS volume by MBR signature and byte offset (80 MiB).
 
-Decompress the workflow's `.img.xz` and write the image to a USB drive, erasing its contents.
+## Writing a release image
+
+Decompress the selected `.img.xz` file and write the resulting `.img` to the entire
+target drive. This erases its contents. For H96, use a microSD card and insert
+it before powering on. For X3, use a USB drive.
 Insert the drive into the USB 3 port and hold reset in the AV jack while powering on
 to trigger the vendor update mode.
 
