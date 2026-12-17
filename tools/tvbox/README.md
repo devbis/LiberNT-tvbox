@@ -43,6 +43,9 @@ shared NTFS volume by MBR signature and byte offset (80 MiB).
 
 ## Writing a release image
 
+Automatic prereleases use `tvbox-<build-type>-<UTC date>-<short SHA>` tags.
+Only tags matching `tvbox-*` trigger a release on tag push.
+Check the compressed file against its entry in the release's `SHA256SUMS`.
 Decompress the selected `.img.xz` file and write the resulting `.img` to the entire
 target drive. This erases its contents. For H96, use a microSD card and insert
 it before powering on. For X3, use a USB drive.
