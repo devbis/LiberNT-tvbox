@@ -276,11 +276,9 @@ typedef struct _HDMI_TIMING
 
 static const HDMI_TIMING HdmiTimings[] =
 {
-    {   /* VIC 16: 1920x1080p60, 148.5 MHz, PLL 2.97 GHz /1 /2 /2 /5 -- the table the loader uses */
+    {   /* VIC 16: 1920x1080p60, 148.5 MHz, PLL 2.97 GHz /1 /2 /2 /5; ENCP image generated from the timing */
         16, 1920, 1080, 2200, 2008, 2052, 1125, 1084, 1089, 0, 1, 1,
-        { 0x1, 0x4040, 0x18, 0x100, 0x1052, 140, 2060, 2199,
-          2156, 44, 44, 140, 2059, 0, 4, 148, 2067, 41, 1120,
-          44, 2156, 2100, 2164, 0, 5, 1124 },
+        { 0 },
     },
     {   /* VIC 4: 1280x720p60, 74.25 MHz, PLL 2.97 GHz /2 /2 /2 /5; ENCP image generated from the timing */
         4, 1280, 720, 1650, 1390, 1430, 750, 725, 730, 1, 1, 1,
