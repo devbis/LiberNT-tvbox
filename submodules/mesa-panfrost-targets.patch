@@ -1,0 +1,8 @@
+diff --git a/cmake/PanfrostTargets.cmake b/cmake/PanfrostTargets.cmake
+--- a/cmake/PanfrostTargets.cmake
++++ b/cmake/PanfrostTargets.cmake
+@@ -306,0 +307 @@
++    if(EXISTS "${MESA_LIBERNT_SOURCE_DIR}/dll/directx/softgpuum/softgpuum.c")
+@@ -365,1 +366,2 @@
++    endif()
+ else()
