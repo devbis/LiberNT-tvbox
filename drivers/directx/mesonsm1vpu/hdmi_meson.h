@@ -15,6 +15,18 @@ Msm1HdmiColdStart(
     _Out_ PULONG Width,
     _Out_ PULONG Height);
 
+/* The timings the driver can drive; a mode change re-times the live output (see Msm1HdmiSetMode). */
+BOOLEAN
+Msm1HdmiModeSupported(_In_ ULONG Width, _In_ ULONG Height);
+
+NTSTATUS
+Msm1HdmiSetMode(
+    _In_ PFDT_DRIVER_TREE VpuTree,
+    _In_ PUCHAR Vpu,
+    _In_ ULONG VpuSize,
+    _In_ ULONG Width,
+    _In_ ULONG Height);
+
 /* Base block plus up to three extension blocks. */
 #define MSM1_EDID_MAX_SIZE (4UL * 128UL)
 
