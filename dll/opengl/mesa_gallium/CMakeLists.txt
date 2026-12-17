@@ -127,6 +127,21 @@ if(_mesa_lavapipe_enabled)
 endif()
 
 include("${REACTOS_SOURCE_DIR}/submodules/mesa-cmake.cmake")
+if(ENABLE_MESA_PANFROST AND NOT ARM64EC_RUNTIME AND VONTAR_X3_SUPPORT)
+    # Older Mesa feed revisions still declare the unused D3D9 target against
+    # softgpuum.c; that shared source was moved into the Raspberry Pi 3 UMD.
+    find_program(_mesa_panfrost_patch_executable NAMES patch REQUIRED)
+    execute_process(COMMAND "${CMAKE_COMMAND}"
+        "-DPATCH_EXECUTABLE=${_mesa_panfrost_patch_executable}"
+        "-DSOURCE_DIR=${MESA_SOURCE_DIR}"
+        "-DPATCH_FILE=${REACTOS_SOURCE_DIR}/submodules/mesa-panfrost-targets.patch"
+        -P "${REACTOS_SOURCE_DIR}/submodules/mesa-panfrost-apply-patch.cmake"
+        RESULT_VARIABLE _mesa_panfrost_patch_status
+        ERROR_VARIABLE _mesa_panfrost_patch_error)
+    if(NOT _mesa_panfrost_patch_status EQUAL 0)
+        message(FATAL_ERROR "Could not prepare Mesa Panfrost targets: ${_mesa_panfrost_patch_error}")
+    endif()
+endif()
 execute_process(COMMAND "${MESA_PYTHON}" -c "import mako, packaging, yaml"
     RESULT_VARIABLE _mesa_python_status ERROR_VARIABLE _mesa_python_error)
 if(NOT _mesa_python_status EQUAL 0)
