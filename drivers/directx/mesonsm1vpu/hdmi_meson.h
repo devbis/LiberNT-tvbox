@@ -19,6 +19,13 @@ Msm1HdmiColdStart(
 BOOLEAN
 Msm1HdmiModeSupported(_In_ ULONG Width, _In_ ULONG Height);
 
+BOOLEAN
+Msm1HdmiEdidAllowsMode(
+    _In_reads_bytes_(Length) const UCHAR *Edid,
+    _In_ ULONG Length,
+    _In_ ULONG Width,
+    _In_ ULONG Height);
+
 NTSTATUS
 Msm1HdmiSetMode(
     _In_ PFDT_DRIVER_TREE VpuTree,

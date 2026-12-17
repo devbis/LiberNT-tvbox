@@ -535,6 +535,7 @@ SoftGpuPlatformQueryStart(
 
             if ((Extra[k].W == Width && Extra[k].H == Height) ||
                 !Msm1HdmiModeSupported(Extra[k].W, Extra[k].H) ||
+                !Msm1HdmiEdidAllowsMode(Config->Edid, Config->EdidLength, Extra[k].W, Extra[k].H) ||
                 (ULONGLONG)ExtraPitch * Extra[k].H > SlabSize)
                 continue;
             Config->Modes[Config->ModeCount].Width = Extra[k].W;
