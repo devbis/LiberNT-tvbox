@@ -57,9 +57,6 @@
 #define HDMI_PLL_OD2_SHIFT     18
 #define HDMI_PLL_OD3_SHIFT     20
 #define HDMI_PLL_OD_MASK       3UL
-#define HDMI_PLL_OD1_REG       0
-#define HDMI_PLL_OD2_REG       1
-#define HDMI_PLL_OD3_REG       1
 #define HDMI_PLL_LOCK_TRIES    10
 #define HDMI_PLL_LOCK_US       10000
 
@@ -249,16 +246,49 @@
 #define HDMI_RESET_PHYS        0xffd01004ULL
 #define HDMI_TX_MIN_SIZE       0x10000
 
-#define MODE_WIDTH             1920
-#define MODE_HEIGHT            1080
-#define MODE_HTOTAL            2200
-#define MODE_HSYNC_START       2008
-#define MODE_HSYNC_END         2052
-#define MODE_VTOTAL            1125
-#define MODE_VSYNC_START       1084
-#define MODE_VSYNC_END         1089
-#define MODE_VIC               16
 #define MODE_VENC_LATENCY      2
+
+/*
+ * ENCP register image of one mode.  Zero in an optional field means the register is left as the reset state has it,
+ * which is how the reference loader (U-Boot meson_venc) treats a mode it has no table entry for.
+ */
+typedef struct _HDMI_ENCP
+{
+    ULONG DviSettings, VideoMode, VideoModeAdv;
+    ULONG ProgMode, FiltCtrl;                 /* 0: not written */
+    ULONG Yfp1, Yfp2, MaxPx;
+    ULONG HspBegin, HspEnd, HspSwitch;
+    ULONG VspBegin, VspEnd, VspBline, VspEline;
+    ULONG HavBegin, HavEnd, VavBline, VavEline;
+    ULONG HsoBegin, HsoEnd, VsoBegin, VsoEnd, VsoBline, VsoEline;
+    ULONG MaxLn;
+} HDMI_ENCP;
+
+typedef struct _HDMI_TIMING
+{
+    ULONG Vic;                                /* CEA-861 video identification code */
+    ULONG Width, Height;
+    ULONG HTotal, HSyncStart, HSyncEnd;
+    ULONG VTotal, VSyncStart, VSyncEnd;
+    ULONG PllOd1, PllOd2, PllOd3;             /* register encoding: 0 = /1, 1 = /2, 2 = /4 */
+    HDMI_ENCP Encp;
+} HDMI_TIMING;
+
+static const HDMI_TIMING HdmiTimings[] =
+{
+    {   /* VIC 16: 1920x1080p60, 148.5 MHz, PLL 2.97 GHz /1 /2 /2 /5 -- the table the loader uses */
+        16, 1920, 1080, 2200, 2008, 2052, 1125, 1084, 1089, 0, 1, 1,
+        { 0x1, 0x4040, 0x18, 0x100, 0x1052, 140, 2060, 2199,
+          2156, 44, 44, 140, 2059, 0, 4, 148, 2067, 41, 1120,
+          44, 2156, 2100, 2164, 0, 5, 1124 },
+    },
+    {   /* VIC 4: 1280x720p60, 74.25 MHz, PLL 2.97 GHz /2 /2 /2 /5; ENCP image generated from the timing */
+        4, 1280, 720, 1650, 1390, 1430, 750, 725, 730, 1, 1, 1,
+        { 0 },
+    },
+};
+
+#define HDMI_TIMING_COUNT      (sizeof(HdmiTimings) / sizeof(HdmiTimings[0]))
 
 typedef struct _HDMI_ENV
 {
@@ -459,7 +489,7 @@ HdmiPowerClocks(_In_ PHDMI_ENV Env)
 }
 
 static NTSTATUS
-HdmiPllStart(_In_ PHDMI_ENV Env)
+HdmiPllStart(_In_ PHDMI_ENV Env, _In_ const HDMI_TIMING *T)
 {
     ULONG Try, Waited;
 
@@ -487,11 +517,11 @@ HdmiPllStart(_In_ PHDMI_ENV Env)
 
 Locked:
     HhiUpdate(Env, HHI_HDMI_PLL_CNTL, HDMI_PLL_OD_MASK << HDMI_PLL_OD1_SHIFT,
-              (ULONG)HDMI_PLL_OD1_REG << HDMI_PLL_OD1_SHIFT);
+              T->PllOd1 << HDMI_PLL_OD1_SHIFT);
     HhiUpdate(Env, HHI_HDMI_PLL_CNTL, HDMI_PLL_OD_MASK << HDMI_PLL_OD2_SHIFT,
-              (ULONG)HDMI_PLL_OD2_REG << HDMI_PLL_OD2_SHIFT);
+              T->PllOd2 << HDMI_PLL_OD2_SHIFT);
     HhiUpdate(Env, HHI_HDMI_PLL_CNTL, HDMI_PLL_OD_MASK << HDMI_PLL_OD3_SHIFT,
-              (ULONG)HDMI_PLL_OD3_REG << HDMI_PLL_OD3_SHIFT);
+              T->PllOd3 << HDMI_PLL_OD3_SHIFT);
     return STATUS_SUCCESS;
 }
 
@@ -533,63 +563,111 @@ HdmiVclkRoute(_In_ PHDMI_ENV Env)
     HhiUpdate(Env, HHI_VID_CLK_CNTL, VID_CLK_EN, VID_CLK_EN);
 }
 
+/*
+ * The ENCP image for a timing that has no table of its own: the generator the reference loader runs for every mode on
+ * this SoC family (U-Boot meson_venc_hdmi_get_dmt_vmode).  Sync outputs are left to the DVI-side registers that
+ * HdmiEncpProgram derives from the same timing afterwards.
+ */
 static VOID
-HdmiEncpProgram(_In_ PHDMI_ENV Env)
+HdmiEncpGenerate(_In_ const HDMI_TIMING *T, _Out_ HDMI_ENCP *E)
 {
+    RtlZeroMemory(E, sizeof(*E));
+    E->DviSettings = 0x21;
+    E->VideoMode = 0x4040;
+    E->VideoModeAdv = 0x18;
+    E->MaxPx = T->HTotal - 1;
+    E->HavBegin = T->HTotal - T->HSyncStart;          /* back porch + sync */
+    E->HavEnd = E->HavBegin + T->Width - 1;
+    E->VavBline = T->VTotal - T->VSyncStart;          /* back porch + sync */
+    E->VavEline = E->VavBline + T->Height - 1;
+    E->HsoBegin = 0;
+    E->HsoEnd = T->HSyncEnd - T->HSyncStart;
+    E->VsoBegin = 30;
+    E->VsoEnd = 50;
+    E->VsoBline = 0;
+    E->VsoEline = T->VSyncEnd - T->VSyncStart;
+    E->MaxLn = T->VTotal - 1;
+}
+
+static const HDMI_TIMING *
+HdmiFindTiming(_In_ ULONG Width, _In_ ULONG Height)
+{
+    ULONG i;
+
+    for (i = 0; i < HDMI_TIMING_COUNT; ++i)
+        if (HdmiTimings[i].Width == Width && HdmiTimings[i].Height == Height)
+            return &HdmiTimings[i];
+    return NULL;
+}
+
+static VOID
+HdmiEncpProgram(_In_ PHDMI_ENV Env, _In_ const HDMI_TIMING *T)
+{
+    HDMI_ENCP Generated;
+    const HDMI_ENCP *E = &T->Encp;
+    ULONG HTotal = T->HTotal, Width = T->Width, Height = T->Height, VTotal = T->VTotal;
     ULONG DeHBegin, DeHEnd, DeVBegin, DeVEnd, HsBegin, HsEnd;
     ULONG VsBline, VsEline, VsAdjust, Reg;
-    ULONG FrontPorch = MODE_HSYNC_START - MODE_WIDTH;
-    ULONG HsyncPixels = MODE_HSYNC_END - MODE_HSYNC_START;
-    ULONG SofLines = MODE_VTOTAL - MODE_VSYNC_END;
-    ULONG VsyncLines = MODE_VSYNC_END - MODE_VSYNC_START;
+    ULONG FrontPorch = T->HSyncStart - T->Width;
+    ULONG HsyncPixels = T->HSyncEnd - T->HSyncStart;
+    ULONG SofLines = T->VTotal - T->VSyncEnd;
+    ULONG VsyncLines = T->VSyncEnd - T->VSyncStart;
+
+    if (E->MaxPx == 0)
+    {
+        HdmiEncpGenerate(T, &Generated);
+        E = &Generated;
+    }
 
     VpuUpdate(Env, VENC_VDAC_SETTING, 0xff, 0xff);
     VpuWrite(Env, ENCI_VIDEO_EN, 0);
     VpuWrite(Env, ENCP_VIDEO_EN, 0);
 
-    VpuWrite(Env, VENC_DVI_SETTING, 0x1);
-    VpuWrite(Env, ENCP_VIDEO_MODE, 0x4040);
-    VpuWrite(Env, ENCP_VIDEO_MODE_ADV, 0x18);
-    VpuWrite(Env, VENC_VIDEO_PROG_MODE, 0x100);
-    VpuWrite(Env, ENCP_VIDEO_FILT_CTRL, 0x1052);
-    VpuWrite(Env, ENCP_VIDEO_YFP1_HTIME, 140);
-    VpuWrite(Env, ENCP_VIDEO_YFP2_HTIME, 2060);
-    VpuWrite(Env, ENCP_VIDEO_MAX_PXCNT, 2199);
-    VpuWrite(Env, ENCP_VIDEO_HSPULS_BEGIN, 2156);
-    VpuWrite(Env, ENCP_VIDEO_HSPULS_END, 44);
-    VpuWrite(Env, ENCP_VIDEO_HSPULS_SWITCH, 44);
-    VpuWrite(Env, ENCP_VIDEO_VSPULS_BEGIN, 140);
-    VpuWrite(Env, ENCP_VIDEO_VSPULS_END, 2059);
-    VpuWrite(Env, ENCP_VIDEO_VSPULS_BLINE, 0);
-    VpuWrite(Env, ENCP_VIDEO_VSPULS_ELINE, 4);
-    VpuWrite(Env, ENCP_VIDEO_HAVON_BEGIN, 148);
-    VpuWrite(Env, ENCP_VIDEO_HAVON_END, 2067);
-    VpuWrite(Env, ENCP_VIDEO_VAVON_BLINE, 41);
-    VpuWrite(Env, ENCP_VIDEO_VAVON_ELINE, 1120);
-    VpuWrite(Env, ENCP_VIDEO_HSO_BEGIN, 44);
-    VpuWrite(Env, ENCP_VIDEO_HSO_END, 2156);
-    VpuWrite(Env, ENCP_VIDEO_VSO_BEGIN, 2100);
-    VpuWrite(Env, ENCP_VIDEO_VSO_END, 2164);
-    VpuWrite(Env, ENCP_VIDEO_VSO_BLINE, 0);
-    VpuWrite(Env, ENCP_VIDEO_VSO_ELINE, 5);
-    VpuWrite(Env, ENCP_VIDEO_MAX_LNCNT, 1124);
+    VpuWrite(Env, VENC_DVI_SETTING, E->DviSettings);
+    VpuWrite(Env, ENCP_VIDEO_MODE, E->VideoMode);
+    VpuWrite(Env, ENCP_VIDEO_MODE_ADV, E->VideoModeAdv);
+    if (E->ProgMode != 0)
+        VpuWrite(Env, VENC_VIDEO_PROG_MODE, E->ProgMode);
+    if (E->FiltCtrl != 0)
+        VpuWrite(Env, ENCP_VIDEO_FILT_CTRL, E->FiltCtrl);
+    VpuWrite(Env, ENCP_VIDEO_YFP1_HTIME, E->Yfp1);
+    VpuWrite(Env, ENCP_VIDEO_YFP2_HTIME, E->Yfp2);
+    VpuWrite(Env, ENCP_VIDEO_MAX_PXCNT, E->MaxPx);
+    VpuWrite(Env, ENCP_VIDEO_HSPULS_BEGIN, E->HspBegin);
+    VpuWrite(Env, ENCP_VIDEO_HSPULS_END, E->HspEnd);
+    VpuWrite(Env, ENCP_VIDEO_HSPULS_SWITCH, E->HspSwitch);
+    VpuWrite(Env, ENCP_VIDEO_VSPULS_BEGIN, E->VspBegin);
+    VpuWrite(Env, ENCP_VIDEO_VSPULS_END, E->VspEnd);
+    VpuWrite(Env, ENCP_VIDEO_VSPULS_BLINE, E->VspBline);
+    VpuWrite(Env, ENCP_VIDEO_VSPULS_ELINE, E->VspEline);
+    VpuWrite(Env, ENCP_VIDEO_HAVON_BEGIN, E->HavBegin);
+    VpuWrite(Env, ENCP_VIDEO_HAVON_END, E->HavEnd);
+    VpuWrite(Env, ENCP_VIDEO_VAVON_BLINE, E->VavBline);
+    VpuWrite(Env, ENCP_VIDEO_VAVON_ELINE, E->VavEline);
+    VpuWrite(Env, ENCP_VIDEO_HSO_BEGIN, E->HsoBegin);
+    VpuWrite(Env, ENCP_VIDEO_HSO_END, E->HsoEnd);
+    VpuWrite(Env, ENCP_VIDEO_VSO_BEGIN, E->VsoBegin);
+    VpuWrite(Env, ENCP_VIDEO_VSO_END, E->VsoEnd);
+    VpuWrite(Env, ENCP_VIDEO_VSO_BLINE, E->VsoBline);
+    VpuWrite(Env, ENCP_VIDEO_VSO_ELINE, E->VsoEline);
+    VpuWrite(Env, ENCP_VIDEO_MAX_LNCNT, E->MaxLn);
 
     VpuWrite(Env, ENCP_VIDEO_EN, 1);
     VpuUpdate(Env, ENCP_VIDEO_MODE, ENCP_VIDEO_MODE_DE_V_HIGH, ENCP_VIDEO_MODE_DE_V_HIGH);
 
-    DeHBegin = (VpuRead(Env, ENCP_VIDEO_HAVON_BEGIN) + MODE_VENC_LATENCY) % MODE_HTOTAL;
-    DeHEnd = (DeHBegin + MODE_WIDTH) % MODE_HTOTAL;
+    DeHBegin = (VpuRead(Env, ENCP_VIDEO_HAVON_BEGIN) + MODE_VENC_LATENCY) % HTotal;
+    DeHEnd = (DeHBegin + Width) % HTotal;
     VpuWrite(Env, ENCP_DE_H_BEGIN, DeHBegin);
     VpuWrite(Env, ENCP_DE_H_END, DeHEnd);
 
     DeVBegin = VpuRead(Env, ENCP_VIDEO_VAVON_BLINE);
-    DeVEnd = DeVBegin + MODE_HEIGHT;
+    DeVEnd = DeVBegin + Height;
     VpuWrite(Env, ENCP_DE_V_BEGIN_EVEN, DeVBegin);
     VpuWrite(Env, ENCP_DE_V_END_EVEN, DeVEnd);
 
-    if (DeHEnd + FrontPorch >= MODE_HTOTAL)
+    if (DeHEnd + FrontPorch >= HTotal)
     {
-        HsBegin = DeHEnd + FrontPorch - MODE_HTOTAL;
+        HsBegin = DeHEnd + FrontPorch - HTotal;
         VsAdjust = 1;
     }
     else
@@ -597,15 +675,15 @@ HdmiEncpProgram(_In_ PHDMI_ENV Env)
         HsBegin = DeHEnd + FrontPorch;
         VsAdjust = 0;
     }
-    HsEnd = (HsBegin + HsyncPixels) % MODE_HTOTAL;
+    HsEnd = (HsBegin + HsyncPixels) % HTotal;
     VpuWrite(Env, ENCP_DVI_HSO_BEGIN, HsBegin);
     VpuWrite(Env, ENCP_DVI_HSO_END, HsEnd);
 
     if (DeVBegin >= SofLines + VsyncLines + (1 - VsAdjust))
         VsBline = DeVBegin - SofLines - VsyncLines - (1 - VsAdjust);
     else
-        VsBline = MODE_VTOTAL + DeVBegin - SofLines - VsyncLines - (1 - VsAdjust);
-    VsEline = (VsBline + VsyncLines) % MODE_VTOTAL;
+        VsBline = VTotal + DeVBegin - SofLines - VsyncLines - (1 - VsAdjust);
+    VsEline = (VsBline + VsyncLines) % VTotal;
     VpuWrite(Env, ENCP_DVI_VSO_BLINE_EVN, VsBline);
     VpuWrite(Env, ENCP_DVI_VSO_ELINE_EVN, VsEline);
     VpuWrite(Env, ENCP_DVI_VSO_BEGIN_EVN, HsBegin);
@@ -620,9 +698,10 @@ HdmiEncpProgram(_In_ PHDMI_ENV Env)
 }
 
 static VOID
-HdmiVppProgram(_In_ PHDMI_ENV Env)
+HdmiVppProgram(_In_ PHDMI_ENV Env, _In_ const HDMI_TIMING *T)
 {
     ULONG Index;
+    ULONG MODE_WIDTH = T->Width, MODE_HEIGHT = T->Height;
 
     VpuWrite(Env, VPP_POSTBLEND_H_SIZE, MODE_WIDTH | (MODE_HEIGHT << 16));
     VpuWrite(Env, VPP_OSD1_BLD_H_SCOPE, MODE_WIDTH - 1);
@@ -753,7 +832,7 @@ HdmiEdidNoteTiming(_In_reads_bytes_(18) const UCHAR *Dtd, _Inout_ PHDMI_EDID_INF
         Info->PreferredHeight = VActive;
         Info->PreferredHz = Hz;
     }
-    if (HActive == MODE_WIDTH && VActive == MODE_HEIGHT && Hz >= 59 && Hz <= 61)
+    if (HActive == 1920 && VActive == 1080 && Hz >= 59 && Hz <= 61)
         Info->Supports1080p60 = TRUE;
 }
 
@@ -908,14 +987,15 @@ HdmiPhyStart(_In_ PHDMI_ENV Env)
 }
 
 static VOID
-HdmiDwFrameComposer(_In_ PHDMI_ENV Env)
+HdmiDwFrameComposer(_In_ PHDMI_ENV Env, _In_ const HDMI_TIMING *T)
 {
-    ULONG HBlank = MODE_HTOTAL - MODE_WIDTH;
-    ULONG VBlank = MODE_VTOTAL - MODE_HEIGHT;
-    ULONG HDeHs = MODE_HSYNC_START - MODE_WIDTH;
-    ULONG HsyncLen = MODE_HSYNC_END - MODE_HSYNC_START;
-    ULONG VDeVs = MODE_VSYNC_START - MODE_HEIGHT;
-    ULONG VsyncLen = MODE_VSYNC_END - MODE_VSYNC_START;
+    ULONG MODE_WIDTH = T->Width, MODE_HEIGHT = T->Height;
+    ULONG HBlank = T->HTotal - T->Width;
+    ULONG VBlank = T->VTotal - T->Height;
+    ULONG HDeHs = T->HSyncStart - T->Width;
+    ULONG HsyncLen = T->HSyncEnd - T->HSyncStart;
+    ULONG VDeVs = T->VSyncStart - T->Height;
+    ULONG VsyncLen = T->VSyncEnd - T->VSyncStart;
 
     DwWrite(Env, DW_IH_MUTE_FC_STAT2, 0x03);
 
@@ -936,7 +1016,7 @@ HdmiDwFrameComposer(_In_ PHDMI_ENV Env)
 }
 
 static VOID
-HdmiDwVideoPath(_In_ PHDMI_ENV Env)
+HdmiDwVideoPath(_In_ PHDMI_ENV Env, _In_ const HDMI_TIMING *T)
 {
     ULONG Row, Column;
     ULONG ClkDis = MC_CLKDIS_ALL;
@@ -959,7 +1039,7 @@ HdmiDwVideoPath(_In_ PHDMI_ENV Env)
     DwWrite(Env, DW_FC_AVICONF0, 0x40);
     DwWrite(Env, DW_FC_AVICONF1, 0x28);
     DwWrite(Env, DW_FC_AVICONF2, 0x04);
-    DwWrite(Env, DW_FC_AVIVID, MODE_VIC);
+    DwWrite(Env, DW_FC_AVIVID, T->Vic);
     DwWrite(Env, DW_FC_PRCONF, 0x10);
     DwWrite(Env, DW_FC_AVICONF3, 0);
     for (Row = 0; Row < 8; ++Row)
@@ -1005,11 +1085,18 @@ HdmiDwVideoPath(_In_ PHDMI_ENV Env)
     DwWrite(Env, DW_FC_INVIDCONF, DwRead(Env, DW_FC_INVIDCONF));
 }
 
-NTSTATUS
-Msm1HdmiColdStart(
+/*
+ * Bring the whole output up from scratch at one timing: clocks, PLL, encoder, frame composer, PHY.  The sequence does
+ * not depend on what the loader left behind, which is why it can also re-time an output that is already running.
+ * KeepLoaderMode returns early when the loader already drives HDMI (the cold start); a mode change passes FALSE.
+ */
+static NTSTATUS
+HdmiStart(
     _In_ PFDT_DRIVER_TREE VpuTree,
     _In_ PUCHAR Vpu,
     _In_ ULONG VpuSize,
+    _In_ const HDMI_TIMING *T,
+    _In_ BOOLEAN KeepLoaderMode,
     _Out_ PULONG Width,
     _Out_ PULONG Height)
 {
@@ -1029,7 +1116,7 @@ Msm1HdmiColdStart(
     Env.Vpu = Vpu;
     Env.VpuSize = VpuSize;
 
-    if (HdmiAlreadyActive(&Env))
+    if (KeepLoaderMode && HdmiAlreadyActive(&Env))
     {
         ULONG Out = VpuRead(&Env, VPP_OUT_H_V_SIZE);
 
@@ -1068,7 +1155,7 @@ Msm1HdmiColdStart(
     }
 
     HdmiVideoClocks(&Env);
-    Status = HdmiPllStart(&Env);
+    Status = HdmiPllStart(&Env, T);
     if (!NT_SUCCESS(Status))
     {
         DbgPrintEx(101, 0, "MESONSM1VPU: HDMI PLL did not lock\n");
@@ -1076,21 +1163,54 @@ Msm1HdmiColdStart(
     }
     HdmiVidPllDivider(&Env);
     HdmiVclkRoute(&Env);
-    HdmiEncpProgram(&Env);
-    HdmiVppProgram(&Env);
+    HdmiEncpProgram(&Env, T);
+    HdmiVppProgram(&Env, T);
 
-    HdmiDwFrameComposer(&Env);
+    HdmiDwFrameComposer(&Env, T);
     HdmiPhyStart(&Env);
-    HdmiDwVideoPath(&Env);
+    HdmiDwVideoPath(&Env, T);
 
-    *Width = MODE_WIDTH;
-    *Height = MODE_HEIGHT;
-    DbgPrintEx(101, 0, "MESONSM1VPU: HDMI started at %dx%d\n", MODE_WIDTH, MODE_HEIGHT);
+    *Width = T->Width;
+    *Height = T->Height;
+    DbgPrintEx(101, 0, "MESONSM1VPU: HDMI started at %lux%lu (VIC %lu)\n", T->Width, T->Height, T->Vic);
     Status = STATUS_SUCCESS;
 
 Done:
     HdmiReleaseEnv(&Env);
     return Status;
+}
+
+NTSTATUS
+Msm1HdmiColdStart(
+    _In_ PFDT_DRIVER_TREE VpuTree,
+    _In_ PUCHAR Vpu,
+    _In_ ULONG VpuSize,
+    _Out_ PULONG Width,
+    _Out_ PULONG Height)
+{
+    return HdmiStart(VpuTree, Vpu, VpuSize, HdmiFindTiming(1920, 1080), TRUE, Width, Height);
+}
+
+BOOLEAN
+Msm1HdmiModeSupported(_In_ ULONG Width, _In_ ULONG Height)
+{
+    return HdmiFindTiming(Width, Height) != NULL;
+}
+
+NTSTATUS
+Msm1HdmiSetMode(
+    _In_ PFDT_DRIVER_TREE VpuTree,
+    _In_ PUCHAR Vpu,
+    _In_ ULONG VpuSize,
+    _In_ ULONG Width,
+    _In_ ULONG Height)
+{
+    const HDMI_TIMING *T = HdmiFindTiming(Width, Height);
+    ULONG OutWidth, OutHeight;
+
+    if (T == NULL)
+        return STATUS_NOT_SUPPORTED;
+    return HdmiStart(VpuTree, Vpu, VpuSize, T, FALSE, &OutWidth, &OutHeight);
 }
 
 /*
