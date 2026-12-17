@@ -31,6 +31,9 @@
 #define MSM1_OSD_BLEND1_SIZE 0x39bc
 #define MSM1_OSD1_BLEND_SRC_CTRL 0x1dfd
 #define MSM1_VPP_OUT_H_V_SIZE 0x1da5
+#define MSM1_ENCP_INFO_READ 0x271d
+#define MSM1_VSYNC_PROBE_US 40000UL
+#define MSM1_HPD_POLL_MS 1000
 #define MSM1_OSD_ENABLE (1UL << 21)
 #define MSM1_OSD_BLOCK0_ENABLE 1UL
 #define MSM1_OSD_ENDIAN_LITTLE (1UL << 15)
@@ -67,6 +70,15 @@ typedef struct _MSM1_CONTEXT
     BOOLEAN DisplayPowerOn;
     BOOLEAN SavedStateValid;
     BOOLEAN OwnsOutput;
+    /* the encoder's line counter, once it has been seen to run at the frame rate */
+    volatile LONG VBlankOk;
+    /* hot-plug watcher */
+    PSOFTGPU_DEVICE Device;
+    HANDLE HpdThread;
+    PKTHREAD HpdThreadObject;
+    KEVENT HpdStop;
+    HANDLE DxgkDeviceHandle;
+    DXGKCB_INDICATE_CHILD_STATUS IndicateChildStatus;
 } MSM1_CONTEXT, *PMSM1_CONTEXT;
 
 static const ULONG Msm1SavedOffsets[RTL_NUMBER_OF(((PMSM1_CONTEXT)0)->SavedRegisters)] =
@@ -268,6 +280,89 @@ Msm1ApplyPrimaryLocked(
     return STATUS_SUCCESS;
 }
 
+/*
+ * Hot-plug.  Windows is always told the one output is connected (a box that boots with no monitor still gets its
+ * desktop), so the watcher only reports arrival: when the sink's hot-plug line rises, the EDID is read again,
+ * published, and dxgkrnl is told the child is connected so it asks for the descriptor and rebuilds the topology.
+ * A removal is noted in the log and nothing else; the desktop stays where it is.
+ */
+static VOID
+NTAPI
+Msm1HpdThread(_In_ PVOID Argument)
+{
+    PMSM1_CONTEXT Context = Argument;
+    LARGE_INTEGER Interval;
+    BOOLEAN Last = Msm1HdmiSinkPresent(&Context->Tree);
+
+    Interval.QuadPart = -(LONGLONG)MSM1_HPD_POLL_MS * 10000;
+    while (KeWaitForSingleObject(&Context->HpdStop, Executive, KernelMode, FALSE, &Interval) == STATUS_TIMEOUT)
+    {
+        BOOLEAN Now = Msm1HdmiSinkPresent(&Context->Tree);
+        UCHAR Edid[MSM1_EDID_MAX_SIZE];
+        ULONG Length = 0;
+        DXGK_CHILD_STATUS Child;
+
+        if (Now == Last)
+            continue;
+        Last = Now;
+        if (!Now)
+        {
+            DbgPrintEx(101, 0, "MESONSM1VPU: sink unplugged (HPD low); keeping the desktop\n");
+            continue;
+        }
+
+        DbgPrintEx(101, 0, "MESONSM1VPU: sink plugged (HPD high)\n");
+        RtlZeroMemory(Edid, sizeof(Edid));
+        (VOID)Msm1HdmiReadEdid(&Context->Tree, Edid, &Length);
+        if (Length != 0 && Context->Device != NULL)
+        {
+            RtlCopyMemory(Context->Device->Edid, Edid, Length);
+            Context->Device->EdidLength = Length;
+            DbgPrintEx(101, 0, "MESONSM1VPU: EDID republished, %lu byte(s)\n", Length);
+        }
+        RtlZeroMemory(&Child, sizeof(Child));
+        Child.Type = StatusConnection;
+        Child.ChildUid = SOFTGPU_CHILD_UID;
+        Child.HotPlug.Connected = TRUE;
+        if (Context->IndicateChildStatus != NULL)
+            (VOID)Context->IndicateChildStatus(Context->DxgkDeviceHandle, &Child);
+    }
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+static VOID
+Msm1StartHpdWatcher(_Inout_ PMSM1_CONTEXT Context)
+{
+    NTSTATUS Status;
+
+    KeInitializeEvent(&Context->HpdStop, NotificationEvent, FALSE);
+    Status = PsCreateSystemThread(&Context->HpdThread, THREAD_ALL_ACCESS, NULL, NULL, NULL, Msm1HpdThread, Context);
+    if (!NT_SUCCESS(Status))
+    {
+        Context->HpdThread = NULL;
+        return;
+    }
+    if (!NT_SUCCESS(ObReferenceObjectByHandle(Context->HpdThread, SYNCHRONIZE, *PsThreadType, KernelMode,
+                                              (PVOID *)&Context->HpdThreadObject, NULL)))
+        Context->HpdThreadObject = NULL;
+}
+
+static VOID
+Msm1StopHpdWatcher(_Inout_ PMSM1_CONTEXT Context)
+{
+    if (Context->HpdThread == NULL)
+        return;
+    KeSetEvent(&Context->HpdStop, IO_NO_INCREMENT, FALSE);
+    if (Context->HpdThreadObject != NULL)
+    {
+        KeWaitForSingleObject(Context->HpdThreadObject, Executive, KernelMode, FALSE, NULL);
+        ObDereferenceObject(Context->HpdThreadObject);
+    }
+    ZwClose(Context->HpdThread);
+    Context->HpdThread = NULL;
+    Context->HpdThreadObject = NULL;
+}
+
 static VOID
 Msm1ReleaseContext(
     _Inout_ PMSM1_CONTEXT Context,
@@ -275,6 +370,7 @@ Msm1ReleaseContext(
 {
     KIRQL OldIrql;
 
+    Msm1StopHpdWatcher(Context);
     if (Restore && Context->Vpu != NULL && Context->Canvas != NULL)
     {
         KeAcquireSpinLock(&Context->Lock, &OldIrql);
@@ -553,6 +649,10 @@ SoftGpuPlatformQueryStart(
     DbgPrintEx(101, 0, "MESONSM1VPU: scanout %lux%lu pitch %lu at 0x%llx\n",
                Width, Height, Pitch, (ULONGLONG)Context->Primary.QuadPart);
     Device->PlatformContext = Context;
+    Context->Device = Device;
+    Context->DxgkDeviceHandle = DxgkInterface->DeviceHandle;
+    Context->IndicateChildStatus = DxgkInterface->DxgkCbIndicateChildStatus;
+    Msm1StartHpdWatcher(Context);
     return STATUS_SUCCESS;
 
 Failure:
@@ -670,19 +770,82 @@ SoftGpuPlatformFillNodeMetadata(
     RtlCopyMemory(GetNodeMetadata->FriendlyName, FriendlyName, sizeof(FriendlyName));
 }
 
+/*
+ * Vertical blank from the encoder's line counter.  ENCP_INFO_READ keeps the current line in its upper half; that is
+ * checked here, not assumed: the counter has to wrap twice at a 60 Hz frame period before the driver reports a
+ * vertical blank.  A counter that does not run (or runs at another rate) leaves the timer-driven vsync in charge.
+ */
+static ULONG
+Msm1EncoderLine(_In_ PMSM1_CONTEXT Context)
+{
+    return (Msm1Read(Context, MSM1_ENCP_INFO_READ) >> 16) & 0x1fff;
+}
+
+/* Waits for the line counter to wrap.  Returns the time it took in microseconds, or 0 on timeout. */
+static ULONG
+Msm1WaitLineWrap(_In_ PMSM1_CONTEXT Context, _In_ ULONG TimeoutUs)
+{
+    ULONG Previous = Msm1EncoderLine(Context), Waited;
+
+    for (Waited = 0; Waited < TimeoutUs; Waited += 20)
+    {
+        ULONG Line = Msm1EncoderLine(Context);
+
+        if (Line < Previous)
+            return Waited != 0 ? Waited : 1;
+        Previous = Line;
+        KeStallExecutionProcessor(20);
+    }
+    return 0;
+}
+
 VOID
 SoftGpuPlatformInitializeTiming(
     _Inout_ PSOFTGPU_DEVICE Device)
 {
-    if (Device != NULL)
-        InterlockedExchange(&Device->ScanoutVBlankAvailable, 0);
+    PMSM1_CONTEXT Context;
+    LARGE_INTEGER Start, End, Frequency;
+    ULONGLONG PeriodUs;
+
+    if (Device == NULL)
+        return;
+    InterlockedExchange(&Device->ScanoutVBlankAvailable, 0);
+    Context = Device->PlatformContext;
+    if (Context == NULL || Context->Vpu == NULL)
+        return;
+    if (Msm1WaitLineWrap(Context, MSM1_VSYNC_PROBE_US) == 0)
+    {
+        DbgPrintEx(101, 0, "MESONSM1VPU: encoder line counter does not run; vertical blank stays on the timer\n");
+        return;
+    }
+    Start = KeQueryPerformanceCounter(&Frequency);
+    if (Msm1WaitLineWrap(Context, MSM1_VSYNC_PROBE_US) == 0)
+    {
+        DbgPrintEx(101, 0, "MESONSM1VPU: encoder line counter stopped; vertical blank stays on the timer\n");
+        return;
+    }
+    End = KeQueryPerformanceCounter(NULL);
+    PeriodUs = (ULONGLONG)(End.QuadPart - Start.QuadPart) * 1000000ULL / (ULONGLONG)Frequency.QuadPart;
+    DbgPrintEx(101, 0, "MESONSM1VPU: vertical blank every %I64u us\n", PeriodUs);
+    if (PeriodUs >= 15000 && PeriodUs <= 18500)
+    {
+        InterlockedExchange(&Context->VBlankOk, 1);
+        InterlockedExchange(&Device->ScanoutVBlankAvailable, 1);
+    }
 }
 
 BOOLEAN
 SoftGpuPlatformWaitForVerticalBlank(
     _Inout_ PSOFTGPU_DEVICE Device)
 {
-    UNREFERENCED_PARAMETER(Device);
+    PMSM1_CONTEXT Context;
+
+    if (Device == NULL || InterlockedCompareExchange(&Device->ScanoutVBlankAvailable, 0, 0) == 0)
+        return FALSE;
+    Context = Device->PlatformContext;
+    if (Context != NULL && Msm1WaitLineWrap(Context, MSM1_VSYNC_PROBE_US) != 0)
+        return TRUE;
+    InterlockedExchange(&Device->ScanoutVBlankAvailable, 0);
     return FALSE;
 }
 
@@ -691,9 +854,28 @@ SoftGpuPlatformQueryScanLine(
     _In_ PSOFTGPU_DEVICE Device,
     _Inout_ PDXGKARG_GETSCANLINE GetScanLine)
 {
+    PMSM1_CONTEXT Context;
+    ULONG First, Total, Line;
+
     if (Device == NULL || GetScanLine == NULL || GetScanLine->VidPnTargetId != 0)
         return STATUS_INVALID_PARAMETER;
-    return STATUS_NOT_SUPPORTED;
+    Context = Device->PlatformContext;
+    if (Context == NULL || InterlockedCompareExchange(&Context->VBlankOk, 0, 0) == 0 ||
+        !Msm1HdmiVerticalWindow(Context->Width, Context->Height, &First, &Total))
+        return STATUS_NOT_SUPPORTED;
+
+    Line = Msm1EncoderLine(Context);
+    if (Line >= First && Line < First + Context->Height)
+    {
+        GetScanLine->InVerticalBlank = FALSE;
+        GetScanLine->ScanLine = Line - First;
+    }
+    else
+    {
+        GetScanLine->InVerticalBlank = TRUE;
+        GetScanLine->ScanLine = 0;
+    }
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS
