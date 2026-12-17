@@ -2684,6 +2684,8 @@ SoftGpuDdiCreateAllocation(
         if (pInfo->PrivateDriverDataSize != 0 &&
             pInfo->pPrivateDriverData == NULL)
         {
+            DPRINT1("SOFTGPU: CreateAllocation: alloc[%lu] rejected: private data size %u without a buffer\n",
+                    i, (unsigned)pInfo->PrivateDriverDataSize);
             Status = STATUS_INVALID_PARAMETER;
             goto Rollback;
         }
@@ -2728,6 +2730,10 @@ SoftGpuDdiCreateAllocation(
                 SwData.Width == 0 || SwData.Height == 0 || SwData.Depth == 0 ||
                 SwData.ArraySize == 0 || SwData.MipLevels == 0 || SwData.SampleCount == 0)
             {
+                DPRINT1("SOFTGPU: CreateAllocation: alloc[%lu] rejected SWD3D data: version %lu bytes %lu %lux%lux%lu array %lu mips %lu samples %lu format %lu\n",
+                        i, (ULONG)SwData.Version, (ULONG)SwData.ByteSize, (ULONG)SwData.Width, (ULONG)SwData.Height,
+                        (ULONG)SwData.Depth, (ULONG)SwData.ArraySize, (ULONG)SwData.MipLevels, (ULONG)SwData.SampleCount,
+                        (ULONG)SwData.Format);
                 Status = STATUS_INVALID_PARAMETER;
                 goto Rollback;
             }
@@ -2771,6 +2777,15 @@ SoftGpuDdiCreateAllocation(
                          &PrivateData,
                          &RequiredSize))
                 {
+                    SOFTGPU_ALLOCATION_PRIVATE_DATA RawCopy = {0};
+                    const SOFTGPU_ALLOCATION_PRIVATE_DATA *Raw = &RawCopy;
+
+                    RtlCopyMemory(&RawCopy, pInfo->pPrivateDriverData,
+                                  min((SIZE_T)pInfo->PrivateDriverDataSize, sizeof(RawCopy)));
+                    DPRINT1("SOFTGPU: CreateAllocation: alloc[%lu] rejected private data: size %u version %lu format %lu bpp %lu %lux%lu storage %lu pitch %lu planes %lu\n",
+                            i, (unsigned)pInfo->PrivateDriverDataSize, (ULONG)Raw->Version, (ULONG)Raw->Format,
+                            (ULONG)Raw->BitsPerPixel, (ULONG)Raw->Width, (ULONG)Raw->Height,
+                            (ULONG)Raw->StorageHeight, (ULONG)Raw->Pitch, (ULONG)Raw->PlaneCount);
                     Status = STATUS_INVALID_PARAMETER;
                     goto Rollback;
                 }
