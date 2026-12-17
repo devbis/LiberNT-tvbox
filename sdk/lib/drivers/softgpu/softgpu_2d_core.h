@@ -177,8 +177,11 @@ SoftGpuAllocationPrivateDataSize(
         }
     }
 
+    /* The RGBA byte orders are plain 32-bit linear surfaces too: the Mali D3D10/11 UMD renders into them */
     if (PrivateData->Format == D3DDDIFMT_X8R8G8B8 ||
-        PrivateData->Format == D3DDDIFMT_A8R8G8B8)
+        PrivateData->Format == D3DDDIFMT_A8R8G8B8 ||
+        PrivateData->Format == D3DDDIFMT_X8B8G8R8 ||
+        PrivateData->Format == D3DDDIFMT_A8B8G8R8)
     {
         if (PrivateData->BitsPerPixel != SOFTGPU_DISPLAY_BITS_PER_PIXEL ||
             PrivateData->Width > SOFTGPU_MAX_DISPLAY_WIDTH ||
