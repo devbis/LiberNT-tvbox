@@ -44,7 +44,7 @@ jobs:
       run: |
         sudo grep -rlE 'packages\.microsoft\.com' /etc/apt/sources.list /etc/apt/sources.list.d 2>/dev/null | xargs -r sudo rm -f
         for attempt in 1 2 3 4; do
-          if sudo apt-get update && sudo apt-get install -y cmake ninja-build flex bison ccache wget xz-utils tar zip python3-mako python3-yaml python3-packaging glslang-tools msitools; then
+          if sudo apt-get update && sudo apt-get install -y cmake ninja-build flex bison ccache wget xz-utils tar zip python3-mako python3-yaml python3-packaging glslang-tools msitools ntfs-3g; then
             break
           fi
           if [ "$attempt" -eq 4 ]; then
@@ -115,6 +115,8 @@ jobs:
       run: |
         . "$HOME/.local/opt/rosbe/rosbe-env.sh"
         BLOBS="$GITHUB_WORKSPACE/tools/tvbox/boards/rk3318/blobs"
+        WIFI="$GITHUB_WORKSPACE/drivers/network/dd/cyw43455/fw"
+        X3="$GITHUB_WORKSPACE/tools/tvbox/boards/s905x3/blobs"
         FLAGS="--clang"
         [ "$BUILD_TYPE" = "release" ] && FLAGS="$FLAGS --release"
         ./configure.sh $FLAGS -a arm64 \
@@ -122,6 +124,10 @@ jobs:
           -DH96_MAX_V11_SYSTEM_ONLY=ON \
           -DMESA_GALLIUM_FROM_SOURCE=ON \
           -DBRCM4334_NVRAM="$BLOBS/nvram_4334.txt" \
+          -DBRCM4339_FIRMWARE="$WIFI/brcmfmac4339-sdio.bin" \
+          -DBRCM4339_LICENSE="$WIFI/LICENCE.broadcom_bcm43xx" \
+          -DBRCM4339_NVRAM="$X3/nvram_4339.txt" \
+          -DBRCM_BT_FIRMWARE_DIR="$GITHUB_WORKSPACE/drivers/bluetooth/brcmbtuart/fw" \
           -DPREINSTALL_IMAGE_SIZE_MB=2048 \
           -DENABLE_CCACHE=1
         ENV_NAME=Clang
@@ -143,6 +149,20 @@ jobs:
       run: |
         . "$HOME/.local/opt/rosbe/rosbe-env.sh"
         ninja -C ${{steps.configure.outputs.outdir}} tvbox-system
+
+    - name: Verify X3 radio files in the shared NTFS partition
+      shell: bash
+      run: |
+        image="${{steps.configure.outputs.outdir}}/tvbox-system/system.ntfs"
+        x3=tools/tvbox/boards/s905x3/blobs
+        verify_radio_file() {
+          test -s "$1"
+          ntfscat "$image" "/Windows/system32/drivers/brcm/$2" | cmp - "$1"
+        }
+        verify_radio_file drivers/network/dd/cyw43455/fw/brcmfmac4339-sdio.bin brcmfmac4339-sdio.bin
+        verify_radio_file "$x3/nvram_4339.txt" brcmfmac4339-sdio.txt
+        verify_radio_file drivers/bluetooth/brcmbtuart/fw/BCM4335C0.hcd BCM4335C0.hcd
+        verify_radio_file drivers/network/dd/cyw43455/fw/LICENCE.broadcom_bcm43xx LICENCE.broadcom_bcm43xx
 
     - name: Print ccache statistics
       if: ${{ always() && steps.ccache_restore.outcome == 'success' }}
