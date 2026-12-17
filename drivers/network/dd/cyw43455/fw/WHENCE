@@ -8,9 +8,11 @@ File: brcmfmac4334-sdio.bin
   terms in LICENCE.broadcom_bcm43xx (this directory).
 
 File: brcmfmac4339-sdio.bin
-  Broadcom BCM4339 SDIO firmware from the Vontar X3 Armbian installation.
-  See LICENCE.broadcom_bcm43xx in this directory. The SM1 board calibration
-  is in tools/tvbox/boards/s905x3/blobs/nvram_4339.txt.
+  Broadcom BCM4339 SDIO firmware (6.37.34.10, fw_bcm4339a0_ag.bin) from the
+  Vontar X3 Android image (/vendor/etc/wifi/6335). See LICENCE.broadcom_bcm43xx
+  in this directory. The board calibration is the Android nvram_ap6335.txt, in
+  tools/tvbox/boards/s905x3/blobs/nvram_4339.txt (its fixed MAC address removed,
+  ccode XS as Android's config.txt sets it).
 
 File: brcmfmac43430-sdio.bin
 File: brcmfmac43430-sdio.clm_blob
