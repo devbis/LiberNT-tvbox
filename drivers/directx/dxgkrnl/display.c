@@ -2717,6 +2717,9 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
     BOOLEAN InheritedTimingPinned = FALSE;
     BOOLEAN VidPnAccepted = TRUE;
     BOOLEAN FullMiniportNegotiatesModes;
+    /* The pivot came from the monitor or POST size, not from the driver; see the retry at step 3b */
+    BOOLEAN PivotFromHost = FALSE;
+    BOOLEAN IgnoreHostPivot = FALSE;
 
     PAGED_CODE();
 
@@ -2853,6 +2856,7 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
         /* Recheck support after cofunctional modality has updated the modes. */
     }
 
+RetryWithoutHostPivot:
     /*
      * Step 2: Call EnumVidPnCofuncModality.
      * This lets the miniport prune the mode sets to only modes it supports,
@@ -2929,7 +2933,13 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
                  * enumerate makes it refuse the VidPN (the Vontar X3 powers up HDMI at
                  * 1080p while the loader had lit 720x576).  Ask it without a pivot.
                  */
-                if ((MonitorWidth == 0 || MonitorHeight == 0) && !Adapter->FirmwareTimingValid &&
+                if (IgnoreHostPivot)
+                {
+                    /* The driver refused the size the host proposed: let it enumerate its own */
+                    MonitorWidth = MonitorHeight = 0;
+                    PostWidth = PostHeight = 0;
+                }
+                else if ((MonitorWidth == 0 || MonitorHeight == 0) && !Adapter->FirmwareTimingValid &&
                     PostWidth != 0 && PostHeight != 0)
                 {
                     DXGKRNL_WARN("DxgkpCommitVidPnToMiniport: no monitor timing and the driver "
@@ -2948,6 +2958,7 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
                     TransformationsPinned &&
                     DxgkVidPnEnsurePinnedSourceMode(VidPn, ActiveSourceId,
                                                     DesktopWidth, DesktopHeight);
+                PivotFromHost = SourcePinned;
             }
 
             DXGKRNL_TRACE("DxgkpCommitVidPnToMiniport: clearing %Iu synthetic target "
@@ -3570,6 +3581,22 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
         Status = DxgkpAskMiniportIsVidPnSupported(Adapter, VidPn, &VidPnAccepted);
         if (!NT_SUCCESS(Status))
             goto Cleanup;
+        if (!VidPnAccepted && PivotFromHost && !IgnoreHostPivot &&
+            VidPn->SourceModeSets[ActiveSourceId] != NULL)
+        {
+            /*
+             * The driver cannot scan out the size the monitor (or POST) put forward -- a 4K panel behind a
+             * 1080p-only output, say.  The pivot was the host's guess, not the driver's offer: unpin the source
+             * and enumerate again with no pivot, so the desktop ends up in a mode the driver actually has.
+             */
+            DXGKRNL_WARN("DxgkpCommitVidPnToMiniport: the driver refused the host's pivot; "
+                         "enumerating its own modes without one\n");
+            VidPn->SourceModeSets[ActiveSourceId]->PinnedModeId = (UINT)-1;
+            IgnoreHostPivot = TRUE;
+            PivotFromHost = FALSE;
+            VidPnAccepted = TRUE;
+            goto RetryWithoutHostPivot;
+        }
         if (!VidPnAccepted)
         {
             Status = DXGKP_TOPOLOGY_REJECTED();
