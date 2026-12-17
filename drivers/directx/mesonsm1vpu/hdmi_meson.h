@@ -42,3 +42,9 @@ Msm1HdmiReadEdid(
     _In_ PFDT_DRIVER_TREE VpuTree,
     _Out_writes_bytes_(MSM1_EDID_MAX_SIZE) PUCHAR Edid,
     _Out_ PULONG Length);
+
+BOOLEAN
+Msm1HdmiSinkPresent(_In_ PFDT_DRIVER_TREE VpuTree);
+
+BOOLEAN
+Msm1HdmiVerticalWindow(_In_ ULONG Width, _In_ ULONG Height, _Out_ PULONG FirstLine, _Out_ PULONG TotalLines);
