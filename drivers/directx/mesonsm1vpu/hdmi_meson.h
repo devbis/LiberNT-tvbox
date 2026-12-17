@@ -14,3 +14,12 @@ Msm1HdmiColdStart(
     _In_ ULONG VpuSize,
     _Out_ PULONG Width,
     _Out_ PULONG Height);
+
+/* Base block plus up to three extension blocks. */
+#define MSM1_EDID_MAX_SIZE (4UL * 128UL)
+
+NTSTATUS
+Msm1HdmiReadEdid(
+    _In_ PFDT_DRIVER_TREE VpuTree,
+    _Out_writes_bytes_(MSM1_EDID_MAX_SIZE) PUCHAR Edid,
+    _Out_ PULONG Length);

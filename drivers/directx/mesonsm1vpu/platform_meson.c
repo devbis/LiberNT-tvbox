@@ -418,6 +418,20 @@ SoftGpuPlatformQueryStart(
     {
         DbgPrintEx(101, 0, "MESONSM1VPU: HDMI cold start failed 0x%08lx, keeping the loader output\n", Status);
     }
+    {
+        /* The cold start returns early when the loader already drives HDMI, so the sink is read on its own */
+        NTSTATUS EdidStatus = Msm1HdmiReadEdid(&Context->Tree, Config->Edid, &Config->EdidLength);
+
+        if (!NT_SUCCESS(EdidStatus))
+        {
+            Config->EdidLength = 0;
+            DbgPrintEx(101, 0, "MESONSM1VPU: EDID unavailable 0x%08lx\n", EdidStatus);
+        }
+        else if (Config->EdidLength != 0)
+        {
+            DbgPrintEx(101, 0, "MESONSM1VPU: EDID published to dxgkrnl, %lu byte(s)\n", Config->EdidLength);
+        }
+    }
     OutputSize = Msm1Read(Context, MSM1_VPP_OUT_H_V_SIZE);
     Width = (OutputSize >> 16) & 0xffff;
     Height = OutputSize & 0xffff;
@@ -644,9 +658,7 @@ SoftGpuPlatformQueryDescriptor(
     _In_ PSOFTGPU_DEVICE Device,
     _Inout_ PDXGK_DEVICE_DESCRIPTOR DeviceDescriptor)
 {
-    if (Device == NULL || DeviceDescriptor == NULL)
-        return STATUS_INVALID_PARAMETER;
-    return STATUS_MONITOR_NO_DESCRIPTOR;
+    return SoftGpuQueryEdidDescriptor(Device, DeviceDescriptor);
 }
 
 MEMORY_CACHING_TYPE

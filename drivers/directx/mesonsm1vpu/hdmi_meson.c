@@ -820,12 +820,16 @@ HdmiEdidParse(_In_reads_bytes_(Blocks * EDID_BLOCK_SIZE) const UCHAR *Edid, _In_
  * video state, and any failure just means "unknown sink".
  */
 static VOID
-HdmiProbeEdid(_In_ PHDMI_ENV Env)
+HdmiProbeEdid(
+    _In_ PHDMI_ENV Env,
+    _Out_writes_bytes_(EDID_MAX_BLOCKS * EDID_BLOCK_SIZE) PUCHAR Out,
+    _Out_ PULONG OutLength)
 {
     UCHAR Edid[EDID_MAX_BLOCKS * EDID_BLOCK_SIZE];
     HDMI_EDID_INFO Info;
-    ULONG Blocks = 1, Block, Index;
+    ULONG Blocks = 1, Block, Index, Good;
 
+    *OutLength = 0;
     RtlZeroMemory(Edid, sizeof(Edid));
     HdmiI2cInit(Env);
     DwWrite(Env, DW_I2CM_SLAVE, EDID_DDC_ADDRESS);
@@ -852,6 +856,14 @@ HdmiProbeEdid(_In_ PHDMI_ENV Env)
         DbgPrintEx(101, 0, "MESONSM1VPU: EDID invalid\n");
         return;
     }
+
+    /* Publish the blocks that check out, in order: the base block, then the extensions up to the first bad one. */
+    for (Good = 0; Good < Blocks && HdmiEdidBlockValid(Edid + Good * EDID_BLOCK_SIZE); ++Good)
+        NOTHING;
+    if (Good < Blocks)
+        DbgPrintEx(101, 0, "MESONSM1VPU: EDID block %lu has a bad checksum; publishing %lu block(s)\n", Good, Good);
+    RtlCopyMemory(Out, Edid, Good * EDID_BLOCK_SIZE);
+    *OutLength = Good * EDID_BLOCK_SIZE;
     DbgPrintEx(101, 0, "MESONSM1VPU: EDID %lu block(s), preferred %lux%lu@%luHz, %s sink, 1080p60 %s\n",
                Info.Blocks, Info.PreferredWidth, Info.PreferredHeight, Info.PreferredHz,
                Info.HdmiSink ? "HDMI" : "DVI/unknown",
@@ -1055,9 +1067,6 @@ Msm1HdmiColdStart(
         goto Done;
     }
 
-    if (TopRead(&Env, TOP_STAT0))
-        HdmiProbeEdid(&Env);
-
     HdmiVideoClocks(&Env);
     Status = HdmiPllStart(&Env);
     if (!NT_SUCCESS(Status))
@@ -1078,6 +1087,43 @@ Msm1HdmiColdStart(
     *Height = MODE_HEIGHT;
     DbgPrintEx(101, 0, "MESONSM1VPU: HDMI started at %dx%d\n", MODE_WIDTH, MODE_HEIGHT);
     Status = STATUS_SUCCESS;
+
+Done:
+    HdmiReleaseEnv(&Env);
+    return Status;
+}
+
+/*
+ * The sink's EDID, whichever way the output was brought up.  When the loader already drives HDMI the cold start
+ * returns before it touches the transmitter, so the EDID is read here on a mapping of its own.  Read-only: the
+ * DDC master is the only block that is reset.  A missing or unreadable sink is not an error, just no descriptor.
+ */
+NTSTATUS
+Msm1HdmiReadEdid(
+    _In_ PFDT_DRIVER_TREE VpuTree,
+    _Out_writes_bytes_(MSM1_EDID_MAX_SIZE) PUCHAR Edid,
+    _Out_ PULONG Length)
+{
+    HDMI_ENV Env;
+    NTSTATUS Status;
+
+    *Length = 0;
+    if (VpuTree == NULL || Edid == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    RtlZeroMemory(&Env, sizeof(Env));
+    Env.VpuTree = VpuTree;
+    Status = HdmiMapBlock(&Env.TxTree, &Env.TxOpen, &Env.Tx, &Env.TxSize,
+                          "amlogic,meson-g12a-dw-hdmi", HDMI_TX_PHYS, HDMI_TX_MIN_SIZE);
+    if (!NT_SUCCESS(Status))
+        goto Done;
+
+    if (!TopRead(&Env, TOP_STAT0))
+    {
+        DbgPrintEx(101, 0, "MESONSM1VPU: no sink (HPD low), no EDID\n");
+        goto Done;
+    }
+    HdmiProbeEdid(&Env, Edid, Length);
 
 Done:
     HdmiReleaseEnv(&Env);
