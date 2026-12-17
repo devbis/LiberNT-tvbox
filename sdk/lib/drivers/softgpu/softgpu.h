@@ -436,6 +436,10 @@ typedef struct _SOFTGPU_PLATFORM_CONFIG
     UCHAR               Edid[SOFTGPU_EDID_STORE_SIZE];
     ULONG               EdidLength;
     BOOLEAN             RenderOnly;
+    /* What the display properties dialog and dxdiag show; NULL leaves the value unset */
+    PCWSTR              ChipType;
+    PCWSTR              DacType;
+    PCWSTR              BiosString;
 } SOFTGPU_PLATFORM_CONFIG, *PSOFTGPU_PLATFORM_CONFIG;
 
 /*

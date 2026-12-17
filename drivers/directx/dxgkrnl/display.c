@@ -6903,6 +6903,48 @@ DxgkpDisplayPublishVideoKey(
     return Status;
 }
 
+/*
+ * dxdiag and the display properties read the adapter description values from the display device key, not from the
+ * adapter's driver key where the miniport keeps them.  Carry over what the miniport published, and describe the
+ * adapter with the device description for AdapterString.  The type stays whatever the miniport wrote (REG_BINARY).
+ */
+static VOID
+DxgkpPublishHardwareInformation(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ HANDLE DeviceKey,
+    _In_ PCWSTR AdapterString)
+{
+    static const PCWSTR Names[] =
+    {
+        L"HardwareInformation.ChipType", L"HardwareInformation.DacType",
+        L"HardwareInformation.BiosString", L"HardwareInformation.MemorySize",
+    };
+    UCHAR Buffer[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + 256 * sizeof(WCHAR)];
+    PKEY_VALUE_PARTIAL_INFORMATION Info = (PKEY_VALUE_PARTIAL_INFORMATION)Buffer;
+    UNICODE_STRING Name;
+    HANDLE DriverKey;
+    ULONG Index, Length;
+
+    PAGED_CODE();
+    if (AdapterString != NULL)
+    {
+        RtlInitUnicodeString(&Name, L"HardwareInformation.AdapterString");
+        (VOID)ZwSetValueKey(DeviceKey, &Name, 0, REG_BINARY, (PVOID)AdapterString,
+                            (ULONG)((wcslen(AdapterString) + 1) * sizeof(WCHAR)));
+    }
+    if (Adapter->PhysicalDeviceObject == NULL ||
+        !NT_SUCCESS(IoOpenDeviceRegistryKey(Adapter->PhysicalDeviceObject, PLUGPLAY_REGKEY_DRIVER, KEY_QUERY_VALUE,
+                                            &DriverKey)))
+        return;
+    for (Index = 0; Index < RTL_NUMBER_OF(Names); ++Index)
+    {
+        RtlInitUnicodeString(&Name, Names[Index]);
+        if (NT_SUCCESS(ZwQueryValueKey(DriverKey, &Name, KeyValuePartialInformation, Info, sizeof(Buffer), &Length)))
+            (VOID)ZwSetValueKey(DeviceKey, &Name, 0, Info->Type, Info->Data, Info->DataLength);
+    }
+    ZwClose(DriverKey);
+}
+
 static NTSTATUS
 DxgkpSourceDisplayPublish(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -6937,6 +6979,7 @@ DxgkpSourceDisplayPublish(
         (VOID)RtlStringCchCopyW(Description, RTL_NUMBER_OF(Description), L"WDDM Display Adapter (dxgkrnl/cdd)");
     }
     (VOID)DxgkpRegWriteString(hDriverKey, L"Device Description", Description);
+    DxgkpPublishHardwareInformation(Adapter, hDriverKey, Description);
     /* A display device that was never attached to the desktop is registered in the detached mode */
     if (Disposition == REG_CREATED_NEW_KEY)
     {
@@ -7457,6 +7500,7 @@ DxgkDisplayRegister(
                 AdapterDescription[0] != UNICODE_NULL)
             {
                 DxgkpRegWriteString(hDriverKey, L"Device Description", AdapterDescription);
+                DxgkpPublishHardwareInformation(Adapter, hDriverKey, AdapterDescription);
             }
             else
             {

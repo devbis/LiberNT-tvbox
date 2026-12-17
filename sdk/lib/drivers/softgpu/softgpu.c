@@ -1025,6 +1025,43 @@ SoftGpuDropUnbackedModes(
     Device->PreferredMode = CurrentMode;
 }
 
+/*
+ * The HardwareInformation values the display properties dialog and dxdiag read.  They live in the adapter's driver
+ * key; dxgkrnl copies them to the display device key when it publishes the display.  Strings are REG_BINARY
+ * (UTF-16 with the terminator) and the memory size a REG_BINARY DWORD, which is what those readers expect.
+ */
+static VOID
+SoftGpuWriteHardwareString(_In_ HANDLE Key, _In_ PCWSTR Name, _In_opt_ PCWSTR Value)
+{
+    UNICODE_STRING ValueName;
+
+    if (Value == NULL)
+        return;
+    RtlInitUnicodeString(&ValueName, Name);
+    (VOID)ZwSetValueKey(Key, &ValueName, 0, REG_BINARY, (PVOID)Value, (ULONG)((wcslen(Value) + 1) * sizeof(WCHAR)));
+}
+
+static VOID
+SoftGpuPublishHardwareInformation(
+    _In_ PSOFTGPU_DEVICE Device,
+    _In_ const SOFTGPU_PLATFORM_CONFIG *Config)
+{
+    UNICODE_STRING ValueName;
+    HANDLE Key;
+    ULONG MemorySize;
+
+    if (Device->PhysicalDeviceObject == NULL ||
+        !NT_SUCCESS(IoOpenDeviceRegistryKey(Device->PhysicalDeviceObject, PLUGPLAY_REGKEY_DRIVER, KEY_SET_VALUE, &Key)))
+        return;
+    SoftGpuWriteHardwareString(Key, L"HardwareInformation.ChipType", Config->ChipType);
+    SoftGpuWriteHardwareString(Key, L"HardwareInformation.DacType", Config->DacType);
+    SoftGpuWriteHardwareString(Key, L"HardwareInformation.BiosString", Config->BiosString);
+    MemorySize = (ULONG)min(Device->FrameBufferSize, (SIZE_T)MAXULONG);
+    RtlInitUnicodeString(&ValueName, L"HardwareInformation.MemorySize");
+    (VOID)ZwSetValueKey(Key, &ValueName, 0, REG_BINARY, &MemorySize, sizeof(MemorySize));
+    ZwClose(Key);
+}
+
 static PACPI_METHOD_ARGUMENT
 SoftGpuAcpiFirstArgument(
     _In_reads_bytes_(OutputSize) PACPI_EVAL_OUTPUT_BUFFER Output,
@@ -1324,6 +1361,7 @@ SoftGpuStartDevice(
             goto CleanupStart;
         }
         SoftGpuDropUnbackedModes(Device);
+        SoftGpuPublishHardwareInformation(Device, &PlatformConfig);
 
         Status = SoftGpuPlatformStartScanout(Device);
         if (Status == STATUS_NOT_SUPPORTED)
