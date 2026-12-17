@@ -19,7 +19,7 @@ H96_MESA_FEED_BRANCH to override the default Mesa feed.
 ## Local build
 
 Configure LiberNT for ARM64 with `LNTCONFIG_PROFILE=profile_tvbox`,
-`H96_MAX_V11_SYSTEM_ONLY=ON`, and `BRCM4334_NVRAM` pointing to `boards/rk3318/blobs/nvram_4334.txt`.
+`TVBOX_SYSTEM_ONLY=ON`, and `BRCM4334_NVRAM` pointing to `boards/rk3318/blobs/nvram_4334.txt`.
 Use the workflow's Mesa feed with `MESA_GALLIUM_FROM_SOURCE=ON` and build `submodules`
 before building `tvbox-system`. The export builds Mesa before collecting the partition's
 files. The output is in the build tree's `tvbox-system/`.

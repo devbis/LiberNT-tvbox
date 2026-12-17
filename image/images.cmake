@@ -611,7 +611,7 @@ endif()
 if(H96_MAX_V11_SUPPORT)
     list(APPEND _liberntimg_mbr_args -gpt)
 endif()
-if(H96_MAX_V11_SUPPORT AND NOT H96_MAX_V11_SYSTEM_ONLY)
+if(H96_MAX_V11_SUPPORT AND NOT TVBOX_SYSTEM_ONLY)
     list(APPEND _liberntimg_leading_args
         -data ${H96_MAX_V11_UBOOT_IMG}
         -start ${H96_MAX_V11_UBOOT_PARTITION_SECTOR}
@@ -641,7 +641,7 @@ if(STARFIVE_JH7110_SUPPORT)
         -add ${STARFIVE_JH7110_UENV} vf2_uEnv.txt)
     list(APPEND _preinstall_partition_deps ${STARFIVE_JH7110_DTB} ${STARFIVE_JH7110_UENV})
 endif()
-if(VONTAR_X3_SUPPORT AND NOT H96_MAX_V11_SYSTEM_ONLY)
+if(VONTAR_X3_SUPPORT AND NOT TVBOX_SYSTEM_ONLY)
     list(APPEND _preinstall_boot_partition_files
         -add ${VONTAR_X3_BOOT_SCRIPT} boot.scr
         -add ${VONTAR_X3_BOOT_SCRIPT_SOURCE} boot.cmd
@@ -673,7 +673,7 @@ if(VONTAR_X4_SUPPORT)
         list(APPEND _preinstall_partition_deps ${VONTAR_X4_UBOOT_EXT})
     endif()
 endif()
-if(H96_MAX_V11_SUPPORT AND NOT H96_MAX_V11_SYSTEM_ONLY)
+if(H96_MAX_V11_SUPPORT AND NOT TVBOX_SYSTEM_ONLY)
     list(APPEND _preinstall_boot_partition_files
         -mkdir extlinux
         -add ${H96_MAX_V11_EXTLINUX_CONF} extlinux/extlinux.conf
@@ -909,7 +909,7 @@ add_custom_command(
 add_custom_target(liberntimg DEPENDS ${_preinstall_image_file} ${_liberntimg_fresh_check})
 add_dependencies(liberntimg preinstall_partition)
 
-if(H96_MAX_V11_SUPPORT AND H96_MAX_V11_SYSTEM_ONLY)
+if(H96_MAX_V11_SUPPORT AND TVBOX_SYSTEM_ONLY)
     if(NOT BOOTLOADER_UEFI OR NOT ARCH STREQUAL "arm64")
         message(FATAL_ERROR "The TV box system export requires ARM64 UEFI")
     endif()
