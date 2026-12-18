@@ -914,7 +914,7 @@ if(H96_MAX_V11_SUPPORT AND TVBOX_SYSTEM_ONLY)
         message(FATAL_ERROR "The TV box system export requires ARM64 UEFI")
     endif()
     if(MESA_GALLIUM_FROM_SOURCE)
-        add_dependencies(preinstall_system_files mesa_gallium)
+        add_dependencies(preinstall_files mesa_gallium)
     endif()
     set(_tvbox_system_dir ${REACTOS_BINARY_DIR}/tvbox-system)
     add_custom_target(tvbox-system
