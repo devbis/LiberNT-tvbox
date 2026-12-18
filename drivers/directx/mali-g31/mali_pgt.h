@@ -32,6 +32,10 @@ VOID
 MaliPgtDestroy(
     _Inout_ PMALI_PGT Pgt);
 
+VOID
+MaliPgtSync(
+    _In_ const MALI_PGT *Pgt);
+
 NTSTATUS
 MaliPgtReset(
     _Inout_ PMALI_PGT Pgt);

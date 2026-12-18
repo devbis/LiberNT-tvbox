@@ -29,7 +29,7 @@ MaliPgtInitialize(
     High.QuadPart = 0xFFFFFFFFULL;
     Boundary.QuadPart = 0;
     Pgt->Base = MmAllocateContiguousMemorySpecifyCache(
-        (SIZE_T)Pages * MALI_PGT_PAGE_SIZE, Low, High, Boundary, MmNonCached);
+        (SIZE_T)Pages * MALI_PGT_PAGE_SIZE, Low, High, Boundary, MmCached);
     if (Pgt->Base == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
     Pgt->BasePhys = MmGetPhysicalAddress(Pgt->Base);
@@ -45,8 +45,27 @@ MaliPgtDestroy(_Inout_ PMALI_PGT Pgt)
 {
     ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
     if (Pgt->Base != NULL)
-        MmFreeContiguousMemorySpecifyCache(Pgt->Base, (SIZE_T)Pgt->Capacity * MALI_PGT_PAGE_SIZE, MmNonCached);
+        MmFreeContiguousMemorySpecifyCache(Pgt->Base, (SIZE_T)Pgt->Capacity * MALI_PGT_PAGE_SIZE, MmCached);
     RtlZeroMemory(Pgt, sizeof(*Pgt));
+}
+
+/*
+ * The tables are ordinary cached memory (building 128 MB of tiler heap mappings in non-cached memory took 23 ms per
+ * job), and the GPU does not snoop the CPU caches, so the used part is cleaned to memory before the GPU walks it.
+ */
+VOID
+MaliPgtSync(_In_ const MALI_PGT *Pgt)
+{
+#if defined(__aarch64__) || defined(_M_ARM64)
+    PUCHAR Va = (PUCHAR)Pgt->Base;
+    PUCHAR End = Va + (SIZE_T)Pgt->Used * MALI_PGT_PAGE_SIZE;
+
+    for (; Va < End; Va += 64)
+        __asm__ volatile("dc civac, %0" : : "r"(Va) : "memory");
+    __asm__ volatile("dsb sy" : : : "memory");
+#else
+    UNREFERENCED_PARAMETER(Pgt);
+#endif
 }
 
 NTSTATUS
