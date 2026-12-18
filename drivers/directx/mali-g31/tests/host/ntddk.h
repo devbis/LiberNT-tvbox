@@ -40,7 +40,7 @@ typedef union _PHYSICAL_ADDRESS { int64_t QuadPart; } PHYSICAL_ADDRESS;
 #define STATUS_DEVICE_NOT_READY         ((NTSTATUS)0xC00000A3)
 #define STATUS_INVALID_DEVICE_STATE     ((NTSTATUS)0xC0000184)
 
-typedef enum { MmNonCached } MEMORY_CACHING_TYPE;
+typedef enum { MmNonCached, MmCached } MEMORY_CACHING_TYPE;
 
 #define RtlZeroMemory(p, n) memset((p), 0, (n))
 #define KeMemoryBarrier() __sync_synchronize()
