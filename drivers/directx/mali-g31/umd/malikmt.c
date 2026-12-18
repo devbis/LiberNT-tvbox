@@ -425,7 +425,13 @@ MaliKmtFillPrivate(
         Private->BitsPerPixel = Surface->BitsPerPixel;
         Private->Pitch = Surface->Pitch;
         Private->Format = (D3DDDIFORMAT)Surface->D3dFormat;
+        /*
+         * The miniport sizes the allocation as Pitch * StorageHeight.  Mesa lays a tiled surface out in more bytes than
+         * Pitch * Height (rows are padded to whole tiles) and clears the whole of it, so the storage has to cover Size.
+         */
         Private->StorageHeight = Surface->Height;
+        if (Size > (uint64_t)Surface->Pitch * Surface->Height)
+            Private->StorageHeight = (uint32_t)(((uint64_t)Size + Surface->Pitch - 1) / Surface->Pitch);
         Private->PlanePitches[0] = Surface->Pitch;
         return;
     }

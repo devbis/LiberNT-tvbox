@@ -198,9 +198,13 @@ SoftGpuAllocationPrivateDataSize(
         {
             return FALSE;
         }
-        if (PrivateData->StorageHeight != PrivateData->Height)
+        /*
+         * The storage may be taller than the picture: the hardware UMD lays a surface out in whole tiles and
+         * clears or renders into all of it, so the allocation must cover Pitch * StorageHeight.
+         */
+        if (PrivateData->StorageHeight < PrivateData->Height)
             return FALSE;
-        Size = (ULONGLONG)PrivateData->Pitch * PrivateData->Height;
+        Size = (ULONGLONG)PrivateData->Pitch * PrivateData->StorageHeight;
         if (Size == 0 ||
             Size > (ULONGLONG)SOFTGPU_MAX_SURFACE_SIZE)
         {
