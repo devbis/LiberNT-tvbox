@@ -71,10 +71,17 @@ endforeach()
 # The source-built ICD is an external-project output, not a MODULE target.
 if(TARGET mesa_gallium)
     set(_arm64ec_mesa_file "${ARM64EC_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-icd/mesa_gallium.dll")
-    set(_arm64ec_softgpud3d_file "${ARM64EC_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-d3d/softgpud3d.dll")
-    set(_arm64ec_softgpud3d12_file "${ARM64EC_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-d3d/softgpud3d12.dll")
     list(APPEND ARM64EC_RUNTIME_BUILD_MODULES mesa_gallium)
-    list(APPEND ARM64EC_RUNTIME_VALIDATION_FILES "${_arm64ec_mesa_file}" "${_arm64ec_softgpud3d_file}" "${_arm64ec_softgpud3d12_file}")
+    list(APPEND ARM64EC_RUNTIME_VALIDATION_FILES "${_arm64ec_mesa_file}")
+
+    # The nested ARM64EC Mesa build includes the LLVMpipe Direct3D adapters
+    # only when the parent builds LLVMpipe from source. A source-built Mesa
+    # ICD alone (for example Panfrost + Softpipe) does not produce these DLLs.
+    if(MESA_LLVMPIPE_FROM_SOURCE)
+        set(_arm64ec_softgpud3d_file "${ARM64EC_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-d3d/softgpud3d.dll")
+        set(_arm64ec_softgpud3d12_file "${ARM64EC_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-d3d/softgpud3d12.dll")
+        list(APPEND ARM64EC_RUNTIME_VALIDATION_FILES "${_arm64ec_softgpud3d_file}" "${_arm64ec_softgpud3d12_file}")
+    endif()
 endif()
 
 get_filename_component(_fex_toolchain "${CMAKE_TOOLCHAIN_FILE}" ABSOLUTE BASE_DIR "${REACTOS_SOURCE_DIR}")
@@ -260,7 +267,7 @@ if(TARGET mesa_gallium)
     add_dependencies(mesa_gallium arm64x_mesa_gallium)
     set_target_properties(mesa_gallium PROPERTIES ARM64X_FILE "${_mesa_arm64x_file}")
 
-    if(TARGET mesa_softgpud3d_umd)
+    if(MESA_LLVMPIPE_FROM_SOURCE AND TARGET mesa_softgpud3d_umd)
         set(_softgpud3d_target "src/gallium/targets/d3d10umd/softgpud3d.dll")
         set(_softgpud3d_arm64x_file "${_mesa_native_dir}/arm64x/softgpud3d.dll")
         add_custom_command(
@@ -279,7 +286,7 @@ if(TARGET mesa_gallium)
         add_dependencies(mesa_softgpud3d_umd arm64x_softgpud3d)
         set_target_properties(mesa_softgpud3d_umd PROPERTIES ARM64X_FILE "${_softgpud3d_arm64x_file}")
     endif()
-    if(TARGET mesa_softgpud3d12_umd)
+    if(MESA_LLVMPIPE_FROM_SOURCE AND TARGET mesa_softgpud3d12_umd)
         set(_softgpud3d12_target "src/gallium/targets/d3d12umd/softgpud3d12.dll")
         set(_softgpud3d12_arm64x_file "${_mesa_native_dir}/arm64x/softgpud3d12.dll")
         add_custom_command(
