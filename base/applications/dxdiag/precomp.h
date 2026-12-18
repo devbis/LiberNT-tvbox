@@ -119,6 +119,7 @@ BOOL DDFullscreenTest(GUID *lpDevice, HWND hWnd, BOOL BootMode, PD3DTEST_RESULT 
 extern const CHAR D3DTestShaderSource[];
 VOID D3DTestButton(HWND hPage, GUID *lpDevice, D3DTEST_API Api, UINT ButtonId);
 BOOL D3D78BootTests(VOID);
+BOOL D3DTestByName(PCWSTR Name, PBOOL Known);
 typedef struct
 {
     RECT Window;

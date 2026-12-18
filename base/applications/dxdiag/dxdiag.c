@@ -309,6 +309,95 @@ DxDiagWndProc(HWND hwndDlg, UINT message, WPARAM wParam, LPARAM lParam)
     return 0;
 }
 
+/*
+ * For dxdiag /d3dtest: report where an API test dies instead of handing the process to the fault reporter, which
+ * is what a crash inside a graphics runtime turns into a window that never goes away.  The record goes to the
+ * debug output and to %TEMP%\\d3dtest_crash.txt, then the process ends.
+ */
+static LONG WINAPI D3DTestCrashFilter(PEXCEPTION_POINTERS Info)
+{
+    CHAR Text[512], Module[MAX_PATH] = "?";
+    PEXCEPTION_RECORD Record = Info->ExceptionRecord;
+    HMODULE Base = NULL;
+    WCHAR Path[MAX_PATH];
+    HANDLE File;
+    DWORD Written;
+    ULONG_PTR Offset = 0;
+
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           (LPCWSTR)Record->ExceptionAddress, &Base) && Base != NULL)
+    {
+        GetModuleFileNameA(Base, Module, ARRAYSIZE(Module));
+        Offset = (ULONG_PTR)Record->ExceptionAddress - (ULONG_PTR)Base;
+    }
+    if (SUCCEEDED(StringCchPrintfA(Text, ARRAYSIZE(Text),
+                                   "DXDIAG_CRASH code=0x%08lx at %p (%s+0x%Ix) params=%lu [0]=%Ix [1]=%Ix [2]=%Ix\r\n",
+                                   Record->ExceptionCode, Record->ExceptionAddress, Module, Offset,
+                                   Record->NumberParameters,
+                                   Record->NumberParameters > 0 ? Record->ExceptionInformation[0] : 0,
+                                   Record->NumberParameters > 1 ? Record->ExceptionInformation[1] : 0,
+                                   Record->NumberParameters > 2 ? Record->ExceptionInformation[2] : 0)))
+    {
+        OutputDebugStringA(Text);
+        if (GetTempPathW(ARRAYSIZE(Path), Path) && SUCCEEDED(StringCchCatW(Path, ARRAYSIZE(Path), L"d3dtest_crash.txt")))
+        {
+            File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+            if (File != INVALID_HANDLE_VALUE)
+            {
+                WriteFile(File, Text, (DWORD)strlen(Text), &Written, NULL);
+#if defined(_M_ARM64)
+                {
+                    CHAR Regs[256];
+
+                    if (SUCCEEDED(StringCchPrintfA(Regs, ARRAYSIZE(Regs), "pc=%I64x lr=%I64x sp=%I64x fp=%I64x x0=%I64x x1=%I64x\r\n",
+                                                   (ULONG64)Info->ContextRecord->Pc, (ULONG64)Info->ContextRecord->Lr,
+                                                   (ULONG64)Info->ContextRecord->Sp, (ULONG64)Info->ContextRecord->Fp,
+                                                   (ULONG64)Info->ContextRecord->X0, (ULONG64)Info->ContextRecord->X1)))
+                        WriteFile(File, Regs, (DWORD)strlen(Regs), &Written, NULL);
+                }
+                {
+                    ULONG64 Frame = Info->ContextRecord->Fp, Pair[2];
+                    ULONG64 Pcs[17];
+                    UINT n, Depth = 0;
+                    CHAR Line[MAX_PATH + 64];
+
+                    Pcs[Depth++] = Info->ContextRecord->Pc;
+                    Pcs[Depth++] = Info->ContextRecord->Lr;
+                    while (Depth < ARRAYSIZE(Pcs) && Frame && !(Frame & 7) &&
+                           ReadProcessMemory(GetCurrentProcess(), (LPCVOID)(ULONG_PTR)Frame, Pair, sizeof(Pair), NULL) &&
+                           Pair[1])
+                    {
+                        Pcs[Depth++] = Pair[1];
+                        if (Pair[0] <= Frame)
+                            break;
+                        Frame = Pair[0];
+                    }
+                    for (n = 0; n < Depth; ++n)
+                    {
+                        HMODULE Mod = NULL;
+                        CHAR Name[MAX_PATH] = "?";
+                        ULONG64 Off = Pcs[n];
+
+                        if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                               GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                               (LPCWSTR)(ULONG_PTR)Pcs[n], &Mod) && Mod != NULL)
+                        {
+                            GetModuleFileNameA(Mod, Name, ARRAYSIZE(Name));
+                            Off = Pcs[n] - (ULONG64)(ULONG_PTR)Mod;
+                        }
+                        if (SUCCEEDED(StringCchPrintfA(Line, ARRAYSIZE(Line), "  #%u %I64x %s+0x%I64x\r\n", n, Pcs[n], Name, Off)))
+                            WriteFile(File, Line, (DWORD)strlen(Line), &Written, NULL);
+                    }
+                }
+#endif
+                CloseHandle(File);
+            }
+        }
+    }
+    TerminateProcess(GetCurrentProcess(), 0xDEAD0001);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
 int APIENTRY wWinMain(HINSTANCE hInstance,
                       HINSTANCE hPrevInstance,
                       LPWSTR     lpCmdLine,
@@ -336,6 +425,16 @@ int APIENTRY wWinMain(HINSTANCE hInstance,
                            "DXDIAG_D3D78BOOT_PROCESS_PASS\n" :
                            "DXDIAG_D3D78BOOT_PROCESS_FAIL\n");
         return Result ? 0 : 1;
+    }
+
+    if (!_wcsnicmp(lpCmdLine, L"/d3dtest ", 9))
+    {
+        BOOL Known;
+
+        SetUnhandledExceptionFilter(D3DTestCrashFilter);
+        BOOL Result = D3DTestByName(lpCmdLine + 9, &Known);
+
+        return Known && Result ? 0 : 1;
     }
 
     DialogBox(hInst, MAKEINTRESOURCE(IDD_MAIN_DIALOG), NULL, DxDiagWndProc);
