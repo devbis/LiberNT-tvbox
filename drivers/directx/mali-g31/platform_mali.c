@@ -221,12 +221,17 @@ MaliCleanPhysical(_In_ ULONGLONG Physical, _In_ SIZE_T Size)
     MmUnmapIoSpace(Va, Size);
 }
 
+#define MALI_JOB_LOG_LIMIT 16
+static ULONG MaliJobLogCount;
+
 static NTSTATUS
 MaliStartEntry(_Inout_ PMALI_CONTEXT Context, _In_ const MALI_DMA_PACKET *Packet)
 {
     PMALI_PGT Pgt = &Context->Pgt[Packet->JobSlot];
     NTSTATUS Status;
     ULONG Index;
+    LARGE_INTEGER Freq;
+    LONGLONG TMap, TClean, TStart;
 
     ASSERT(Packet->JobSlot < MALI_JOB_SLOT_COUNT);
     ASSERT(Context->SlotEntry[Packet->JobSlot] == NULL);
@@ -234,6 +239,7 @@ MaliStartEntry(_Inout_ PMALI_CONTEXT Context, _In_ const MALI_DMA_PACKET *Packet
     if (!NT_SUCCESS(Status))
         return Status;
     Context->IdleTicks = 0;
+    TMap = KeQueryPerformanceCounter(&Freq).QuadPart;
     Status = MaliPgtReset(Pgt);
     if (!NT_SUCCESS(Status))
         return Status;
@@ -246,6 +252,8 @@ MaliStartEntry(_Inout_ PMALI_CONTEXT Context, _In_ const MALI_DMA_PACKET *Packet
             return Status;
     }
     KeMemoryBarrier();
+    MaliPgtSync(Pgt);
+    TClean = KeQueryPerformanceCounter(&Freq).QuadPart;
     Status = MaliHwAsProgram(&Context->Hw, Packet->JobSlot, MaliPgtRootPhysical(Pgt));
     if (!NT_SUCCESS(Status))
         return Status;
@@ -256,6 +264,10 @@ MaliStartEntry(_Inout_ PMALI_CONTEXT Context, _In_ const MALI_DMA_PACKET *Packet
         if (Clean->Size <= MALI_CLEAN_LIMIT)
             MaliCleanPhysical(Clean->Physical, (SIZE_T)Clean->Size);
     }
+    TStart = KeQueryPerformanceCounter(&Freq).QuadPart;
+    if (MaliJobLogCount < MALI_JOB_LOG_LIMIT)
+        DPRINT1("MALI-G31: start phases: map %lu us, clean %lu us\n", (ULONG)((TClean - TMap) * 1000000 / Freq.QuadPart),
+                (ULONG)((TStart - TClean) * 1000000 / Freq.QuadPart));
     return MaliHwStartJob(&Context->Hw, Packet->JobSlot, Packet->JobSlot, Packet->JobChain);
 }
 
@@ -271,9 +283,6 @@ MaliAnyRunning(_In_ const MALI_CONTEXT *Context)
     }
     return FALSE;
 }
-
-#define MALI_JOB_LOG_LIMIT 16
-static ULONG MaliJobLogCount;
 
 static VOID
 MaliFinishEntry(_Inout_ PMALI_CONTEXT Context, _Inout_ PMALI_RING_ENTRY Entry, _In_ NTSTATUS Result)
@@ -504,6 +513,8 @@ MaliPerfStart(
     Status = Context->HwFailed || Context->ResetPending ? STATUS_DEVICE_NOT_READY : MaliPerfEnableState(&Context->Perf.State);
     if (NT_SUCCESS(Status))
         Status = MaliPgtMap(&Pgt, MALI_PERF_GPU_VA, Physical.QuadPart, Bytes, MALI_MAP_READ | MALI_MAP_WRITE);
+    if (NT_SUCCESS(Status))
+        MaliPgtSync(&Pgt);
     if (NT_SUCCESS(Status))
         Status = MaliHwPowerOn(&Context->Hw);
     if (NT_SUCCESS(Status))

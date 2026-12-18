@@ -91,8 +91,81 @@ MaliKmtEscape(_In_ MALIKMT_DEVICE *Device, _Inout_ PVOID Data, _In_ UINT Size)
     return D3DKMTEscape(&Escape);
 }
 
+/* Call-time profile of the kernel round trips, written to %TEMP%\\malikmt_prof.txt every 100 submissions when
+ * MALIKMT_PROFILE is set in the environment. */
+typedef struct _MALIKMT_PROF
+{
+    LONGLONG LockTicks, LockMax, UnlockTicks, SubmitTicks, SubmitMax;
+    ULONG Locks, Unlocks, Submits, Enabled;
+} MALIKMT_PROF;
+
+static MALIKMT_PROF MaliKmtProf;
+
+static LONGLONG
+MaliKmtNow(VOID)
+{
+    LARGE_INTEGER T;
+
+    QueryPerformanceCounter(&T);
+    return T.QuadPart;
+}
+
+static VOID
+MaliKmtProfFlush(VOID)
+{
+    LARGE_INTEGER F;
+    WCHAR Path[MAX_PATH];
+    CHAR Line[320];
+    HANDLE File;
+    DWORD Written;
+    double Us;
+
+    QueryPerformanceFrequency(&F);
+    Us = 1000000.0 / (double)F.QuadPart;
+    if (!GetTempPathW(MAX_PATH, Path) || wcslen(Path) + 20 >= MAX_PATH)
+        return;
+    wcscat(Path, L"malikmt_prof.txt");
+    File = CreateFileW(Path, FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+        return;
+    {
+        /* Microseconds as plain decimals; avoids pulling a formatter (or floating-point printf) into the UMD. */
+        const ULONG Values[] = {
+            MaliKmtProf.Submits, (ULONG)(MaliKmtProf.SubmitTicks * Us), (ULONG)(MaliKmtProf.SubmitMax * Us),
+            MaliKmtProf.Locks, (ULONG)(MaliKmtProf.LockTicks * Us), (ULONG)(MaliKmtProf.LockMax * Us),
+            MaliKmtProf.Unlocks, (ULONG)(MaliKmtProf.UnlockTicks * Us),
+        };
+        static const CHAR Names[][24] = { "submits ", " submit_us ", " submit_max_us ", " locks ", " lock_us ",
+                                          " lock_max_us ", " unlocks ", " unlock_us " };
+        UINT I;
+        PCHAR Out = Line;
+
+        for (I = 0; I < ARRAYSIZE(Values); ++I)
+        {
+            CHAR Digits[12];
+            UINT N = 0;
+            ULONG V = Values[I];
+
+            for (PCSTR Name = Names[I]; *Name; ++Name)
+                *Out++ = *Name;
+            do
+                Digits[N++] = (CHAR)('0' + V % 10);
+            while ((V /= 10) != 0);
+            while (N)
+                *Out++ = Digits[--N];
+        }
+        *Out++ = '\r';
+        *Out++ = '\n';
+        *Out = 0;
+    }
+    WriteFile(File, Line, (DWORD)strlen(Line), &Written, NULL);
+    CloseHandle(File);
+    RtlZeroMemory(&MaliKmtProf, sizeof(MaliKmtProf));
+    MaliKmtProf.Enabled = 1;
+}
+
 static NTSTATUS
-MaliKmtLock(_In_ MALIKMT_DEVICE *Device, _In_ D3DKMT_HANDLE Allocation, _In_ BOOL DoNotWait, _Out_ PVOID *Data)
+MaliKmtLockRaw(_In_ MALIKMT_DEVICE *Device, _In_ D3DKMT_HANDLE Allocation, _In_ BOOL DoNotWait, _Out_ PVOID *Data)
 {
     D3DKMT_LOCK Lock;
     D3DDDICB_LOCK RtLock;
@@ -116,6 +189,23 @@ MaliKmtLock(_In_ MALIKMT_DEVICE *Device, _In_ D3DKMT_HANDLE Allocation, _In_ BOO
     Status = D3DKMTLock(&Lock);
     if (NT_SUCCESS(Status))
         *Data = Lock.pData;
+    return Status;
+}
+
+static NTSTATUS
+MaliKmtLock(_In_ MALIKMT_DEVICE *Device, _In_ D3DKMT_HANDLE Allocation, _In_ BOOL DoNotWait, _Out_ PVOID *Data)
+{
+    LONGLONG Start = MaliKmtProf.Enabled ? MaliKmtNow() : 0;
+    NTSTATUS Status = MaliKmtLockRaw(Device, Allocation, DoNotWait, Data);
+
+    if (Start)
+    {
+        LONGLONG Took = MaliKmtNow() - Start;
+
+        MaliKmtProf.LockTicks += Took;
+        MaliKmtProf.LockMax = max(MaliKmtProf.LockMax, Took);
+        ++MaliKmtProf.Locks;
+    }
     return Status;
 }
 
@@ -834,6 +924,7 @@ malikmt_submit(
     ULONG Allocations = 0;
     ULONG Length;
     ULONG Index;
+    LONGLONG SubmitStart = 0;
     NTSTATUS Status;
 
     if (Device == NULL || Maps == NULL || MapCount == 0 || MapCount > MALI_MAX_MAPPINGS || JobSlot >= MALI_JOB_SLOT_COUNT ||
@@ -846,6 +937,9 @@ malikmt_submit(
         return STATUS_INVALID_BUFFER_SIZE;
 
     EnterCriticalSection(&Device->SubmitLock);
+    if (!MaliKmtProf.Enabled && MaliKmtProf.Submits == 0 && GetEnvironmentVariableW(L"MALIKMT_PROFILE", NULL, 0) != 0)
+        MaliKmtProf.Enabled = 1;
+    SubmitStart = MaliKmtProf.Enabled ? MaliKmtNow() : 0;
     Submit = Device->CommandBuffer;
     RtlZeroMemory(Submit, Length);
     Submit->Magic = MALI_SUBMIT_MAGIC;
@@ -926,6 +1020,15 @@ malikmt_submit(
     }
 
 Done:
+    if (SubmitStart)
+    {
+        LONGLONG Took = MaliKmtNow() - SubmitStart;
+
+        MaliKmtProf.SubmitTicks += Took;
+        MaliKmtProf.SubmitMax = max(MaliKmtProf.SubmitMax, Took);
+        if (++MaliKmtProf.Submits >= 100)
+            MaliKmtProfFlush();
+    }
     LeaveCriticalSection(&Device->SubmitLock);
     return Status;
 }
