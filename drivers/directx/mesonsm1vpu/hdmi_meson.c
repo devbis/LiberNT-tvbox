@@ -239,7 +239,8 @@
 #define RESET_APB_ID           0x13
 #define RESET_TX_ID            0x42
 #define RESET_PHY_ID           0x4f
-#define RESET_MIN_SIZE         (3 * sizeof(ULONG))
+#define RESET_LEVEL_OFFSET     0x7c   /* reset level bank 0, as in the meson-axg reset controller */
+#define RESET_MIN_SIZE         (RESET_LEVEL_OFFSET + 3 * sizeof(ULONG))
 #define RESET_BANK_BITS        32
 
 #define HDMI_TX_PHYS           0xff600000ULL
@@ -460,10 +461,16 @@ HdmiMapBlock(
 static VOID
 HdmiResetPulse(_In_ PHDMI_ENV Env, _In_ ULONG Id)
 {
-    ULONG Bank = Id / RESET_BANK_BITS;
+    ULONG Offset = RESET_LEVEL_OFFSET + (Id / RESET_BANK_BITS) * sizeof(ULONG);
+    ULONG Mask = 1UL << (Id % RESET_BANK_BITS);
+    PULONG Register = (PULONG)(Env->Reset + Offset);
 
-    ASSERT((Bank + 1) * sizeof(ULONG) <= Env->ResetSize);
-    WRITE_REGISTER_ULONG((PULONG)(Env->Reset + Bank * sizeof(ULONG)), 1UL << (Id % RESET_BANK_BITS));
+    /* Assert and release the level bit, leaving the other lines of the bank alone (as U-Boot and the USB driver do). */
+    ASSERT(Offset + sizeof(ULONG) <= Env->ResetSize);
+    WRITE_REGISTER_ULONG(Register, READ_REGISTER_ULONG(Register) & ~Mask);
+    KeMemoryBarrier();
+    KeStallExecutionProcessor(10);
+    WRITE_REGISTER_ULONG(Register, READ_REGISTER_ULONG(Register) | Mask);
     KeMemoryBarrier();
     KeStallExecutionProcessor(10);
 }
