@@ -368,6 +368,13 @@ MaliProcessCore(_Inout_ PSOFTGPU_DEVICE Device)
         }
         if (Entry->State != MaliEntryDone)
             break;
+        /*
+         * A failed job is only reported once the reset that follows it has stopped the GPU: the scheduler is free to
+         * release or reuse the job's buffers as soon as it sees the fault, and a HARD_STOP alone does not prove the
+         * GPU has stopped touching them.  The reset worker queues a DPC when it finishes.
+         */
+        if (!NT_SUCCESS(Entry->Result) && Context->ResetPending)
+            break;
         if (!MaliNotify(Device, Entry->Fence, Entry->Result))
             return;
         ++Context->Head;

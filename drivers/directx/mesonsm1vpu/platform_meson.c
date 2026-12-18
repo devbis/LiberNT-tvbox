@@ -77,6 +77,7 @@ typedef struct _MSM1_CONTEXT
     HANDLE HpdThread;
     PKTHREAD HpdThreadObject;
     KEVENT HpdStop;
+    KEVENT HpdExited;
     HANDLE DxgkDeviceHandle;
     DXGKCB_INDICATE_CHILD_STATUS IndicateChildStatus;
 } MSM1_CONTEXT, *PMSM1_CONTEXT;
@@ -327,6 +328,8 @@ Msm1HpdThread(_In_ PVOID Argument)
         if (Context->IndicateChildStatus != NULL)
             (VOID)Context->IndicateChildStatus(Context->DxgkDeviceHandle, &Child);
     }
+    /* Last use of the Context; Msm1StopHpdWatcher waits for this when it holds no reference to the thread. */
+    KeSetEvent(&Context->HpdExited, IO_NO_INCREMENT, FALSE);
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
@@ -336,6 +339,7 @@ Msm1StartHpdWatcher(_Inout_ PMSM1_CONTEXT Context)
     NTSTATUS Status;
 
     KeInitializeEvent(&Context->HpdStop, NotificationEvent, FALSE);
+    KeInitializeEvent(&Context->HpdExited, NotificationEvent, FALSE);
     Status = PsCreateSystemThread(&Context->HpdThread, THREAD_ALL_ACCESS, NULL, NULL, NULL, Msm1HpdThread, Context);
     if (!NT_SUCCESS(Status))
     {
@@ -357,6 +361,11 @@ Msm1StopHpdWatcher(_Inout_ PMSM1_CONTEXT Context)
     {
         KeWaitForSingleObject(Context->HpdThreadObject, Executive, KernelMode, FALSE, NULL);
         ObDereferenceObject(Context->HpdThreadObject);
+    }
+    else
+    {
+        /* No object reference was possible; the thread still uses the Context, so wait for it to say it is done. */
+        KeWaitForSingleObject(&Context->HpdExited, Executive, KernelMode, FALSE, NULL);
     }
     ZwClose(Context->HpdThread);
     Context->HpdThread = NULL;

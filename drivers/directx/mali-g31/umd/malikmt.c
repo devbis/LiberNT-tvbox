@@ -787,9 +787,15 @@ malikmt_bo_adopt_runtime(
     return STATUS_SUCCESS;
 }
 
+#ifndef MAXULONG
+#define MAXULONG 0xffffffffUL
+#endif
+
+/* Returns the list index of the allocation, or ~0 when it is new and the runtime's list has no room for it. */
 static ULONG
 MaliKmtListIndex(
     _Inout_ D3DDDI_ALLOCATIONLIST *List,
+    _In_ ULONG Capacity,
     _Inout_ ULONG *Count,
     _In_ D3DKMT_HANDLE Allocation,
     _In_ BOOL Write)
@@ -805,6 +811,8 @@ MaliKmtListIndex(
             return Index;
         }
     }
+    if (*Count >= Capacity)
+        return MAXULONG;
     List[*Count].hAllocation = Allocation;
     List[*Count].Value = 0;
     List[*Count].WriteOperation = Write ? 1 : 0;
@@ -848,9 +856,14 @@ malikmt_submit(
     Submit->JobChain = JobChain;
 
     /* The sync buffer is always entry 0 so every job fences against it. */
-    (void)MaliKmtListIndex(Device->AllocationList, &Allocations, Device->Sync.hAllocation, TRUE);
-    if (Fence != NULL && Fence->hAllocation != 0)
-        (void)MaliKmtListIndex(Device->AllocationList, &Allocations, Fence->hAllocation, TRUE);
+    /* The context only guarantees MALI_MAX_MAPPINGS + 1 entries, so a job with many distinct BOs can run out. */
+    if (MaliKmtListIndex(Device->AllocationList, Device->AllocationListSize, &Allocations, Device->Sync.hAllocation, TRUE) == MAXULONG ||
+        (Fence != NULL && Fence->hAllocation != 0 &&
+         MaliKmtListIndex(Device->AllocationList, Device->AllocationListSize, &Allocations, Fence->hAllocation, TRUE) == MAXULONG))
+    {
+        Status = STATUS_INVALID_BUFFER_SIZE;
+        goto Done;
+    }
     for (Index = 0; Index < MapCount; ++Index)
     {
         if (Maps[Index].Bo == NULL || Maps[Index].Bo->hAllocation == 0 || Maps[Index].Size == 0)
@@ -859,8 +872,13 @@ malikmt_submit(
             goto Done;
         }
         Submit->Mappings[Index].AllocationIndex =
-            MaliKmtListIndex(Device->AllocationList, &Allocations, Maps[Index].Bo->hAllocation,
+            MaliKmtListIndex(Device->AllocationList, Device->AllocationListSize, &Allocations, Maps[Index].Bo->hAllocation,
                              (Maps[Index].Flags & MALIKMT_MAP_WRITE) != 0);
+        if (Submit->Mappings[Index].AllocationIndex == MAXULONG)
+        {
+            Status = STATUS_INVALID_BUFFER_SIZE;
+            goto Done;
+        }
         Submit->Mappings[Index].Flags = Maps[Index].Flags;
         Submit->Mappings[Index].GpuVa = Maps[Index].GpuVa;
         Submit->Mappings[Index].Offset = Maps[Index].Offset;
