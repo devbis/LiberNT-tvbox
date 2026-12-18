@@ -9,6 +9,8 @@
 #include <math.h>
 #include <string.h>
 
+typedef unsigned int __attribute__((aligned(1))) DWM_UNALIGNED_U32;
+
 static __inline float
 DwmDxHalfToFloat(unsigned short Half)
 {
@@ -41,6 +43,25 @@ DwmDxConvertRow(unsigned long Format, const unsigned char *Source, unsigned char
 {
     unsigned long X;
 
+    if (Format == DWM_DX_FORMAT_R8G8B8A8_UNORM)
+    {
+        /* Swap red and blue a whole pixel at a time; this runs over every pixel of a full-screen client */
+        for (X = 0; X < Width; ++X)
+        {
+            /* Plain loads and stores: a memcpy of four bytes is a call into msvcrt here */
+            unsigned int Pixel = ((const DWM_UNALIGNED_U32 *)Source)[X];
+
+            ((DWM_UNALIGNED_U32 *)Destination)[X] =
+                (Pixel & 0xff00ff00u) | ((Pixel & 0xffu) << 16) | ((Pixel >> 16) & 0xffu);
+        }
+        return;
+    }
+    if (Format != DWM_DX_FORMAT_R16G16B16A16_FLOAT && Format != DWM_DX_FORMAT_R10G10B10A2_UNORM)
+    {
+        memcpy(Destination, Source, (size_t)Width * 4);
+        return;
+    }
+
     for (X = 0; X < Width; ++X, Destination += 4)
     {
         if (Format == DWM_DX_FORMAT_R16G16B16A16_FLOAT)
@@ -53,26 +74,14 @@ DwmDxConvertRow(unsigned long Format, const unsigned char *Source, unsigned char
             Destination[2] = DwmDxLinearToSrgbByte(DwmDxHalfToFloat(Channel[0]));
             Destination[3] = DwmDxUnormToByte(DwmDxHalfToFloat(Channel[3]));
         }
-        else if (Format == DWM_DX_FORMAT_R10G10B10A2_UNORM)
+        else
         {
-            unsigned int Pixel;
+            unsigned int Pixel = ((const DWM_UNALIGNED_U32 *)Source)[X];
 
-            memcpy(&Pixel, Source + X * sizeof(Pixel), sizeof(Pixel));
             Destination[0] = (unsigned char)((((Pixel >> 20) & 0x3ff) * 255 + 511) / 1023);
             Destination[1] = (unsigned char)((((Pixel >> 10) & 0x3ff) * 255 + 511) / 1023);
             Destination[2] = (unsigned char)(((Pixel & 0x3ff) * 255 + 511) / 1023);
             Destination[3] = (unsigned char)((Pixel >> 30) * 85);
-        }
-        else if (Format == DWM_DX_FORMAT_R8G8B8A8_UNORM)
-        {
-            Destination[0] = Source[X * 4 + 2];
-            Destination[1] = Source[X * 4 + 1];
-            Destination[2] = Source[X * 4];
-            Destination[3] = Source[X * 4 + 3];
-        }
-        else
-        {
-            memcpy(Destination, Source + X * 4, 4);
         }
     }
 }

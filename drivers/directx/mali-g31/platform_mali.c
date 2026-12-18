@@ -316,10 +316,46 @@ MaliAnyRunning(_In_ const MALI_CONTEXT *Context)
     return FALSE;
 }
 
+static NTSTATUS
+MaliInvalidatePages(
+    _In_ PVOID Context,
+    _In_ ULONGLONG Offset,
+    _In_ PUCHAR SystemVa,
+    _In_reads_(Count) const ULONG_PTR *Pfns,
+    _In_ ULONG Count)
+{
+    SIZE_T Bytes = (SIZE_T)Count << PAGE_SHIFT;
+    SIZE_T Off;
+
+    UNREFERENCED_PARAMETER(Context);
+    UNREFERENCED_PARAMETER(Offset);
+    UNREFERENCED_PARAMETER(Pfns);
+    for (Off = 0; Off < Bytes; Off += 64)
+        __asm__ volatile("dc civac, %0" : : "r"(SystemVa + Off) : "memory");
+    return STATUS_SUCCESS;
+}
+
+/* The GPU wrote behind the CPU caches: drop whatever the CPU fetched from the buffers the job writes. */
+static VOID
+MaliInvalidateWritten(_In_ PMALI_CONTEXT Context, _In_ const MALI_DMA_PACKET *Packet)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < Packet->MappingCount; ++Index)
+    {
+        const MALI_DMA_MAPPING *Mapping = &Packet->Mappings[Index];
+
+        if ((Mapping->Flags & MALI_MAP_WRITE) && Mapping->Size <= MALI_CLEAN_LIMIT)
+            (VOID)SoftGpuApertureEnumeratePages(Context->Device, Mapping->Physical, Mapping->Size, MaliInvalidatePages, NULL);
+    }
+    __asm__ volatile("dsb sy" : : : "memory");
+}
+
 static VOID
 MaliFinishEntry(_Inout_ PMALI_CONTEXT Context, _Inout_ PMALI_RING_ENTRY Entry, _In_ NTSTATUS Result)
 {
     ASSERT(Entry->State == MaliEntryRunning);
+    MaliInvalidateWritten(Context, &Entry->Packet);
     /* The first jobs and every failure are logged: this is the record of what the GPU was asked to run and how it ended. */
     if (MaliJobLogCount < MALI_JOB_LOG_LIMIT || !NT_SUCCESS(Result))
     {
