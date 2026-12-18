@@ -120,6 +120,57 @@ SoftGpuAcquireSegmentView(
     return Status;
 }
 
+NTSTATUS
+SoftGpuApertureEnumeratePages(
+    _In_ PSOFTGPU_DEVICE Device,
+    _In_ ULONGLONG Address,
+    _In_ ULONGLONG Size,
+    _In_ PSOFTGPU_APERTURE_PAGES_FN Function,
+    _In_opt_ PVOID Context)
+{
+    ULONGLONG Done = 0;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    if (!Device->RenderOnly || Size == 0 || ((Address | Size) & (PAGE_SIZE - 1)) != 0 || Address < SOFTGPU_APERTURE_BASE ||
+        Size > MAXULONGLONG - Address)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+    while (Done < Size && NT_SUCCESS(Status))
+    {
+        PSOFTGPU_APERTURE_RANGE Found = NULL;
+        PLIST_ENTRY Entry;
+        ULONGLONG Current = Address + Done;
+        KIRQL OldIrql;
+
+        KeAcquireSpinLock(&Device->ApertureLock, &OldIrql);
+        for (Entry = Device->ApertureRanges.Flink; Entry != &Device->ApertureRanges; Entry = Entry->Flink)
+        {
+            PSOFTGPU_APERTURE_RANGE Range = CONTAINING_RECORD(Entry, SOFTGPU_APERTURE_RANGE, Link);
+
+            if (Current >= Range->Address && Current - Range->Address < Range->Size)
+            {
+                InterlockedIncrement(&Range->References);
+                Found = Range;
+                break;
+            }
+        }
+        KeReleaseSpinLock(&Device->ApertureLock, OldIrql);
+        if (Found == NULL)
+            return STATUS_INVALID_ADDRESS;
+        {
+            ULONGLONG InRange = Current - Found->Address;
+            ULONGLONG Length = min(Size - Done, Found->Size - InRange);
+
+            Status = Function(Context, Done, Found->SystemVa + InRange, Found->Pfns + (InRange >> PAGE_SHIFT),
+                              (ULONG)(Length >> PAGE_SHIFT));
+            Done += Length;
+        }
+        SoftGpuDropApertureRange(Found);
+    }
+    return Status;
+}
+
 static VOID
 SoftGpuReleaseSegmentView(
     _In_ PSOFTGPU_SEGMENT_VIEW View)
@@ -2328,9 +2379,12 @@ SoftGpuMapAperture(
     SystemVa = MmGetSystemAddressForMdlSafe(Map->pMdl, NormalPagePriority | MdlMappingNoExecute);
     if (SystemVa == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
-    Range = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Range), SOFTGPU_POOL_TAG);
+    Range = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Range) + Map->NumberOfPages * sizeof(ULONG_PTR), SOFTGPU_POOL_TAG);
     if (Range == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
+    Range->Pfns = (ULONG_PTR *)(Range + 1);
+    RtlCopyMemory(Range->Pfns, MmGetMdlPfnArray(Map->pMdl) + (SourceOffset >> PAGE_SHIFT),
+                  Map->NumberOfPages * sizeof(ULONG_PTR));
     Range->Address = Address;
     Range->Size = Size;
     Range->SystemVa = (PUCHAR)SystemVa + SourceOffset;

@@ -207,18 +207,50 @@ MaliRequestResetLocked(_Inout_ PMALI_CONTEXT Context)
     ExQueueWorkItem(&Context->ResetItem, DelayedWorkQueue);
 }
 
-static VOID
-MaliCleanPhysical(_In_ ULONGLONG Physical, _In_ SIZE_T Size)
+typedef struct _MALI_MAP_WALK
 {
-    PUCHAR Va = MmMapIoSpace((PHYSICAL_ADDRESS){.QuadPart = (LONGLONG)Physical}, Size, MmCached);
-    SIZE_T Off;
+    PMALI_PGT Pgt;
+    ULONGLONG GpuVa;
+    ULONG Flags;
+    BOOLEAN Clean;
+} MALI_MAP_WALK;
 
-    if (Va == NULL)
-        return;
-    for (Off = 0; Off < Size; Off += 64)
-        __asm__ volatile("dc civac, %0" : : "r"(Va + Off) : "memory");
-    __asm__ volatile("dsb sy" : : : "memory");
-    MmUnmapIoSpace(Va, Size);
+/* Maps the pages of one aperture range into the job's page table, one contiguous run at a time. */
+static NTSTATUS
+MaliMapAperturePages(
+    _In_ PVOID Context,
+    _In_ ULONGLONG Offset,
+    _In_ PUCHAR SystemVa,
+    _In_reads_(Count) const ULONG_PTR *Pfns,
+    _In_ ULONG Count)
+{
+    MALI_MAP_WALK *Walk = Context;
+    ULONG First = 0;
+
+    while (First < Count)
+    {
+        ULONG Last = First + 1;
+        NTSTATUS Status;
+        SIZE_T Bytes;
+
+        while (Last < Count && Pfns[Last] == Pfns[Last - 1] + 1)
+            ++Last;
+        Bytes = (SIZE_T)(Last - First) << PAGE_SHIFT;
+        Status = MaliPgtMap(Walk->Pgt, Walk->GpuVa + Offset + ((ULONGLONG)First << PAGE_SHIFT),
+                            (ULONGLONG)Pfns[First] << PAGE_SHIFT, Bytes, Walk->Flags);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        if (Walk->Clean)
+        {
+            PUCHAR Va = SystemVa + ((SIZE_T)First << PAGE_SHIFT);
+            SIZE_T Off;
+
+            for (Off = 0; Off < Bytes; Off += 64)
+                __asm__ volatile("dc civac, %0" : : "r"(Va + Off) : "memory");
+        }
+        First = Last;
+    }
+    return STATUS_SUCCESS;
 }
 
 #define MALI_JOB_LOG_LIMIT 16
@@ -246,24 +278,24 @@ MaliStartEntry(_Inout_ PMALI_CONTEXT Context, _In_ const MALI_DMA_PACKET *Packet
     for (Index = 0; Index < Packet->MappingCount; ++Index)
     {
         const MALI_DMA_MAPPING *Mapping = &Packet->Mappings[Index];
+        MALI_MAP_WALK Walk = {Pgt, Mapping->GpuVa, Mapping->Flags, Mapping->Size <= MALI_CLEAN_LIMIT};
 
-        Status = MaliPgtMap(Pgt, Mapping->GpuVa, Mapping->Physical, Mapping->Size, Mapping->Flags);
+        /* Mapping->Physical is a segment (aperture) address; its pages are scattered in system memory. */
+        Status = SoftGpuApertureEnumeratePages(Context->Device, Mapping->Physical, Mapping->Size, MaliMapAperturePages, &Walk);
         if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("MALI-G31: job mapping %lu at 0x%I64x size 0x%I64x failed 0x%08lx\n", Index, Mapping->Physical,
+                    Mapping->Size, Status);
             return Status;
+        }
     }
+    __asm__ volatile("dsb sy" : : : "memory");
     KeMemoryBarrier();
     MaliPgtSync(Pgt);
     TClean = KeQueryPerformanceCounter(&Freq).QuadPart;
     Status = MaliHwAsProgram(&Context->Hw, Packet->JobSlot, MaliPgtRootPhysical(Pgt));
     if (!NT_SUCCESS(Status))
         return Status;
-    for (Index = 0; Index < Packet->MappingCount; ++Index)
-    {
-        const MALI_DMA_MAPPING *Clean = &Packet->Mappings[Index];
-
-        if (Clean->Size <= MALI_CLEAN_LIMIT)
-            MaliCleanPhysical(Clean->Physical, (SIZE_T)Clean->Size);
-    }
     TStart = KeQueryPerformanceCounter(&Freq).QuadPart;
     if (MaliJobLogCount < MALI_JOB_LOG_LIMIT)
         DPRINT1("MALI-G31: start phases: map %lu us, clean %lu us\n", (ULONG)((TClean - TMap) * 1000000 / Freq.QuadPart),
@@ -993,8 +1025,7 @@ MaliBuildPacket(
     _Out_ PMALI_DMA_PACKET Packet)
 {
     const MALI_SUBMIT *Submit = Render->pCommand;
-    ULONGLONG SlabBase = (ULONGLONG)Device->FrameBufferPhys.QuadPart;
-    ULONGLONG SlabEnd;
+    ULONGLONG SegmentSize = SoftGpuSegmentSize(Device);
     ULONGLONG PagesNeeded = 1;
     BOOLEAN ChainMapped = FALSE;
     ULONG Required;
@@ -1018,9 +1049,6 @@ MaliBuildPacket(
     }
     if (Render->pAllocationList == NULL || Render->AllocationListSize == 0)
         return MaliReject(__LINE__, STATUS_INVALID_PARAMETER);
-    if (Device->FrameBufferSize > MAXULONGLONG - SlabBase)
-        return MaliReject(__LINE__, STATUS_INTEGER_OVERFLOW);
-    SlabEnd = SlabBase + Device->FrameBufferSize;
 
     Packet->Magic = MALI_DMA_PACKET_MAGIC;
     Packet->Size = sizeof(*Packet);
@@ -1055,8 +1083,11 @@ MaliBuildPacket(
             return MaliReject(__LINE__, STATUS_INVALID_PARAMETER);
 
         Physical = (ULONGLONG)Entry->PhysicalAddress.QuadPart;
-        if (Physical < SlabBase || Physical >= SlabEnd || Open->Size > SlabEnd - Physical)
+        if (Physical < SOFTGPU_APERTURE_BASE || Physical - SOFTGPU_APERTURE_BASE >= SegmentSize ||
+            Open->Size > SegmentSize - (Physical - SOFTGPU_APERTURE_BASE))
+        {
             return MaliReject(__LINE__, STATUS_INVALID_ADDRESS);
+        }
         Physical += Map->Offset;
         if ((Physical & (MALI_PGT_PAGE_SIZE - 1)) != 0)
             return MaliReject(__LINE__, STATUS_INVALID_PARAMETER);

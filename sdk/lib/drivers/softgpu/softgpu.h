@@ -207,6 +207,8 @@ typedef struct _SOFTGPU_APERTURE_RANGE
     PUCHAR     SystemVa;
     LONG       References;
     KEVENT     ZeroEvent;
+    /* Frame number of every page of the range, so a GPU with its own page tables can map the pages */
+    ULONG_PTR *Pfns;
 } SOFTGPU_APERTURE_RANGE, *PSOFTGPU_APERTURE_RANGE;
 
 /* CPU access to a run of segment addresses, held from acquire to release. */
@@ -1129,6 +1131,24 @@ SoftGpuValidateGpuVaRange(
 SIZE_T
 SoftGpuSegmentSize(
     _In_ PSOFTGPU_DEVICE Device);
+
+/* Receives each run of pages that backs part of a range of segment addresses, in order. */
+typedef NTSTATUS
+(*PSOFTGPU_APERTURE_PAGES_FN)(
+    _In_ PVOID Context,
+    _In_ ULONGLONG Offset,
+    _In_ PUCHAR SystemVa,
+    _In_reads_(Count) const ULONG_PTR *Pfns,
+    _In_ ULONG Count);
+
+/* Walks the pages mapped at segment addresses [Address, Address + Size); fails if any of them is not mapped. */
+NTSTATUS
+SoftGpuApertureEnumeratePages(
+    _In_ PSOFTGPU_DEVICE Device,
+    _In_ ULONGLONG Address,
+    _In_ ULONGLONG Size,
+    _In_ PSOFTGPU_APERTURE_PAGES_FN Function,
+    _In_opt_ PVOID Context);
 
 VOID
 SoftGpuReleaseApertureRanges(
