@@ -224,6 +224,45 @@ VOID D3DTestButton(HWND hPage, GUID *lpDevice, D3DTEST_API Api, UINT ButtonId)
         D3DTestAppendNote(hPage, Line);
 }
 
+/* Runs one API test the way its button does, without the dialog: dxdiag /d3dtest D3D10 */
+BOOL D3DTestByName(PCWSTR Name, PBOOL Known)
+{
+    D3DTEST_RESULT Result;
+    CHAR Message[128];
+    UINT Api;
+    BOOL Passed;
+
+    *Known = FALSE;
+    for (Api = 0; Api < ARRAYSIZE(D3DTestApis); ++Api)
+    {
+        WCHAR Wide[16];
+
+        if (!D3DTestApis[Api].Name || FAILED(StringCchPrintfW(Wide, ARRAYSIZE(Wide), L"%S", D3DTestApis[Api].Name)) ||
+            _wcsicmp(Wide, Name))
+            continue;
+        *Known = TRUE;
+        Passed = D3DRunTest(NULL, (D3DTEST_API)Api, FALSE, &Result);
+        if (SUCCEEDED(StringCchPrintfA(Message, ARRAYSIZE(Message), "DXDIAG_%s_PROCESS_%s stage=%s hr=0x%08lx frames=%u\n",
+                                       D3DTestApis[Api].Name, Passed ? "PASS" : "FAIL", Result.Stage ? Result.Stage : "-",
+                                       (ULONG)Result.Status, Result.Frames)))
+        {
+            WCHAR Path[MAX_PATH];
+            HANDLE File;
+            DWORD Written;
+
+            OutputDebugStringA(Message);
+            if (GetTempPathW(ARRAYSIZE(Path), Path) && SUCCEEDED(StringCchCatW(Path, ARRAYSIZE(Path), L"d3dtest_result.txt")) &&
+                (File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL)) != INVALID_HANDLE_VALUE)
+            {
+                WriteFile(File, Message, (DWORD)strlen(Message), &Written, NULL);
+                CloseHandle(File);
+            }
+        }
+        return Passed;
+    }
+    return FALSE;
+}
+
 BOOL D3D78BootTests(VOID)
 {
     D3DTEST_RESULT Result;
