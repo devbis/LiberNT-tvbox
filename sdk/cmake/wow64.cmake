@@ -23,9 +23,14 @@ set(WOW64_I386_MESA_LAVAPIPE_FILE)
 set(WOW64_I386_MESA_LAVAPIPE_MANIFEST_FILE)
 if(TARGET mesa_gallium)
     set(WOW64_I386_MESA_FILE "${WOW64_I386_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-icd/mesa_gallium.dll")
-    set(WOW64_I386_MESA_SOFTGPU_D3D_FILE "${WOW64_I386_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-d3d/softgpud3d.dll")
-    set(WOW64_I386_MESA_SOFTGPU_D3D12_FILE "${WOW64_I386_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-d3d/softgpud3d12.dll")
-    set(WOW64_I386_MESA_D3D10ZINK_FILE "${WOW64_I386_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-d3d/d3d10zink.dll")
+    # The nested i386 configuration receives MESA_LLVMPIPE_FROM_SOURCE from
+    # this build. Its soft-GPU D3D and Zink targets exist only in that mode;
+    # the native architecture's software UMDs are not i386 artifacts.
+    if(MESA_LLVMPIPE_FROM_SOURCE)
+        set(WOW64_I386_MESA_SOFTGPU_D3D_FILE "${WOW64_I386_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-d3d/softgpud3d.dll")
+        set(WOW64_I386_MESA_SOFTGPU_D3D12_FILE "${WOW64_I386_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-d3d/softgpud3d12.dll")
+        set(WOW64_I386_MESA_D3D10ZINK_FILE "${WOW64_I386_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-d3d/d3d10zink.dll")
+    endif()
     if(ARCH STREQUAL "arm64")
         set(WOW64_I386_MESA_D3D_FILE "${WOW64_I386_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-d3d/rpi5vc4d3d.dll")
     endif()
