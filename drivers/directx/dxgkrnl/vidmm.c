@@ -16584,6 +16584,10 @@ DxgkpVidMmCleanAllocationForSubmissionLockedImpl(
     Segment = &ADAPTER_SEGMENTS(Adapter)[Allocation->SegmentId - 1];
     if (!VidMmSegmentIsAperture(Segment))
         return STATUS_SUCCESS;
+    /* A coherent segment has nothing to clean; a miniport that keeps its own caches in step (Mali) does it for
+     * the ranges a job touches instead of every page of every allocation on each submission. */
+    if (Segment->Flags.CacheCoherent)
+        return STATUS_SUCCESS;
     if (KeGetCurrentIrql() != PASSIVE_LEVEL)
         return STATUS_INVALID_DEVICE_STATE;
 
