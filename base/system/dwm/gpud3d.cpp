@@ -1107,6 +1107,20 @@ BOOL CheckSharedSurfaceSupport()
 
 static IDXGIAdapter1 *CreateScanoutDevice(const WCHAR *DeviceName, ID3D11Device **Device, ID3D11DeviceContext **Context);
 
+/* HKLM\\SOFTWARE\\Microsoft\\Windows\\DWM ComposeOnRenderAdapter = 1: compose on a GPU that cannot scan out (render-only)
+ * and present a copy through the adapter that does, instead of composing in software. */
+static BOOL ComposeOnRenderAdapterEnabled()
+{
+    HKEY Key;
+    DWORD Value = 0, Size = sizeof(Value), Type = 0;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\DWM", 0, KEY_QUERY_VALUE, &Key) != ERROR_SUCCESS)
+        return FALSE;
+    if (RegQueryValueExW(Key, L"ComposeOnRenderAdapter", NULL, &Type, (LPBYTE)&Value, &Size) != ERROR_SUCCESS || Type != REG_DWORD)
+        Value = 0;
+    RegCloseKey(Key);
+    return Value != 0;
+}
+
 BOOL CreateDevice(IDXGIAdapter1 **Selected)
 {
     typedef HRESULT (WINAPI *CreateFactoryProc)(REFIID, void **);
@@ -1125,8 +1139,14 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
     QueryMainDisplay(MainDevice);
     LUID Owner;
     BOOL SkippedOwner = QueryPrimaryOutputAdapter(&Owner) && !HasNativeDriver(Owner);
-    for (ULONG Pass = 0; Pass < 4 && !Success; ++Pass)
+    /* Pass 4 is a render-only GPU composing for an output whose adapter has no Direct3D driver. */
+    const BOOL RenderAdapter = SkippedOwner && ComposeOnRenderAdapterEnabled();
+    const ULONG PassOrder[5] = {4, 0, 1, 2, 3};
+    for (ULONG PassIndex = 0; PassIndex < 5 && !Success; ++PassIndex)
     {
+        const ULONG Pass = PassOrder[PassIndex];
+        if (Pass == 4 && !RenderAdapter)
+            continue;
         for (ULONG Index = 0; !Success; ++Index)
         {
             IDXGIAdapter1 *Adapter = NULL;
@@ -1140,14 +1160,16 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
             BOOL IsSoftware = IsSoftwareAdapter(Desc.AdapterLuid, Desc);
             BOOL OwnsOutput = FALSE;
             BOOL ScansOut = TRUE;
-            if (SUCCEEDED(Status) && Desc.VendorId != 0 &&
-                (Pass < 2 ? !IsSoftware : IsSoftware) &&
+            if (SUCCEEDED(Status) && (Desc.VendorId != 0 || Pass == 4) &&
+                (Pass < 2 || Pass == 4 ? !IsSoftware : IsSoftware) &&
                 (Pass != 3 || SkippedOwner) &&
                 HasNativeDriver(Desc.AdapterLuid))
             {
                 /* A software adapter composes for an output listed under a skipped adapter. */
-                if (Pass == 3)
+                if (Pass == 3 || Pass == 4)
                     OwnsOutput = TRUE;
+                if (Pass == 4)
+                    ScansOut = FALSE;
                 for (ULONG OutputIndex = 0; !OwnsOutput; ++OutputIndex)
                 {
                     IDXGIOutput *Output = NULL;
@@ -1165,7 +1187,7 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
                         break;
                 }
             }
-            BOOL ScanoutCopy = OwnsOutput && DwmGpuComposesForScanoutDevice(ScansOut, Desc.DedicatedVideoMemory);
+            BOOL ScanoutCopy = OwnsOutput && (Pass == 4 || DwmGpuComposesForScanoutDevice(ScansOut, Desc.DedicatedVideoMemory));
             if (OwnsOutput)
             {
                 const D3D_FEATURE_LEVEL Levels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0};
