@@ -272,10 +272,21 @@ MaliAnyRunning(_In_ const MALI_CONTEXT *Context)
     return FALSE;
 }
 
+#define MALI_JOB_LOG_LIMIT 16
+static ULONG MaliJobLogCount;
+
 static VOID
 MaliFinishEntry(_Inout_ PMALI_CONTEXT Context, _Inout_ PMALI_RING_ENTRY Entry, _In_ NTSTATUS Result)
 {
     ASSERT(Entry->State == MaliEntryRunning);
+    /* The first jobs and every failure are logged: this is the record of what the GPU was asked to run and how it ended. */
+    if (MaliJobLogCount < MALI_JOB_LOG_LIMIT || !NT_SUCCESS(Result))
+    {
+        ++MaliJobLogCount;
+        DPRINT1("MALI-G31: job done fence %lu slot %lu result 0x%08lx js_status 0x%08lx %lu ms\n", Entry->Fence,
+                (ULONG)Entry->Packet.JobSlot, (ULONG)Result, MaliHwJobStatus(&Context->Hw, Entry->Packet.JobSlot),
+                (ULONG)((KeQueryInterruptTime() - Entry->StartTime) / 10000));
+    }
     Entry->State = MaliEntryDone;
     Entry->Result = Result;
     Context->SlotEntry[Entry->Packet.JobSlot] = NULL;
@@ -412,6 +423,11 @@ MaliProcessCore(_Inout_ PSOFTGPU_DEVICE Device)
         {
             Entry->State = MaliEntryRunning;
             Entry->StartTime = KeQueryInterruptTime();
+            if (MaliJobLogCount < MALI_JOB_LOG_LIMIT)
+            {
+                DPRINT1("MALI-G31: job start fence %lu slot %lu chain 0x%llx, %lu mapping(s)\n", Entry->Fence,
+                        (ULONG)Slot, (ULONGLONG)Entry->Packet.JobChain, (ULONG)Entry->Packet.MappingCount);
+            }
             Context->SlotEntry[Slot] = Entry;
             EarlierBusy = TRUE;
             continue;

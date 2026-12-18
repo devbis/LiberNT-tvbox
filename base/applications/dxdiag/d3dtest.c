@@ -224,6 +224,25 @@ VOID D3DTestButton(HWND hPage, GUID *lpDevice, D3DTEST_API Api, UINT ButtonId)
         D3DTestAppendNote(hPage, Line);
 }
 
+BOOL D3DTestReadbackEnabled;
+BOOL D3DTestConstantPixelShader;
+
+/* Appends a line to the debug output and to %TEMP%\\d3dtest_log.txt (headless mode diagnostics). */
+VOID D3DTestLogLine(PCSTR Line)
+{
+    WCHAR Path[MAX_PATH];
+    HANDLE File;
+    DWORD Written;
+
+    OutputDebugStringA(Line);
+    if (GetTempPathW(ARRAYSIZE(Path), Path) && SUCCEEDED(StringCchCatW(Path, ARRAYSIZE(Path), L"d3dtest_log.txt")) &&
+        (File = CreateFileW(Path, FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL)) != INVALID_HANDLE_VALUE)
+    {
+        WriteFile(File, Line, (DWORD)strlen(Line), &Written, NULL);
+        CloseHandle(File);
+    }
+}
+
 /* Runs one API test the way its button does, without the dialog: dxdiag /d3dtest D3D10 */
 BOOL D3DTestByName(PCWSTR Name, PBOOL Known)
 {
@@ -231,8 +250,24 @@ BOOL D3DTestByName(PCWSTR Name, PBOOL Known)
     CHAR Message[128];
     UINT Api;
     BOOL Passed;
+    WCHAR Api_Name[16];
+    PCWSTR Space = wcschr(Name, L' ');
+
+    /* "D3D10 const": diagnostic variant whose pixel shader returns a constant instead of the interpolated colour. */
+    D3DTestConstantPixelShader = Space != NULL && !_wcsicmp(Space + 1, L"const");
+    if (Space != NULL)
+    {
+        SIZE_T Length = (SIZE_T)(Space - Name);
+
+        if (Length >= ARRAYSIZE(Api_Name))
+            return FALSE;
+        CopyMemory(Api_Name, Name, Length * sizeof(WCHAR));
+        Api_Name[Length] = 0;
+        Name = Api_Name;
+    }
 
     *Known = FALSE;
+    D3DTestReadbackEnabled = TRUE;
     for (Api = 0; Api < ARRAYSIZE(D3DTestApis); ++Api)
     {
         WCHAR Wide[16];

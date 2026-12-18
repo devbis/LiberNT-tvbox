@@ -120,6 +120,9 @@ extern const CHAR D3DTestShaderSource[];
 VOID D3DTestButton(HWND hPage, GUID *lpDevice, D3DTEST_API Api, UINT ButtonId);
 BOOL D3D78BootTests(VOID);
 BOOL D3DTestByName(PCWSTR Name, PBOOL Known);
+extern BOOL D3DTestReadbackEnabled;
+extern BOOL D3DTestConstantPixelShader;
+VOID D3DTestLogLine(PCSTR Line);
 typedef struct
 {
     RECT Window;

@@ -45,7 +45,14 @@ static BOOL D3D10CreateShaders(D3D10_TEST *Test, PD3DTEST_RESULT Result)
     hr = D3DCompile(D3DTestShaderSource, strlen(D3DTestShaderSource), NULL, NULL, NULL, "VSMain", "vs_4_0", 0, 0, &VertexCode, NULL);
     if (FAILED(hr))
         return D3D10Fail(Result, "compile-vertex-shader", hr);
-    hr = D3DCompile(D3DTestShaderSource, strlen(D3DTestShaderSource), NULL, NULL, NULL, "PSMain", "ps_4_0", 0, 0, &PixelCode, NULL);
+    {
+        static const CHAR ConstantPixelShader[] =
+            "struct VertexOut { float4 Position : SV_Position; float4 Color : COLOR; };\n"
+            "float4 PSMain(VertexOut Input) : SV_Target { return float4(1.0, 0.0, 0.0, 1.0); }\n";
+        PCSTR PixelSource = D3DTestConstantPixelShader ? ConstantPixelShader : D3DTestShaderSource;
+
+        hr = D3DCompile(PixelSource, strlen(PixelSource), NULL, NULL, NULL, "PSMain", "ps_4_0", 0, 0, &PixelCode, NULL);
+    }
     if (FAILED(hr))
         D3D10Fail(Result, "compile-pixel-shader", hr);
     else if (FAILED(hr = ID3D10Device_CreateVertexShader(Test->Device, ID3D10Blob_GetBufferPointer(VertexCode), ID3D10Blob_GetBufferSize(VertexCode), &Test->VertexShader)))
@@ -132,6 +139,54 @@ static BOOL D3D10Setup(D3D10_TEST *Test, HWND hWnd, PD3DTEST_RESULT Result)
     return TRUE;
 }
 
+/* Diagnostic: copy the back buffer to a staging texture and count the pixels that are not black. */
+static VOID D3D10Readback(D3D10_TEST *Test, UINT Frame)
+{
+    ID3D10Texture2D *Back = NULL, *Staging = NULL;
+    D3D10_TEXTURE2D_DESC Desc;
+    D3D10_MAPPED_TEXTURE2D Map;
+    CHAR Line[128];
+    UINT X, Y, Lit = 0, Total;
+    HRESULT hr;
+
+    hr = IDXGISwapChain_GetBuffer(Test->SwapChain, 0, &IID_ID3D10Texture2D, (void **)&Back);
+    if (FAILED(hr))
+        return;
+    ID3D10Texture2D_GetDesc(Back, &Desc);
+    Desc.Usage = D3D10_USAGE_STAGING;
+    Desc.BindFlags = 0;
+    Desc.CPUAccessFlags = D3D10_CPU_ACCESS_READ;
+    Desc.MiscFlags = 0;
+    hr = ID3D10Device_CreateTexture2D(Test->Device, &Desc, NULL, &Staging);
+    if (SUCCEEDED(hr))
+    {
+        ID3D10Device_CopyResource(Test->Device, (ID3D10Resource *)Staging, (ID3D10Resource *)Back);
+        hr = ID3D10Texture2D_Map(Staging, 0, D3D10_MAP_READ, 0, &Map);
+        if (SUCCEEDED(hr))
+        {
+            /* Pixel (0,0) is background in every scene: count what differs from it. */
+            UINT Background = *(const UINT *)Map.pData & 0x00ffffff;
+
+            for (Y = 0; Y < Desc.Height; ++Y)
+            {
+                const UINT *Row = (const UINT *)((const BYTE *)Map.pData + (SIZE_T)Y * Map.RowPitch);
+
+                for (X = 0; X < Desc.Width; ++X)
+                    if ((Row[X] & 0x00ffffff) != Background)
+                        ++Lit;
+            }
+            ID3D10Texture2D_Unmap(Staging, 0);
+        }
+    }
+    Total = Desc.Width * Desc.Height;
+    if (SUCCEEDED(StringCchPrintfA(Line, ARRAYSIZE(Line), "DXDIAG_D3D10_READBACK frame=%u hr=0x%08lx %ux%u different-from-background=%u of %u\r\n",
+                                   Frame, (ULONG)hr, Desc.Width, Desc.Height, Lit, Total)))
+        D3DTestLogLine(Line);
+    if (Staging)
+        ID3D10Texture2D_Release(Staging);
+    ID3D10Texture2D_Release(Back);
+}
+
 static BOOL D3D10Render(D3D10_TEST *Test, PD3DTEST_RESULT Result)
 {
     static const FLOAT Black[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
@@ -149,10 +204,33 @@ static BOOL D3D10Render(D3D10_TEST *Test, PD3DTEST_RESULT Result)
         if (FAILED(hr))
             return D3D10Fail(Result, "map-vertex-buffer", hr);
         D3DTestToClipSpace(Mapped, Vertices, Count, Test->Width, Test->Height);
+        if (D3DTestReadbackEnabled && Result->Frames < 10)
+        {
+            /* Diagnostics: one big red triangle covering the whole target, so the scene's own geometry is out of the picture. */
+            static const FLOAT Big[3][4] = { { -1.0f, -1.0f, 0.5f, 1.0f }, { 3.0f, -1.0f, 0.5f, 1.0f }, { -1.0f, 3.0f, 0.5f, 1.0f } };
+            UINT v;
+
+            for (v = 0; v < 3; ++v)
+            {
+                CopyMemory(Mapped[v].Position, Big[v], sizeof(Big[v]));
+                Mapped[v].Color[0] = 1.0f;
+                Mapped[v].Color[1] = 0.0f;
+                Mapped[v].Color[2] = 0.0f;
+                Mapped[v].Color[3] = 1.0f;
+            }
+            Count = 3;
+        }
         ID3D10Buffer_Unmap(Test->Buffer);
 
-        ID3D10Device_ClearRenderTargetView(Test->Device, Test->Target, Black);
+        {
+            static const FLOAT Blue[4] = { 0.0f, 0.0f, 0.5f, 1.0f };
+
+            /* Headless diagnostics clear to a colour, so an empty read-back separates a broken clear from a broken draw. */
+            ID3D10Device_ClearRenderTargetView(Test->Device, Test->Target, D3DTestReadbackEnabled ? Blue : Black);
+        }
         ID3D10Device_Draw(Test->Device, Count, 0);
+        if (D3DTestReadbackEnabled && (Result->Frames == 2 || Result->Frames == 20))
+            D3D10Readback(Test, Result->Frames);
         hr = IDXGISwapChain_Present(Test->SwapChain, 0, 0);
         if (FAILED(hr))
             return D3D10Fail(Result, "present", hr);
