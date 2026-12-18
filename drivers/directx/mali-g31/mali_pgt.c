@@ -136,13 +136,14 @@ MaliPgtMap(
     if (!(Flags & MALI_MAP_EXECUTE))
         Pte |= MALI_PTE_XN;
 
-    for (Offset = 0; Offset < Size; Offset += MALI_PGT_PAGE_SIZE)
+    for (Offset = 0; Offset < Size;)
     {
         ULONGLONG Va = GpuVa + Offset;
         PULONGLONG L1 = Pgt->Base;
         PULONGLONG L2;
         PULONGLONG L3;
-        PULONGLONG Slot;
+        ULONG Index = MALI_PGT_INDEX(Va, MALI_PGT_L3_SHIFT);
+        ULONGLONG Count = min((ULONGLONG)(MALI_PGT_ENTRIES - Index), (Size - Offset) / MALI_PGT_PAGE_SIZE);
 
         L2 = MaliPgtNextTable(Pgt, &L1[MALI_PGT_INDEX(Va, MALI_PGT_L1_SHIFT)]);
         if (L2 == NULL)
@@ -150,10 +151,13 @@ MaliPgtMap(
         L3 = MaliPgtNextTable(Pgt, &L2[MALI_PGT_INDEX(Va, MALI_PGT_L2_SHIFT)]);
         if (L3 == NULL)
             return STATUS_INSUFFICIENT_RESOURCES;
-        Slot = &L3[MALI_PGT_INDEX(Va, MALI_PGT_L3_SHIFT)];
-        if (*Slot != 0)
-            return STATUS_OBJECT_NAME_COLLISION;
-        *Slot = ((Physical + Offset) & MALI_PTE_ADDRESS_MASK) | Pte;
+        /* One leaf table covers 2 MiB: fill its run of entries without walking from the root again */
+        for (; Count != 0; --Count, ++Index, Offset += MALI_PGT_PAGE_SIZE)
+        {
+            if (L3[Index] != 0)
+                return STATUS_OBJECT_NAME_COLLISION;
+            L3[Index] = ((Physical + Offset) & MALI_PTE_ADDRESS_MASK) | Pte;
+        }
     }
     KeMemoryBarrier();
     return STATUS_SUCCESS;
