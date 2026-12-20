@@ -129,6 +129,10 @@ BrcmBtSetShutdown(
     _In_ BOOLEAN Powered);
 
 NTSTATUS
+BrcmBtMuxUartPins(
+    _In_ PBRCMBT_DEVICE Dev);
+
+NTSTATUS
 BrcmBtConfigureUart(
     _In_ PBRCMBT_DEVICE Dev,
     _In_ ULONG BaudRate);
