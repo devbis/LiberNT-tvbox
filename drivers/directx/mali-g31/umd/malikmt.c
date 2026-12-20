@@ -34,6 +34,8 @@ struct _MALIKMT_DEVICE
     D3DKMT_HANDLE hDevice;
     D3DKMT_HANDLE hContext;
     BOOL Runtime;
+    LUID AdapterLuid;
+    BOOL HasLuid;
     HANDLE RtAdapter;
     HANDLE RtDevice;
     HANDLE RtContext;
@@ -341,13 +343,58 @@ MaliKmtStart(_Inout_ MALIKMT_DEVICE *Device)
     return malikmt_bo_create(Device, MALIKMT_SYNC_BYTES, &Device->Sync);
 }
 
+/* Create the KMT device on an opened adapter and start it; the QUERY_INFO escape rejects adapters that are not a Mali. */
+static NTSTATUS
+MaliKmtTryAdapter(_Inout_ MALIKMT_DEVICE *Device, _In_ D3DKMT_HANDLE hAdapter)
+{
+    D3DKMT_CREATEDEVICE CreateDevice;
+    NTSTATUS Status;
+
+    Device->hAdapter = hAdapter;
+    RtlZeroMemory(&CreateDevice, sizeof(CreateDevice));
+    CreateDevice.hAdapter = hAdapter;
+    Status = D3DKMTCreateDevice(&CreateDevice);
+    if (NT_SUCCESS(Status))
+    {
+        Device->hDevice = CreateDevice.hDevice;
+        Status = MaliKmtStart(Device);
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        if (Device->hDevice != 0)
+        {
+            D3DKMT_DESTROYDEVICE Destroy;
+
+            RtlZeroMemory(&Destroy, sizeof(Destroy));
+            Destroy.hDevice = Device->hDevice;
+            (void)D3DKMTDestroyDevice(&Destroy);
+            Device->hDevice = 0;
+        }
+        Device->hContext = 0;
+        RtlZeroMemory(&Device->Sync, sizeof(Device->Sync));
+    }
+    return Status;
+}
+
+static VOID
+MaliKmtCloseAdapterHandle(_In_ D3DKMT_HANDLE hAdapter)
+{
+    D3DKMT_CLOSEADAPTER Close;
+
+    RtlZeroMemory(&Close, sizeof(Close));
+    Close.hAdapter = hAdapter;
+    (void)D3DKMTCloseAdapter(&Close);
+}
+
 MALIKMT_STATUS
 malikmt_open(MALIKMT_DEVICE **DeviceOut)
 {
     MALIKMT_DEVICE *Device;
     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME OpenAdapter;
-    D3DKMT_CREATEDEVICE CreateDevice;
-    NTSTATUS Status;
+    D3DKMT_ENUMADAPTERS2 Enum;
+    D3DKMT_ADAPTERINFO Infos[16];
+    NTSTATUS Status = STATUS_NO_SUCH_DEVICE;
+    ULONG i;
 
     if (DeviceOut == NULL)
         return STATUS_INVALID_PARAMETER;
@@ -360,23 +407,51 @@ malikmt_open(MALIKMT_DEVICE **DeviceOut)
     InitializeCriticalSection(&Device->WaitLock);
     Device->WaitLockInitialized = TRUE;
 
+    /*
+     * The Mali adapter is render-only, so it has no GDI display name. Walk every adapter first and keep the one that
+     * answers the Mali escape; only if none does, fall back to the display adapter (older single-adapter setups).
+     */
+    RtlZeroMemory(&Enum, sizeof(Enum));
+    RtlZeroMemory(Infos, sizeof(Infos));
+    Enum.NumAdapters = ARRAYSIZE(Infos);
+    Enum.pAdapters = Infos;
+    if (NT_SUCCESS(D3DKMTEnumAdapters2(&Enum)))
+    {
+        BOOL Found = FALSE;
+
+        for (i = 0; i < Enum.NumAdapters && i < ARRAYSIZE(Infos); i++)
+        {
+            if (!Found)
+            {
+                Status = MaliKmtTryAdapter(Device, Infos[i].hAdapter);
+                if (NT_SUCCESS(Status))
+                {
+                    Found = TRUE;
+                    Device->AdapterLuid = Infos[i].AdapterLuid;
+                    Device->HasLuid = TRUE;
+                    continue; /* the handle now belongs to Device */
+                }
+            }
+            MaliKmtCloseAdapterHandle(Infos[i].hAdapter);
+        }
+        Device->hAdapter = Found ? Device->hAdapter : 0;
+        if (Found)
+        {
+            *DeviceOut = Device;
+            return STATUS_SUCCESS;
+        }
+    }
+
     RtlZeroMemory(&OpenAdapter, sizeof(OpenAdapter));
     wcscpy(OpenAdapter.DeviceName, L"\\\\.\\DISPLAY1");
     Status = D3DKMTOpenAdapterFromGdiDisplayName(&OpenAdapter);
     if (!NT_SUCCESS(Status))
         goto Failure;
-    Device->hAdapter = OpenAdapter.hAdapter;
-
-    RtlZeroMemory(&CreateDevice, sizeof(CreateDevice));
-    CreateDevice.hAdapter = Device->hAdapter;
-    Status = D3DKMTCreateDevice(&CreateDevice);
+    Status = MaliKmtTryAdapter(Device, OpenAdapter.hAdapter);
     if (!NT_SUCCESS(Status))
         goto Failure;
-    Device->hDevice = CreateDevice.hDevice;
-
-    Status = MaliKmtStart(Device);
-    if (!NT_SUCCESS(Status))
-        goto Failure;
+    Device->AdapterLuid = OpenAdapter.AdapterLuid;
+    Device->HasLuid = TRUE;
 
     *DeviceOut = Device;
     return STATUS_SUCCESS;
@@ -710,6 +785,110 @@ MALIKMT_STATUS
 malikmt_bo_create_shared(MALIKMT_DEVICE *Device, uint32_t Size, MALIKMT_BO *Bo, uint32_t *Share)
 {
     return MaliKmtBoCreate(Device, Size, TRUE, Bo, Share);
+}
+
+/* Runtime-private descriptor DWM reads from a shared allocation (DWM_DX_SHARED_SURFACE_INFO). */
+typedef struct _MALIKMT_DWM_SURFACE_INFO
+{
+    ULONG Magic;
+    ULONG Version;
+    ULONG Width;
+    ULONG Height;
+    ULONG Pitch;
+    ULONG Format;
+} MALIKMT_DWM_SURFACE_INFO;
+
+#define MALIKMT_DWM_INFO_MAGIC       0x53585744UL /* 'DWXS' */
+#define MALIKMT_DWM_INFO_VERSION_GPU 2UL
+#define MALIKMT_DWM_FORMAT_B8G8R8A8  87UL
+
+MALIKMT_STATUS
+malikmt_bo_create_dwm_shared(
+    MALIKMT_DEVICE *Device,
+    uint32_t Size,
+    uint32_t Width,
+    uint32_t Height,
+    const void *ResourceData,
+    uint32_t ResourceDataSize,
+    MALIKMT_BO *Bo,
+    uint32_t *Share)
+{
+    D3DKMT_CREATEALLOCATION Create;
+    D3DDDI_ALLOCATIONINFO Info;
+    SOFTGPU_ALLOCATION_PRIVATE_DATA Private;
+    MALIKMT_RESOURCE_PRIVATE ResourcePrivate;
+    MALIKMT_DWM_SURFACE_INFO Dwm;
+    NTSTATUS Status;
+
+    if (Device == NULL || Bo == NULL || Share == NULL || Size == 0 || Size > MALIKMT_MAX_BO_BYTES || Width == 0 ||
+        Height == 0 || ResourceData == NULL || ResourceDataSize == 0 || ResourceDataSize > MALIKMT_RESOURCE_DATA_MAX)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if (Device->Runtime)
+        return STATUS_NOT_SUPPORTED;
+    RtlZeroMemory(Bo, sizeof(*Bo));
+    *Share = 0;
+
+    MaliKmtFillPrivate(&Private, Size, NULL);
+    RtlZeroMemory(&ResourcePrivate, sizeof(ResourcePrivate));
+    ResourcePrivate.Magic = MALIKMT_RESOURCE_MAGIC;
+    ResourcePrivate.Version = MALIKMT_RESOURCE_VERSION;
+    ResourcePrivate.BoSize = Size;
+    ResourcePrivate.DataSize = ResourceDataSize;
+    RtlCopyMemory(ResourcePrivate.Data, ResourceData, ResourceDataSize);
+    /* A GPU texture carries the descriptor without a pitch: its layout belongs to the driver. */
+    RtlZeroMemory(&Dwm, sizeof(Dwm));
+    Dwm.Magic = MALIKMT_DWM_INFO_MAGIC;
+    Dwm.Version = MALIKMT_DWM_INFO_VERSION_GPU;
+    Dwm.Width = Width;
+    Dwm.Height = Height;
+    Dwm.Format = MALIKMT_DWM_FORMAT_B8G8R8A8;
+
+    RtlZeroMemory(&Create, sizeof(Create));
+    RtlZeroMemory(&Info, sizeof(Info));
+    Info.pPrivateDriverData = &Private;
+    Info.PrivateDriverDataSize = sizeof(Private);
+    Create.hDevice = Device->hDevice;
+    Create.NumAllocations = 1;
+    Create.pAllocationInfo = &Info;
+    Create.Flags.CreateResource = 1;
+    Create.Flags.CreateShared = 1;
+    Create.pPrivateRuntimeData = &Dwm;
+    Create.PrivateRuntimeDataSize = sizeof(Dwm);
+    Create.pPrivateDriverData = &ResourcePrivate;
+    Create.PrivateDriverDataSize = sizeof(ResourcePrivate);
+    Status = D3DKMTCreateAllocation(&Create);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Info.hAllocation == 0 || Create.hResource == 0 || Create.hGlobalShare == 0)
+    {
+        if (Create.hResource != 0)
+        {
+            D3DKMT_DESTROYALLOCATION Destroy;
+
+            RtlZeroMemory(&Destroy, sizeof(Destroy));
+            Destroy.hDevice = Device->hDevice;
+            Destroy.hResource = Create.hResource;
+            (void)D3DKMTDestroyAllocation(&Destroy);
+        }
+        return STATUS_INVALID_DEVICE_STATE;
+    }
+    Bo->hAllocation = Info.hAllocation;
+    Bo->hResource = Create.hResource;
+    Bo->Size = Size;
+    *Share = Create.hGlobalShare;
+    return STATUS_SUCCESS;
+}
+
+BOOL
+malikmt_adapter_luid(const MALIKMT_DEVICE *Device, uint32_t *LowPart, int32_t *HighPart)
+{
+    if (Device == NULL || !Device->HasLuid || LowPart == NULL || HighPart == NULL)
+        return FALSE;
+    *LowPart = Device->AdapterLuid.LowPart;
+    *HighPart = Device->AdapterLuid.HighPart;
+    return TRUE;
 }
 
 MALIKMT_STATUS
