@@ -38,7 +38,9 @@ BrcmBtThread(
     PBRCMBT_PACKET Packet;
     NTSTATUS Status;
 
-    Status = BrcmBtSetShutdown(Dev, FALSE);
+    Status = BrcmBtMuxUartPins(Dev);
+    if (NT_SUCCESS(Status))
+        Status = BrcmBtSetShutdown(Dev, FALSE);
     if (NT_SUCCESS(Status))
     {
         BrcmBtSleep(50);

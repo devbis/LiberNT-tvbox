@@ -1,0 +1,41 @@
+; PROJECT:     LiberNT Amlogic Meson UART controller placeholder driver
+; LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+; PURPOSE:     Lets a Meson UART node start so the devices on its serial line are reported
+
+[Version]
+Signature = "$Windows NT$"
+Class = System
+ClassGUID = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider = %LiberNT%
+CatalogFile = mesonuart.cat
+DriverVer = 12/20/2026,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[Manufacturer]
+%LiberNT% = LiberNT,NTARM64
+
+[LiberNT.NTARM64]
+%MesonUart.DeviceDesc% = MesonUart_Inst,FDT\amlogic_meson-g12a-uart
+
+[MesonUart_Inst.NT]
+CopyFiles = MesonUart_CopyFiles
+
+[MesonUart_CopyFiles]
+mesonuart.sys
+
+[MesonUart_Inst.NT.Services]
+AddService = mesonuart,0x00000002,MesonUart_Service
+
+[MesonUart_Service]
+DisplayName = %MesonUart.ServiceDesc%
+ServiceType = 1
+StartType = 3
+ErrorControl = 1
+ServiceBinary = %12%\mesonuart.sys
+
+[Strings]
+LiberNT = "LiberNT Project"
+MesonUart.DeviceDesc = "Amlogic Meson UART"
+MesonUart.ServiceDesc = "LiberNT Amlogic Meson UART Driver"

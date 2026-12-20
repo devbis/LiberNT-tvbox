@@ -119,7 +119,7 @@ BrcmEnableUartClock(
             if (CellCount != 1)
                 return STATUS_NOT_SUPPORTED;
             ClockId = FdtReadBigEndian32(Clocks + Offset);
-            if (ClockId != 0x39) /* CLKID_UART0 in the S905X3 clock tree. */
+            if (ClockId != 0x1c) /* CLKID_UART0 (28) of the G12A/SM1 clock controller: uart_A, which carries the radio. */
                 return STATUS_NOT_SUPPORTED;
 
             HhiNode = FdtDriverFindParentNode(Tree, ClockNode);
@@ -261,6 +261,31 @@ BrcmWriteRegisterField(
     Current = READ_REGISTER_ULONG((PULONG)((PUCHAR)Registers + Offset));
     WRITE_REGISTER_ULONG((PULONG)((PUCHAR)Registers + Offset), (Current & ~Mask) | (Value & Mask));
     return STATUS_SUCCESS;
+}
+
+/*
+ * Route uart_A to the module: TX/RX/CTS/RTS are GPIOX_12..15, all function 1. The device tree asks for this through
+ * pinctrl-0, and nothing applies it for us, so a UART left unmuxed by the earlier boot stage would stay deaf.
+ */
+NTSTATUS
+BrcmBtMuxUartPins(
+    _In_ PBRCMBT_DEVICE Dev)
+{
+    const BRCM_GPIO_BANK *Bank = BrcmFindGpioBank(BRCM_GPIOX_FIRST);
+    ULONG Pin, RelativePin, MuxRegister, MuxShift;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    if (Bank == NULL)
+        return STATUS_NOT_SUPPORTED;
+    for (Pin = 12; Pin <= 15 && NT_SUCCESS(Status); Pin++)
+    {
+        RelativePin = Pin;
+        MuxRegister = (Bank->PinMuxRegister + RelativePin / 8) * sizeof(ULONG);
+        MuxShift = (RelativePin % 8) * 4;
+        Status = BrcmWriteRegisterField(Dev->MuxRegisters, Dev->MuxRegisterLength, MuxRegister,
+                                        0xFUL << MuxShift, 1UL << MuxShift);
+    }
+    return Status;
 }
 
 NTSTATUS
