@@ -80,6 +80,21 @@ MALIKMT_STATUS malikmt_bo_create(MALIKMT_DEVICE *Device, uint32_t Size, MALIKMT_
 /* A shared BO is a resource of its own; Share names it to other processes for malikmt_bo_open_shared(). */
 MALIKMT_STATUS malikmt_bo_create_shared(MALIKMT_DEVICE *Device, uint32_t Size, MALIKMT_BO *Bo, uint32_t *Share);
 MALIKMT_STATUS malikmt_bo_open_shared(MALIKMT_DEVICE *Device, uint32_t Share, MALIKMT_BO *Bo);
+/*
+ * Non-runtime mode. A shared 2D render target another adapter's compositor can open: ResourceData (at most 64 bytes) is
+ * what the D3D10 OpenResource of the owning UMD reads back, Width/Height go into the DWM surface descriptor.
+ */
+MALIKMT_STATUS malikmt_bo_create_dwm_shared(
+    MALIKMT_DEVICE *Device,
+    uint32_t Size,
+    uint32_t Width,
+    uint32_t Height,
+    const void *ResourceData,
+    uint32_t ResourceDataSize,
+    MALIKMT_BO *Bo,
+    uint32_t *Share);
+/* The LUID of the adapter the device is open on, as a low/high pair; FALSE when it is not known. */
+int malikmt_adapter_luid(const MALIKMT_DEVICE *Device, uint32_t *LowPart, int32_t *HighPart);
 /* A linear 2D surface the miniport can present or copy; D3dFormat is a D3DDDIFORMAT. */
 typedef struct _MALIKMT_SURFACE
 {
