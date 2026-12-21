@@ -1,0 +1,156 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Mon, 21 Dec 2026 18:17:55 +0400
+Subject: [PATCH] vontar-x3: x3disp (4-digit 7-segment front panel) and x3led
+ commands
+
+---
+ board/amlogic/vontar-x3/vontar-x3.c | 135 ++++++++++++++++++++++++++++
+ 1 file changed, 135 insertions(+)
+
+diff --git a/board/amlogic/vontar-x3/vontar-x3.c b/board/amlogic/vontar-x3/vontar-x3.c
+index fd937081..c011271e 100644
+--- a/board/amlogic/vontar-x3/vontar-x3.c
++++ b/board/amlogic/vontar-x3/vontar-x3.c
+@@ -74,3 +74,138 @@ static int do_x3reset(struct cmd_tbl *cmdtp, int flag, int argc, char *const arg
+ }
+ 
+ U_BOOT_CMD(x3reset, 2, 0, do_x3reset, "reset with an Amlogic reboot reason", "[reason]");
++
++#include <asm/gpio.h>
++#include <linux/delay.h>
++
++/*
++ * Front panel of the Vontar X3: a 4-digit 7-segment display (vendor driver aml_fd655, a 2-wire FD650/FD655 style chip)
++ * on periphs pins 63 (data) and 64 (clock) in the mainline numbering of this U-Boot (the vendor DTB says 64 and 65: its numbering is one higher after GPIOC), and sys_led on GPIOAO_11. x3disp shows up to 4 characters, x3led turns the
++ * LED on/off. FD650 protocol: START, command byte, data byte, STOP (SDA falls while SCL is high / rises while SCL is
++ * high); 0x48 = system (data 0x01 = on, brightness in bits 6:4), digits at 0x68 0x6a 0x6c 0x6e, segments a..g = bits 0..6,
++ * dp = bit 7.
++ */
++#define X3_DISP_DAT "periphs-banks63"
++#define X3_DISP_CLK "periphs-banks64"
++#define X3_LED "aobus-banks11"
++#define X3_WIRE_US 125	/* the vendor driver waits about 125 us between edges */
++
++static int x3_pin(const char *name)
++{
++	struct udevice *dev;
++	unsigned int off;
++	unsigned int gpio;
++
++	if (gpio_lookup_name(name, &dev, &off, &gpio))
++		return -1;
++	gpio_request(gpio, "x3");
++	return gpio;
++}
++
++static u8 x3_seg(char c)
++{
++	static const struct { char c; u8 s; } map[] = {
++		{'0', 0x3f}, {'1', 0x06}, {'2', 0x5b}, {'3', 0x4f}, {'4', 0x66}, {'5', 0x6d}, {'6', 0x7d}, {'7', 0x07},
++		{'8', 0x7f}, {'9', 0x6f}, {'A', 0x77}, {'b', 0x7c}, {'C', 0x39}, {'c', 0x58}, {'d', 0x5e}, {'E', 0x79},
++		{'F', 0x71}, {'H', 0x76}, {'h', 0x74}, {'I', 0x06}, {'i', 0x04}, {'L', 0x38}, {'n', 0x54}, {'o', 0x5c},
++		{'P', 0x73}, {'r', 0x50}, {'S', 0x6d}, {'t', 0x78}, {'U', 0x3e}, {'u', 0x1c}, {'y', 0x6e}, {'-', 0x40},
++		{'_', 0x08}, {' ', 0x00},
++	};
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(map); i++)
++		if (map[i].c == c)
++			return map[i].s;
++	return 0;
++}
++
++static void x3_wire_byte(int dat, int clk, u8 v)
++{
++	int i;
++
++	for (i = 7; i >= 0; i--) {
++		gpio_set_value(dat, (v >> i) & 1);
++		udelay(X3_WIRE_US);
++		gpio_set_value(clk, 1);
++		udelay(X3_WIRE_US);
++		gpio_set_value(clk, 0);
++		udelay(X3_WIRE_US);
++	}
++	/* ack slot: release the line, one clock */
++	gpio_direction_input(dat);
++	udelay(X3_WIRE_US);
++	gpio_set_value(clk, 1);
++	udelay(X3_WIRE_US);
++	gpio_set_value(clk, 0);
++	udelay(X3_WIRE_US);
++	gpio_direction_output(dat, 0);
++}
++
++static void x3_wire_write(int dat, int clk, u8 cmd, u8 val)
++{
++	gpio_set_value(dat, 1);
++	gpio_set_value(clk, 1);
++	udelay(X3_WIRE_US);
++	gpio_set_value(dat, 0);		/* START */
++	udelay(X3_WIRE_US);
++	gpio_set_value(clk, 0);
++	udelay(X3_WIRE_US);
++	x3_wire_byte(dat, clk, cmd);
++	x3_wire_byte(dat, clk, val);
++	gpio_set_value(dat, 0);
++	udelay(X3_WIRE_US);
++	gpio_set_value(clk, 1);
++	udelay(X3_WIRE_US);
++	gpio_set_value(dat, 1);		/* STOP */
++	udelay(X3_WIRE_US);
++}
++
++static int do_x3disp(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
++{
++	/* 0x68 is the rightmost digit, 0x6e the leftmost; 0x66 holds the colon / icons */
++	static const u8 digit[4] = {0x6e, 0x6c, 0x6a, 0x68};
++	u8 seg[4] = {0, 0, 0, 0};
++	int dat, clk, i;
++
++	if (argc < 2)
++		return CMD_RET_USAGE;
++	dat = x3_pin(X3_DISP_DAT);
++	clk = x3_pin(X3_DISP_CLK);
++	if (dat < 0 || clk < 0) {
++		printf("x3disp: pins not found\n");
++		return 1;
++	}
++	gpio_direction_output(dat, 1);
++	gpio_direction_output(clk, 1);
++
++	if (!strcmp(argv[1], "raw")) {
++		for (i = 0; i < 4 && i + 2 < argc; i++)
++			seg[i] = hextoul(argv[i + 2], NULL);
++	} else if (!strcmp(argv[1], "off")) {
++		x3_wire_write(dat, clk, 0x48, 0x00);
++		return 0;
++	} else {
++		for (i = 0; i < 4 && argv[1][i]; i++)
++			seg[i] = x3_seg(argv[1][i]);
++	}
++	x3_wire_write(dat, clk, 0x48, 0x01);	/* display on (as the vendor driver) */
++	for (i = 0; i < 4; i++)
++		x3_wire_write(dat, clk, digit[i], seg[i]);
++	x3_wire_write(dat, clk, 0x66, 0x00);
++	return 0;
++}
++
++U_BOOT_CMD(x3disp, 6, 0, do_x3disp, "front panel 7-segment display",
++	   "<text up to 4 chars> | raw <s0> <s1> <s2> <s3> | off");
++
++static int do_x3led(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
++{
++	int pin = x3_pin(X3_LED);
++
++	if (argc < 2 || pin < 0)
++		return CMD_RET_USAGE;
++	gpio_direction_output(pin, !strcmp(argv[1], "on"));
++	return 0;
++}
++
++U_BOOT_CMD(x3led, 2, 0, do_x3led, "sys_led", "on|off");
+-- 
+2.54.0 (Apple Git-157)
+
