@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Mon, 21 Dec 2026 21:34:05 +0400
+Subject: [PATCH] vontar-x3: retry USB enumeration before the stick boot (the
+ stick is not ready on a cold start)
+
+---
+ board/amlogic/vontar-x3/vontar-x3.env | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/board/amlogic/vontar-x3/vontar-x3.env b/board/amlogic/vontar-x3/vontar-x3.env
+index 980b9a55..d285d290 100644
+--- a/board/amlogic/vontar-x3/vontar-x3.env
++++ b/board/amlogic/vontar-x3/vontar-x3.env
+@@ -56,5 +56,6 @@ button_pin=aobus-banks3
+ button_hold=echo AV button: USB drive boot. Keep holding: 6 s eMMC as USB disk (UMS), 12 s boot0, 18 s boot1; setenv want_usb 1; x3disp USb; setenv n 0; setenv stop 0; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36; do if itest ${stop} == 0; then if gpio input ${button_pin}; then sleep 0.5; setexpr n ${n} + 1; setexpr blink ${n} % 2; if itest ${blink} == 1; then x3led on; else x3led off; fi; if itest ${n} == 12; then echo 6 s: release now for UMS eMMC; x3disp diSC; fi; if itest ${n} == 24; then echo 12 s: release now for UMS boot0; x3disp bt-0; fi; else setenv stop 1; fi; fi; done; if itest ${n} >= 12; then setenv want_ums 1; setenv ums_part 2; setenv ums_label diSC; fi; if itest ${n} >= 24; then setenv ums_part 2.1; setenv ums_label bt-0; fi; if itest ${n} >= 36; then setenv ums_part 2.2; setenv ums_label bt-1; fi; x3led off
+ ums_run=x3led on; x3disp ${ums_label}; echo UMS: mmc ${ums_part} as USB disk on the OTG port, Ctrl-C on the UART leaves it (the reboot reason goes back to normal), or unplug the power; ums 0 mmc ${ums_part}; x3reset 1
+ want_usb_check=setenv want_usb 0; setenv want_ums 0; if itest.l *${usb_marker_addr} == ${usb_marker_magic}; then setenv want_usb 1; mw.l ${usb_marker_addr} 0; fi; if gpio input ${button_pin}; then run button_hold; fi; setexpr.l reboot_reason *${reason_reg}; setexpr reboot_reason ${reboot_reason} / 0x1000; setexpr reboot_reason ${reboot_reason} % 0x10; echo reboot reason ${reboot_reason}; if itest ${reboot_reason} == 3; then setenv want_usb 1; fi; if itest ${reboot_reason} == 4; then setenv want_ums 1; setenv ums_part 2; setenv ums_label diSC; fi; if itest ${reboot_reason} == 7; then setenv want_ums 1; setenv ums_part 2; setenv ums_label diSC; fi
+-efiboot=usb start; fatload usb 0 ${esp_addr} esp.img; blkmap create esp; blkmap map esp 0 ${esp_blocks} mem ${esp_addr}; blkmap get esp dev esp_dev; fatload blkmap ${esp_dev} ${efi_addr} EFI/BOOT/BOOTAA64.EFI && fatload blkmap ${esp_dev} ${fdt_addr_x3} dtb/amlogic/meson-sm1-hk1box-vontar-x3.dtb && fdt addr ${fdt_addr_x3} && fdt resize 0x10000 && fdt set mmc1 status disabled && bootefi ${efi_addr} ${fdt_addr_x3}
++usbwait=setenv usb_ready 0; for i in 1 2 3 4 5 6; do if itest ${usb_ready} == 0; then usb stop; usb start; if fatls usb 0; then setenv usb_ready 1; else sleep 1; fi; fi; done
++efiboot=run usbwait; fatload usb 0 ${esp_addr} esp.img; blkmap create esp; blkmap map esp 0 ${esp_blocks} mem ${esp_addr}; blkmap get esp dev esp_dev; fatload blkmap ${esp_dev} ${efi_addr} EFI/BOOT/BOOTAA64.EFI && fatload blkmap ${esp_dev} ${fdt_addr_x3} dtb/amlogic/meson-sm1-hk1box-vontar-x3.dtb && fdt addr ${fdt_addr_x3} && fdt resize 0x10000 && fdt set mmc1 status disabled && bootefi ${efi_addr} ${fdt_addr_x3}
+ boot_default=x3disp boot; if itest.l *${android_flag_addr} == ${android_flag_magic}; then mw.l ${android_flag_addr} 0; run androidboot; fi; run want_usb_check; if itest ${want_ums} == 1; then run ums_run; fi; if itest ${want_usb} == 1; then run efiboot; run androidboot; else run androidboot; run efiboot; fi
+-- 
+2.54.0 (Apple Git-157)
+
