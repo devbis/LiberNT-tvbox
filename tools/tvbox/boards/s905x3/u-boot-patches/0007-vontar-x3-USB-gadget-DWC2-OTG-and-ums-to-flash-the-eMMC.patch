@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Mon, 21 Dec 2026 16:26:17 +0400
+Subject: [PATCH] vontar-x3: USB gadget (DWC2 OTG) and ums for flashing the
+ eMMC over the cable
+
+---
+ configs/vontar_x3_defconfig | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/configs/vontar_x3_defconfig b/configs/vontar_x3_defconfig
+index bdf0c075..2be2c6a8 100644
+--- a/configs/vontar_x3_defconfig
++++ b/configs/vontar_x3_defconfig
+@@ -53,12 +53,20 @@ CONFIG_DM_REGULATOR_FIXED=y
+ CONFIG_DEBUG_UART_ANNOUNCE=y
+ CONFIG_MESON_SERIAL=y
+ CONFIG_USB=y
++CONFIG_DM_USB_GADGET=y
+ CONFIG_USB_XHCI_HCD=y
+ CONFIG_USB_XHCI_DWC3=y
+ CONFIG_USB_DWC3=y
+ CONFIG_USB_DWC3_MESON_G12A=y
+ CONFIG_MESON_G12A_USB_PHY=y
+ CONFIG_USB_KEYBOARD=y
++CONFIG_USB_GADGET=y
++CONFIG_USB_GADGET_VENDOR_NUM=0x1d6b
++CONFIG_USB_GADGET_PRODUCT_NUM=0x0104
++CONFIG_USB_GADGET_DWC2_OTG=y
++CONFIG_USB_GADGET_DWC2_OTG_PHY_BUS_WIDTH_8=y
++CONFIG_USB_GADGET_DOWNLOAD=y
++CONFIG_CMD_USB_MASS_STORAGE=y
+ CONFIG_SYS_USB_EVENT_POLL_VIA_CONTROL_EP=y
+ CONFIG_DM_MDIO=y
+ CONFIG_DM_MDIO_MUX=y
+-- 
+2.54.0 (Apple Git-157)
+

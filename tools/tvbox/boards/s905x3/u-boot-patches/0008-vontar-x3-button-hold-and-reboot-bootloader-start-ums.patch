@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Mon, 21 Dec 2026 16:55:06 +0400
+Subject: [PATCH] vontar-x3: AV button hold 6/12/18 s and reboot bootloader
+ export eMMC/boot0/boot1 over USB (ums)
+
+---
+ board/amlogic/vontar-x3/vontar-x3.env | 9 ++++++---
+ configs/vontar_x3_defconfig           | 2 +-
+ 2 files changed, 7 insertions(+), 4 deletions(-)
+
+diff --git a/board/amlogic/vontar-x3/vontar-x3.env b/board/amlogic/vontar-x3/vontar-x3.env
+index b5d5be55..095b6378 100644
+--- a/board/amlogic/vontar-x3/vontar-x3.env
++++ b/board/amlogic/vontar-x3/vontar-x3.env
+@@ -44,7 +44,8 @@ androidboot=mmc dev 2 && mmc read ${android_hdr} ${android_boot_lba} 1 && itest.
+ /*
+  * Which system to start. Default: the stock Android from the eMMC. The USB stick (LiberNT boot manager) is
+  * started instead when the AV-jack button (GPIOAO_3 = aobus-banks3 here, active low) is held at power-on, after "reboot update" in Android/LiberNT
+- * (reboot reason 3 in AO_SEC_SD_CFG15 bits 15:12), or when the vendor U-Boot chain-loaded us from the stick
++ * (reboot reason 3 in AO_SEC_SD_CFG15 bits 15:12). Holding the button 6 s / 12 s / 18 s exports the eMMC / boot0 / boot1
++ * as a USB disk (ums) on the OTG port instead; "reboot bootloader" (reason 7) or "reboot fastboot" (4) exports the eMMC, or when the vendor U-Boot chain-loaded us from the stick
+  * (usb marker word, see aml_autoscript.cmd). An android.flag file on the stick forces Android in that chain.
+  * If the preferred system does not start the other one is tried.
+  */
+@@ -52,6 +53,8 @@ usb_marker_addr=0x2ffff004
+ usb_marker_magic=0x55534230
+ reason_reg=0xff80023c
+ button_pin=aobus-banks3
+-want_usb_check=setenv want_usb 0; if itest.l *${usb_marker_addr} == ${usb_marker_magic}; then setenv want_usb 1; mw.l ${usb_marker_addr} 0; fi; if gpio input ${button_pin}; then echo button: ${button_pin} active; setenv want_usb 1; fi; setexpr.l reboot_reason *${reason_reg}; setexpr reboot_reason ${reboot_reason} / 0x1000; setexpr reboot_reason ${reboot_reason} % 0x10; echo reboot reason ${reboot_reason}; if itest ${reboot_reason} == 3; then setenv want_usb 1; fi
++button_hold=echo AV button: USB drive boot. Keep holding: 6 s eMMC as USB disk (UMS), 12 s boot0, 18 s boot1; setenv want_usb 1; setenv n 0; setenv stop 0; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36; do if itest ${stop} == 0; then if gpio input ${button_pin}; then sleep 0.5; setexpr n ${n} + 1; if itest ${n} == 12; then echo 6 s: release now for UMS eMMC; fi; if itest ${n} == 24; then echo 12 s: release now for UMS boot0; fi; else setenv stop 1; fi; fi; done; if itest ${n} >= 12; then setenv want_ums 1; setenv ums_part 2; fi; if itest ${n} >= 24; then setenv ums_part 2.1; fi; if itest ${n} >= 36; then setenv ums_part 2.2; fi
++ums_run=echo UMS: mmc ${ums_part} as USB disk on the OTG port, unplug the power to leave (the reboot reason register survives a reset); ums 0 mmc ${ums_part}
++want_usb_check=setenv want_usb 0; setenv want_ums 0; if itest.l *${usb_marker_addr} == ${usb_marker_magic}; then setenv want_usb 1; mw.l ${usb_marker_addr} 0; fi; if gpio input ${button_pin}; then run button_hold; fi; setexpr.l reboot_reason *${reason_reg}; setexpr reboot_reason ${reboot_reason} / 0x1000; setexpr reboot_reason ${reboot_reason} % 0x10; echo reboot reason ${reboot_reason}; if itest ${reboot_reason} == 3; then setenv want_usb 1; fi; if itest ${reboot_reason} == 4; then setenv want_ums 1; setenv ums_part 2; fi; if itest ${reboot_reason} == 7; then setenv want_ums 1; setenv ums_part 2; fi
+ efiboot=usb start; fatload usb 0 ${esp_addr} esp.img; blkmap create esp; blkmap map esp 0 ${esp_blocks} mem ${esp_addr}; blkmap get esp dev esp_dev; fatload blkmap ${esp_dev} ${efi_addr} EFI/BOOT/BOOTAA64.EFI && fatload blkmap ${esp_dev} ${fdt_addr_x3} dtb/amlogic/meson-sm1-hk1box-vontar-x3.dtb && fdt addr ${fdt_addr_x3} && fdt resize 0x10000 && fdt set mmc1 status disabled && bootefi ${efi_addr} ${fdt_addr_x3}
+-boot_default=if itest.l *${android_flag_addr} == ${android_flag_magic}; then mw.l ${android_flag_addr} 0; run androidboot; fi; run want_usb_check; if itest ${want_usb} == 1; then run efiboot; run androidboot; else run androidboot; run efiboot; fi
++boot_default=if itest.l *${android_flag_addr} == ${android_flag_magic}; then mw.l ${android_flag_addr} 0; run androidboot; fi; run want_usb_check; if itest ${want_ums} == 1; then run ums_run; fi; if itest ${want_usb} == 1; then run efiboot; run androidboot; else run androidboot; run efiboot; fi
+diff --git a/configs/vontar_x3_defconfig b/configs/vontar_x3_defconfig
+index 2be2c6a8..65d3705f 100644
+--- a/configs/vontar_x3_defconfig
++++ b/configs/vontar_x3_defconfig
+@@ -5,7 +5,7 @@ CONFIG_TEXT_BASE=0x01000000
+ CONFIG_NR_DRAM_BANKS=1
+ CONFIG_HAS_CUSTOM_SYS_INIT_SP_ADDR=y
+ CONFIG_CUSTOM_SYS_INIT_SP_ADDR=0x18000000
+-CONFIG_ENV_SIZE=0x2000
++CONFIG_ENV_SIZE=0x4000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="amlogic/meson-sm1-h96-max"
+ CONFIG_OF_LIBFDT_OVERLAY=y
+-- 
+2.54.0 (Apple Git-157)
+
