@@ -290,8 +290,75 @@ jobs:
         if-no-files-found: error
         compression-level: 0
 
+  flash-tools:
+    name: Assemble the Vontar X3 eMMC install tools
+    needs: [bootloader]
+    runs-on: ubuntu-26.04
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Download the S905X3 bootloader
+      uses: actions/download-artifact@v8
+      with:
+        name: bootloader-s905x3
+        path: ${{ runner.temp }}/bootloader
+
+    - name: Install the gxlimg build dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y gcc make libssl-dev liblz4-dev
+
+    - name: Build gxlimg
+      run: |
+        # https://github.com/repk/gxlimg, BSD-3-Clause; the commit has the G12A signing and BL33 LZ4 support
+        GXLIMG_COMMIT=6d346b43444e139e7311c88b7d35d994c64a1e05
+        git clone https://github.com/repk/gxlimg.git "$RUNNER_TEMP/gxlimg"
+        git -C "$RUNNER_TEMP/gxlimg" checkout --detach "$GXLIMG_COMMIT"
+        cd "$RUNNER_TEMP/gxlimg"
+        # A static binary runs on any Linux; fall back to a dynamic one if the static link is not possible
+        make REPRODUCIBLE=1 LDFLAGS="-static -lssl -lcrypto -llz4 -ldl -lpthread" || { make clean; make REPRODUCIBLE=1; }
+        file gxlimg
+        ldd gxlimg || true
+        ./gxlimg 2>&1 | head -3
+
+    - name: Assemble the tools
+      run: |
+        D="$RUNNER_TEMP/out/LiberNT-Vontar-X3-eMMC-tools"
+        mkdir -p "$D"
+        cp "$RUNNER_TEMP/gxlimg/gxlimg" "$D/"
+        cp "$RUNNER_TEMP/gxlimg/LICENSE" "$D/GXLIMG-LICENSE"
+        echo "gxlimg 6d346b43444e139e7311c88b7d35d994c64a1e05 https://github.com/repk/gxlimg" > "$D/GXLIMG-SOURCE"
+        cp tools/tvbox/boards/s905x3/{make-flash-bundle.py,build-fip.sh,FLASHING.md,FIP.md} "$D/"
+        cp "$RUNNER_TEMP/bootloader/u-boot.bin" "$D/"
+        chmod +x "$D/gxlimg" "$D/build-fip.sh" "$D/make-flash-bundle.py"
+        (cd "$D" && sha256sum * > SHA256SUMS)
+
+    - name: Smoke test the tools
+      run: |
+        D="$RUNNER_TEMP/out/LiberNT-Vontar-X3-eMMC-tools"
+        sh -n "$D/build-fip.sh"
+        python3 "$D/make-flash-bundle.py" --help > /dev/null
+        # a dump that is not a bootloader must be refused
+        head -c 4194304 /dev/zero > "$RUNNER_TEMP/zero.img"
+        if python3 "$D/make-flash-bundle.py" --gxlimg "$D/gxlimg" --dump "$RUNNER_TEMP/zero.img" \
+             --uboot "$D/u-boot.bin" --out "$RUNNER_TEMP/bundle"; then
+          echo "an empty dump was accepted"; exit 1
+        fi
+
+    - name: Pack the tools
+      run: |
+        tar -C "$RUNNER_TEMP/out" -cJf "$RUNNER_TEMP/LiberNT-Vontar-X3-eMMC-tools-${GITHUB_SHA::11}.tar.xz" LiberNT-Vontar-X3-eMMC-tools
+
+    - name: Upload the tools
+      uses: actions/upload-artifact@v7
+      with:
+        name: LiberNT-Vontar-X3-eMMC-tools
+        path: ${{ runner.temp }}/LiberNT-Vontar-X3-eMMC-tools-*.tar.xz
+        if-no-files-found: error
+        compression-level: 0
+
   publish-prerelease:
-    needs: [sd-image, usb-image]
+    needs: [sd-image, usb-image, flash-tools]
     if: ${{ !cancelled() && (needs.sd-image.result == 'success' || needs.usb-image.result == 'success') }}
     name: Publish prerelease
     runs-on: ubuntu-26.04
@@ -322,9 +389,16 @@ jobs:
         name: LiberNT-H96-Max-V11-SD-${{ env.BUILD_TYPE }}
         path: release-artifacts
 
+    - name: Download the eMMC install tools
+      if: needs.flash-tools.result == 'success'
+      uses: actions/download-artifact@v8
+      with:
+        name: LiberNT-Vontar-X3-eMMC-tools
+        path: release-artifacts
+
     - name: Generate checksums for the compressed images
       working-directory: release-artifacts
-      run: sha256sum *.img.xz > SHA256SUMS
+      run: sha256sum *.xz > SHA256SUMS
 
     - name: Write release notes
       env:
@@ -353,6 +427,9 @@ jobs:
         fi
         if [[ "${{ needs.usb-image.result }}" == success ]]; then
           echo "- Vontar X3 (S905X3, experimental): write to a USB drive. Insert it into the USB 3 port and hold reset in the AV jack while powering on." >> release-notes.md
+        fi
+        if [[ "${{ needs.flash-tools.result }}" == success ]]; then
+          echo "- Vontar X3, optional: LiberNT-Vontar-X3-eMMC-tools-*.tar.xz installs our U-Boot into the box's eMMC (Android by default, USB drive by the AV button). It replaces the box's own bootloader: back up first and read FLASHING.md in the archive." >> release-notes.md
         fi
         cat >> release-notes.md <<EOF
 
