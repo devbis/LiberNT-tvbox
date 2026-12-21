@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Mon, 21 Dec 2026 15:34:15 +0400
+Subject: [PATCH] vontar-x3: standalone boot logic (default Android, USB on
+ button/reason), parse boot.img
+
+Default boot is the stock Android from the eMMC; the LiberNT boot manager on the USB
+stick is started when the AV-jack button (GPIOAO_3) is held, after "reboot update"
+(reboot reason 3), or when the vendor U-Boot chain-loaded us from the stick. The
+other system is the fallback. efiboot loads esp.img from the stick itself. The kernel
+and DTB sectors are computed from the boot.img header, with magic checks.
+---
+ .../vontar-x3/chainload/aml_autoscript.cmd    |  2 ++
+ board/amlogic/vontar-x3/vontar-x3.env         | 32 +++++++++++++++----
+ 2 files changed, 27 insertions(+), 7 deletions(-)
+
+diff --git a/board/amlogic/vontar-x3/chainload/aml_autoscript.cmd b/board/amlogic/vontar-x3/chainload/aml_autoscript.cmd
+index 8032e702..1b2c6ee3 100644
+--- a/board/amlogic/vontar-x3/chainload/aml_autoscript.cmd
++++ b/board/amlogic/vontar-x3/chainload/aml_autoscript.cmd
+@@ -11,6 +11,8 @@ if fatload usb 0 0x30000000 esp.img; then
+     else
+       mw.l 0x2ffff000 0
+     fi
++    # Tell the U-Boot below it was started from the stick: it boots the USB system, not Android (usb marker word).
++    mw.l 0x2ffff004 0x55534230
+     go 0x1000000
+   fi
+ fi
+diff --git a/board/amlogic/vontar-x3/vontar-x3.env b/board/amlogic/vontar-x3/vontar-x3.env
+index e60f8a29..b5d5be55 100644
+--- a/board/amlogic/vontar-x3/vontar-x3.env
++++ b/board/amlogic/vontar-x3/vontar-x3.env
+@@ -12,7 +12,6 @@ esp_addr=0x30000000
+ esp_blocks=0x8000
+ efi_addr=0x20000000
+ fdt_addr_x3=0x1e000000
+-efiboot=usb start; blkmap create esp; blkmap map esp 0 ${esp_blocks} mem ${esp_addr}; blkmap get esp dev esp_dev; fatload blkmap ${esp_dev} ${efi_addr} EFI/BOOT/BOOTAA64.EFI && fatload blkmap ${esp_dev} ${fdt_addr_x3} dtb/amlogic/meson-sm1-hk1box-vontar-x3.dtb && fdt addr ${fdt_addr_x3} && fdt resize 0x10000 && fdt set mmc1 status disabled && bootefi ${efi_addr} ${fdt_addr_x3}
+ 
+ /*
+  * Stock Android from the eMMC (read only), started by the same U-Boot.
+@@ -29,11 +28,30 @@ android_flag_magic=0x414e4452
+ android_kaddr=0x3080000
+ android_fdt=0x4000000
+ android_dtbo=0x4100000
+-android_kernel_lba=0x2ae004
+-android_kernel_blks=0x4b40
+-android_dtb_lba=0x2b2b44
+-android_dtb_blks=0x9a
+ android_dtbo_lba=0x292000
+ android_args=init=/init console=ttyS0,115200 no_console_suspend earlyprintk=aml-uart,0xff803000 ramoops.pstore_en=1 ramoops.record_size=0x8000 ramoops.console_size=0x4000 loglevel=6 hdr_policy=1 otg_device=0 reboot_mode_android=normal logo=osd0,loaded,0x3d800000 fb_width=1920 fb_height=1080 display_bpp=16 outputmode=1080p60hz vout=1080p60hz,enable panel_type=lcd_1 lcd_ctrl=0x00000000 hdmitx=,444,8bit hdmimode=1080p60hz hdmichecksum=0x141d0000 dolby_vision_on=0 frac_rate_policy=1 hdmi_read_edid=1 cvbsmode=576cvbs osd_reverse=0 video_reverse=0 irq_check_en=0 androidboot.selinux=permissive androidboot.firstboot=0 jtag=disable androidboot.hardware=amlogic androidboot.bootloader=U-Boot-2026.07 androidboot.build.expect.baseband=N/A androidboot.serialno=1234567890 mac=00:ea:26:11:0a:f4 androidboot.mac=00:ea:26:11:0a:f4 androidboot.oem.key1=ATV00104319 androidboot.dtbo_idx=0 buildvariant=user ro rootwait skip_initramfs root=/dev/mmcblk0p18
+-androidboot=mmc dev 2 && mmc read ${android_kaddr} ${android_kernel_lba} ${android_kernel_blks} && mmc read ${android_fdt} ${android_dtb_lba} ${android_dtb_blks} && mmc read ${android_dtbo} ${android_dtbo_lba} 2 && fdt addr ${android_fdt} && fdt resize 0x10000 && setexpr android_dtbo_blob ${android_dtbo} + 0x40 && fdt apply ${android_dtbo_blob} && setenv bootargs "${android_args}" && setenv fdt_high 0x20000000 && bootm ${android_kaddr} - ${android_fdt}
+-boot_default=if itest.l *${android_flag_addr} == ${android_flag_magic}; then mw.l ${android_flag_addr} 0; run androidboot; fi; run efiboot
++
++/*
++ * Layout of the stock boot.img is read from its header instead of fixed sector numbers (an OTA or a re-flash
++ * moves the DTB). boot.img v1: page 2048, kernel at page 1, ramdisk (none here) and then the "second" blob (the DTB).
++ * The start of the boot partition (0x55c00000 in the vendor MPT) and of dtbo are still fixed.
++ */
++android_hdr=0x3000000
++android_boot_lba=0x2ae000
++androidlayout=setexpr a ${android_hdr} + 8; setexpr.l ksz *${a}; setexpr a ${android_hdr} + 0x10; setexpr.l rsz *${a}; setexpr a ${android_hdr} + 0x18; setexpr.l ssz *${a}; itest ${rsz} == 0 && setexpr k_blks ${ksz} + 0x1ff && setexpr k_blks ${k_blks} / 0x200 && setexpr s_pg ${ksz} + 0x7ff && setexpr s_pg ${s_pg} / 0x800 && setexpr s_pg ${s_pg} + 1 && setexpr s_lba ${s_pg} + ${s_pg} && setexpr s_lba ${s_lba} + ${s_lba} && setexpr s_lba ${s_lba} + ${android_boot_lba} && setexpr s_blks ${ssz} + 0x1ff && setexpr s_blks ${s_blks} / 0x200 && setexpr k_lba ${android_boot_lba} + 4
++androidboot=mmc dev 2 && mmc read ${android_hdr} ${android_boot_lba} 1 && itest.l *${android_hdr} == 0x52444e41 && run androidlayout && mmc read ${android_kaddr} ${k_lba} ${k_blks} && mmc read ${android_fdt} ${s_lba} ${s_blks} && mmc read ${android_dtbo} ${android_dtbo_lba} 2 && itest.l *${android_dtbo} == 0x1eabb7d7 && fdt addr ${android_fdt} && fdt resize 0x10000 && setexpr android_dtbo_blob ${android_dtbo} + 0x40 && fdt apply ${android_dtbo_blob} && setenv bootargs "${android_args}" && setenv fdt_high 0xa000000 && bootm ${android_kaddr} - ${android_fdt}
++
++/*
++ * Which system to start. Default: the stock Android from the eMMC. The USB stick (LiberNT boot manager) is
++ * started instead when the AV-jack button (GPIOAO_3 = aobus-banks3 here, active low) is held at power-on, after "reboot update" in Android/LiberNT
++ * (reboot reason 3 in AO_SEC_SD_CFG15 bits 15:12), or when the vendor U-Boot chain-loaded us from the stick
++ * (usb marker word, see aml_autoscript.cmd). An android.flag file on the stick forces Android in that chain.
++ * If the preferred system does not start the other one is tried.
++ */
++usb_marker_addr=0x2ffff004
++usb_marker_magic=0x55534230
++reason_reg=0xff80023c
++button_pin=aobus-banks3
++want_usb_check=setenv want_usb 0; if itest.l *${usb_marker_addr} == ${usb_marker_magic}; then setenv want_usb 1; mw.l ${usb_marker_addr} 0; fi; if gpio input ${button_pin}; then echo button: ${button_pin} active; setenv want_usb 1; fi; setexpr.l reboot_reason *${reason_reg}; setexpr reboot_reason ${reboot_reason} / 0x1000; setexpr reboot_reason ${reboot_reason} % 0x10; echo reboot reason ${reboot_reason}; if itest ${reboot_reason} == 3; then setenv want_usb 1; fi
++efiboot=usb start; fatload usb 0 ${esp_addr} esp.img; blkmap create esp; blkmap map esp 0 ${esp_blocks} mem ${esp_addr}; blkmap get esp dev esp_dev; fatload blkmap ${esp_dev} ${efi_addr} EFI/BOOT/BOOTAA64.EFI && fatload blkmap ${esp_dev} ${fdt_addr_x3} dtb/amlogic/meson-sm1-hk1box-vontar-x3.dtb && fdt addr ${fdt_addr_x3} && fdt resize 0x10000 && fdt set mmc1 status disabled && bootefi ${efi_addr} ${fdt_addr_x3}
++boot_default=if itest.l *${android_flag_addr} == ${android_flag_magic}; then mw.l ${android_flag_addr} 0; run androidboot; fi; run want_usb_check; if itest ${want_usb} == 1; then run efiboot; run androidboot; else run androidboot; run efiboot; fi
+-- 
+2.54.0 (Apple Git-157)
+
