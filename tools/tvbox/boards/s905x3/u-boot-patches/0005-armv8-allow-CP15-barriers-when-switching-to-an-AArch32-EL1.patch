@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Mon, 21 Dec 2026 13:42:24 +0400
+Subject: [PATCH] armv8: allow CP15 barriers when switching to an AArch32 EL1
+
+armv8_switch_to_el1 initialises SCTLR_EL1 with CP15BEN cleared. When the next stage is
+a 32-bit kernel (ES_TO_AARCH32) the zImage decompressor and the early boot code use the
+CP15 barrier operations (mcr p15, 0, rX, c7, c10, 4/5 and c7, c5, 4), which are UNDEFINED
+at EL1 while CP15BEN is 0, so the kernel dies before it prints anything. The vendor
+Amlogic U-Boot starts such kernels with CP15BEN set. Set it; it has no effect on an
+AArch64 EL1.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ arch/arm/include/asm/macro.h  | 11 +++++++++--
+ arch/arm/include/asm/system.h |  1 +
+ 2 files changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm/include/asm/macro.h b/arch/arm/include/asm/macro.h
+index 1a1edc98..fdb85491 100644
+--- a/arch/arm/include/asm/macro.h
++++ b/arch/arm/include/asm/macro.h
+@@ -268,7 +268,9 @@ lr	.req	x30
+ 	 * setting RES1 bits (29,28,23,22,20,11) to 1
+ 	 * and RES0 bits (31,30,27,21,17,13,10,6) +
+ 	 * UCI,EE,EOE,WXN,nTWE,nTWI,UCT,DZE,I,UMA,SED,ITD,
+-	 * CP15BEN,SA0,SA,C,A,M to 0
++	 * SA0,SA,C,A,M to 0. CP15BEN is set: a 32-bit kernel started through the AArch32
++	 * path executes CP15 barrier instructions (decompressor, early boot), which are
++	 * UNDEFINED at EL1 when CP15BEN is 0.
+ 	 */
+ 	ldr	\tmp, =(SCTLR_EL1_RES1 | SCTLR_EL1_UCI_DIS |\
+ 			SCTLR_EL1_EE_LE | SCTLR_EL1_WXN_DIS |\
+@@ -276,7 +278,7 @@ lr	.req	x30
+ 			SCTLR_EL1_UCT_DIS | SCTLR_EL1_DZE_DIS |\
+ 			SCTLR_EL1_ICACHE_DIS | SCTLR_EL1_UMA_DIS |\
+ 			SCTLR_EL1_SED_EN | SCTLR_EL1_ITD_EN |\
+-			SCTLR_EL1_CP15BEN_DIS | SCTLR_EL1_SA0_DIS |\
++			SCTLR_EL1_CP15BEN_EN | SCTLR_EL1_SA0_DIS |\
+ 			SCTLR_EL1_SA_DIS | SCTLR_EL1_DCACHE_DIS |\
+ 			SCTLR_EL1_ALIGN_DIS | SCTLR_EL1_MMU_DIS)
+ 	msr	sctlr_el1, \tmp
+@@ -310,6 +312,11 @@ lr	.req	x30
+ 	eret
+ 
+ 1:
++	/* AArch32 SCTLR_EL1: bits 28/29 are TRE/AFE there, not RES1; use the value
++	 * the vendor loader hands a 32-bit kernel (MMU, caches off, CP15BEN on) */
++	ldr	\tmp, =0x00c50878
++	msr	sctlr_el1, \tmp
++
+ 	/* Initialize HCR_EL2 */
+ 	ldr	\tmp, =(HCR_EL2_RW_AARCH32 | HCR_EL2_HCD_DIS)
+ 	msr	hcr_el2, \tmp
+diff --git a/arch/arm/include/asm/system.h b/arch/arm/include/asm/system.h
+index 5ed6833c..f31ef1f8 100644
+--- a/arch/arm/include/asm/system.h
++++ b/arch/arm/include/asm/system.h
+@@ -126,6 +126,7 @@
+ #define SCTLR_EL1_SED_EN	(0 << 8)  /* SETEND instruction enabled       */
+ #define SCTLR_EL1_ITD_EN	(0 << 7)  /* IT instruction enabled           */
+ #define SCTLR_EL1_CP15BEN_DIS	(0 << 5)  /* CP15 barrier operation disabled  */
++#define SCTLR_EL1_CP15BEN_EN	(1 << 5)  /* CP15 barrier operation enabled   */
+ #define SCTLR_EL1_SA0_DIS	(0 << 4)  /* Stack Alignment EL0 disabled     */
+ #define SCTLR_EL1_SA_DIS	(0 << 3)  /* Stack Alignment EL1 disabled     */
+ #define SCTLR_EL1_DCACHE_DIS	(0 << 2)  /* Data cache disabled              */
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,0 +1,95 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Mon, 21 Dec 2026 12:24:17 +0400
+Subject: [PATCH] vontar-x3: boot the stock Android from the eMMC (read only)
+
+Add "run androidboot": read the kernel (uImage in the vendor boot.img), its DTB and the
+DTBO overlay from the eMMC with fixed sector numbers taken from the vendor Amlogic partition
+table, apply the overlay, set the vendor Android command line and bootm. Nothing is written
+to the eMMC.
+
+The default command (boot_default) starts it when the vendor-side script left a magic word at
+0x2ffff000, which aml_autoscript does when an android.flag file is on the stick; otherwise it
+runs efiboot as before.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ .../vontar-x3/chainload/aml_autoscript.cmd    |  7 ++++++
+ board/amlogic/vontar-x3/vontar-x3.env         | 24 +++++++++++++++++++
+ configs/vontar_x3_defconfig                   |  3 ++-
+ 3 files changed, 33 insertions(+), 1 deletion(-)
+
+diff --git a/board/amlogic/vontar-x3/chainload/aml_autoscript.cmd b/board/amlogic/vontar-x3/chainload/aml_autoscript.cmd
+index 63480dd3..8032e702 100644
+--- a/board/amlogic/vontar-x3/chainload/aml_autoscript.cmd
++++ b/board/amlogic/vontar-x3/chainload/aml_autoscript.cmd
+@@ -4,6 +4,13 @@
+ echo "LiberNT Vontar X3: chain-load"
+ if fatload usb 0 0x30000000 esp.img; then
+   if fatload usb 0 0x1000000 u-boot.bin; then
++    # An android.flag file on the stick asks the U-Boot below to start the stock Android
++    # from the eMMC instead of the boot manager (flag word in RAM, see vontar-x3.env).
++    if fatload usb 0 0x2fff0000 android.flag 1; then
++      mw.l 0x2ffff000 0x414e4452
++    else
++      mw.l 0x2ffff000 0
++    fi
+     go 0x1000000
+   fi
+ fi
+diff --git a/board/amlogic/vontar-x3/vontar-x3.env b/board/amlogic/vontar-x3/vontar-x3.env
+index 860a385e..e60f8a29 100644
+--- a/board/amlogic/vontar-x3/vontar-x3.env
++++ b/board/amlogic/vontar-x3/vontar-x3.env
+@@ -13,3 +13,27 @@ esp_blocks=0x8000
+ efi_addr=0x20000000
+ fdt_addr_x3=0x1e000000
+ efiboot=usb start; blkmap create esp; blkmap map esp 0 ${esp_blocks} mem ${esp_addr}; blkmap get esp dev esp_dev; fatload blkmap ${esp_dev} ${efi_addr} EFI/BOOT/BOOTAA64.EFI && fatload blkmap ${esp_dev} ${fdt_addr_x3} dtb/amlogic/meson-sm1-hk1box-vontar-x3.dtb && fdt addr ${fdt_addr_x3} && fdt resize 0x10000 && fdt set mmc1 status disabled && bootefi ${efi_addr} ${fdt_addr_x3}
++
++/*
++ * Stock Android from the eMMC (read only), started by the same U-Boot.
++ * (This U-Boot numbers the eMMC mmc 2: mmc 0 is the SDIO, mmc 1 the SD slot. The Android kernel is a 32-bit ARM
++ * zImage, so it needs CONFIG_ARMV8_SWITCH_TO_EL1 to be entered in AArch32 at EL1.)
++ * Layout of the vendor Amlogic partition table (MPT, see reserved partition): boot at sector 2809856.
++ * boot.img v1 (page 2048): kernel (uImage, gzip, 9862688 bytes) at +4 sectors, the DTB follows it
++ * (154 sectors at +19268), the DTBO overlay (dummy battery/charger) is on the dtbo partition.
++ * The vendor flow is: storeargs; imgread kernel boot; bootm. Memory nodes are added by bootm from the DRAM banks.
++ * Start it with "run androidboot", or from the vendor side with the RAM flag below (see aml_autoscript.cmd).
++ */
++android_flag_addr=0x2ffff000
++android_flag_magic=0x414e4452
++android_kaddr=0x3080000
++android_fdt=0x4000000
++android_dtbo=0x4100000
++android_kernel_lba=0x2ae004
++android_kernel_blks=0x4b40
++android_dtb_lba=0x2b2b44
++android_dtb_blks=0x9a
++android_dtbo_lba=0x292000
++android_args=init=/init console=ttyS0,115200 no_console_suspend earlyprintk=aml-uart,0xff803000 ramoops.pstore_en=1 ramoops.record_size=0x8000 ramoops.console_size=0x4000 loglevel=6 hdr_policy=1 otg_device=0 reboot_mode_android=normal logo=osd0,loaded,0x3d800000 fb_width=1920 fb_height=1080 display_bpp=16 outputmode=1080p60hz vout=1080p60hz,enable panel_type=lcd_1 lcd_ctrl=0x00000000 hdmitx=,444,8bit hdmimode=1080p60hz hdmichecksum=0x141d0000 dolby_vision_on=0 frac_rate_policy=1 hdmi_read_edid=1 cvbsmode=576cvbs osd_reverse=0 video_reverse=0 irq_check_en=0 androidboot.selinux=permissive androidboot.firstboot=0 jtag=disable androidboot.hardware=amlogic androidboot.bootloader=U-Boot-2026.07 androidboot.build.expect.baseband=N/A androidboot.serialno=1234567890 mac=00:ea:26:11:0a:f4 androidboot.mac=00:ea:26:11:0a:f4 androidboot.oem.key1=ATV00104319 androidboot.dtbo_idx=0 buildvariant=user ro rootwait skip_initramfs root=/dev/mmcblk0p18
++androidboot=mmc dev 2 && mmc read ${android_kaddr} ${android_kernel_lba} ${android_kernel_blks} && mmc read ${android_fdt} ${android_dtb_lba} ${android_dtb_blks} && mmc read ${android_dtbo} ${android_dtbo_lba} 2 && fdt addr ${android_fdt} && fdt resize 0x10000 && setexpr android_dtbo_blob ${android_dtbo} + 0x40 && fdt apply ${android_dtbo_blob} && setenv bootargs "${android_args}" && setenv fdt_high 0xa000000 && bootm ${android_kaddr} - ${android_fdt}
++boot_default=if itest.l *${android_flag_addr} == ${android_flag_magic}; then mw.l ${android_flag_addr} 0; run androidboot; fi; run efiboot
+diff --git a/configs/vontar_x3_defconfig b/configs/vontar_x3_defconfig
+index bc2765bd..bdf0c075 100644
+--- a/configs/vontar_x3_defconfig
++++ b/configs/vontar_x3_defconfig
+@@ -11,6 +11,7 @@ CONFIG_DEFAULT_DEVICE_TREE="amlogic/meson-sm1-h96-max"
+ CONFIG_OF_LIBFDT_OVERLAY=y
+ CONFIG_DM_RESET=y
+ CONFIG_MESON_G12A=y
++CONFIG_ARMV8_SWITCH_TO_EL1=y
+ CONFIG_SYS_LOAD_ADDR=0x20000000
+ CONFIG_DEBUG_UART_BASE=0xff803000
+ CONFIG_DEBUG_UART_CLOCK=24000000
+@@ -20,7 +21,7 @@ CONFIG_REMAKE_ELF=y
+ CONFIG_FIT=y
+ CONFIG_SYS_MAXARGS=32
+ CONFIG_BOOTDELAY=3
+-CONFIG_BOOTCOMMAND="run efiboot"
++CONFIG_BOOTCOMMAND="run boot_default"
+ # CONFIG_DISPLAY_CPUINFO is not set
+ CONFIG_SYS_PROMPT="x3 # "
+ CONFIG_MISC_INIT_R=y
+-- 
+2.54.0 (Apple Git-157)
+
