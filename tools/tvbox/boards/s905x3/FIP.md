@@ -3,9 +3,15 @@
 This describes how to turn `u-boot.bin` (see `u-boot-patches/` and `tools/tvbox/build-uboot.sh`) into an image the
 S905X3 boot ROM can start by itself, instead of chain-loading it from the stock U-Boot with `loady` + `go`.
 
-**Status:** the packaging method is verified (with the stock BL33 it reproduces the stock bootloader byte for byte).
-The result has **not been started on the box yet**; nothing here writes to the eMMC. Do not flash the eMMC until the
-image has been started over USB (maskrom, below) and a way back has been tried.
+**Status:** the packaging method is verified (with the stock BL33 it reproduces the stock bootloader byte for byte), and
+an image built this way boots the box from the eMMC boot areas.
+
+**Rules for writing to the eMMC** (details in "Writing to the eMMC"):
+
+1. **Never write the bootloader to the user area.** It holds the GPT now; a bootloader image there destroys the
+   partition table.
+2. **Write a new image to `boot0` only**, and leave `boot1` alone.
+3. **Update `boot1` only after the new image has booted from `boot0`.**
 
 ## No keys involved
 
@@ -29,12 +35,12 @@ committed here, and are never to be: BL2, the DDR firmwares, BL30 and BL31.
 
 ### Unpacking the stock blobs
 
-The eMMC holds three copies of the bootloader: the first 4 MiB of the user area (`bootloader` partition), `boot0` and
-`boot1`. The `bootloader` dump is `512 zero bytes + the image`; sector 0 of `boot0`/`boot1` is a small header. Take
-the dump of the user-area partition and drop its first sector:
+The bootloader lives in the eMMC boot areas `boot0` and `boot1`: sector 0 is a small header, the image starts at
+sector 1. (The stock layout had a third copy at the start of the user area; the GPT is there now.) Take the **stock**
+dump of `boot0` from your backup and drop its first sector:
 
 ```sh
-tail -c +513 bootloader.img > bl.bin           # 4 MiB - 512 bytes
+tail -c +513 boot0.img > bl.bin                # 4 MiB - 512 bytes
 mkdir blobs && gxlimg -t fip -e bl.bin blobs   # writes bl2.sign bl30.enc bl31.enc ddr*.fw piei.fw aml_ddr.fw ... bl33.enc
 ```
 
@@ -90,14 +96,50 @@ python3 boot-g12.py u-boot-fip-maskrom.bin
 Watch the UART (115200 8N1, `ttyS0` pins): BL2 banner, `BL31`, then our U-Boot (`x3 #` / autoboot). Nothing is written
 anywhere, a power cycle returns to the eMMC.
 
-## Writing to the eMMC (not done yet)
+## Writing to the eMMC
 
-Only after the image has booted from maskrom, UMS writes were tested on a harmless partition, and the way back
-(maskrom + the dumped stock `bootloader.img`/`boot0`/`boot1`) was tried:
+Only `boot0` and `boot1` are ever written, one at a time, `boot0` first. **Never write to the user area**
+(`/dev/mmcblkN`, the `bootloader` partition, the `diSC` UMS disk): its first sectors are the GPT.
 
-- all **three** copies have to be written (user-area `bootloader`, `boot0`, `boot1`): the ROM reads the user-area copy
-  first and falls back to boot0, then boot1 only when a copy is invalid at the ROM level (bad BL2/FIP header); a valid
-  BL2 with a bad BL33 does not fall back;
-- the user-area copy is `512 zero bytes + image`; `boot0`/`boot1` keep their stock sector 0 header;
-- the box can export boot0/boot1 itself (hold the AV button 12 s for boot0, 18 s for boot1, see the U-Boot env);
-- keep `bootloader.img`, `boot0.img`, `boot1.img` and `SHA256SUMS` from the original dump off the box.
+Before you start:
+
+- keep the stock `boot0.img`, `boot1.img` and `SHA256SUMS` off the box, and also dump the current, working `boot0`;
+- have the way back ready: an SD card with a bootable image (FIP from sector 1), or maskrom (above). Do not count on
+  `boot1` as an automatic fallback: the ROM moves on only when a copy is invalid at its own level (bad header or BL2).
+  A valid BL2 with a broken U-Boot in `boot0` just hangs;
+- keep the stock sector 0 of each boot area. It carries the checksum of BL2, so it stays valid only while the image
+  uses the stock `bl2.sign`. An image written at sector 0, over the header, does not boot.
+
+### Step 1: boot0 only
+
+Boot the box into Linux, or hold the AV button for 12 s to export `boot0` (`bt-0`) over USB. In Linux on the box
+(`N` is the eMMC number; check it with `lsblk`, it differs between kernels):
+
+```sh
+IMG=u-boot-fip-maskrom.bin
+DEV=/dev/mmcblkNboot0                          # the whole exported disk when using UMS
+cmp -n 65536 $IMG blobs/bl2.sign               # must be the stock BL2
+echo 0 > /sys/block/mmcblkNboot0/force_ro      # not needed over UMS
+dd if=$IMG of=$DEV bs=512 seek=1 conv=notrunc,fsync
+echo 1 > /sys/block/mmcblkNboot0/force_ro
+echo 3 > /proc/sys/vm/drop_caches
+dd if=$DEV bs=512 skip=1 | cmp -n $(stat -c %s $IMG) - $IMG && echo OK
+```
+
+`seek=1` keeps sector 0. Write only the image, without padding it to 4 MiB: U-Boot keeps its environment in the last
+64 KiB of `boot0`. Go on only if the read-back prints `OK`.
+
+### Step 2: check that boot0 boots
+
+Remove the SD card and the USB stick, switch the power off and on (a warm reset is not enough) and watch the UART:
+
+- the U-Boot banner must show the **build date of the new image**. An old date means that the ROM rejected `boot0` and
+  started the old copy from `boot1`: the test has failed even though the box works;
+- the systems you use must start (Android by default).
+
+If it fails, do not touch `boot1`. Start the box from the SD card or maskrom and write the saved `boot0` back.
+
+### Step 3: boot1
+
+Only after step 2 has passed, repeat the commands of step 1 with `mmcblkNboot1` (AV button: 18 s, `bt-1`) and the same
+image, read it back, and power-cycle once more.
