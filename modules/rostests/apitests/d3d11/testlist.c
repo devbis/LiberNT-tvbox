@@ -76,6 +76,7 @@ extern void func_keyed_release(void);
 extern void func_video_decode(void);
 extern void func_video_process(void);
 extern void func_vertex_fetch(void);
+extern void func_vertex_id(void);
 extern void func_view_formats(void);
 extern void func_view_rules(void);
 extern void func_viewport_rules(void);
@@ -178,6 +179,7 @@ const struct test winetest_testlist[] =
     { "video_decode", func_video_decode },
     { "video_process", func_video_process },
     { "vertex_fetch", func_vertex_fetch },
+    { "vertex_id", func_vertex_id },
     { "view_formats", func_view_formats },
     { "view_rules", func_view_rules },
     { "viewport_rules", func_viewport_rules },
