@@ -1757,15 +1757,6 @@ SdBusMesonAttach(_In_ PFDO_EXTENSION FdoExtension)
         return Status;
     }
 
-#ifdef VONTAR_PROTECT_EMMC
-    if (Extension->EmmcResetSequencePresent ||
-        (Extension->BusWidth == 8 && FdoExtension->NonRemovable))
-    {
-        DPRINT1("[MESON] eMMC host disabled to protect the installed system\n");
-        return STATUS_ACCESS_DENIED;
-    }
-#endif
-
     DPRINT1("[MESON] AXG host, %lu-bit bus, %lu Hz input clock, %s slot\n",
             Extension->BusWidth,
             Extension->ClockHz,
