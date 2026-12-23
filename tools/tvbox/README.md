@@ -52,6 +52,11 @@ it before powering on. For X3, use a USB drive.
 Insert the drive into the USB 3 port and hold reset in the AV jack while powering on
 to trigger the vendor update mode.
 
+## Choosing the system to boot
+
+`tvboot.cfg` and `tvboot.next` on the boot media select the default system and the next one.
+See [BOOTMODE.md](BOOTMODE.md).
+
 ## Vontar EFI handoff
 
 The vendor scripts load a 16 MiB `esp.img` at `0x30000000`. The RAM ESP needs

@@ -71,7 +71,7 @@ if [[ $soc != rk3318 ]]; then
 			exit 1
 		fi
 	done
-	grep -q '^efiboot=.*bootefi ' "$board_source/$board.env"
+	grep -q '^efi[a-z_]*=.*bootefi ' "$board_source/$board.env"
 fi
 
 make "${make_args[@]}" -j"${JOBS:-$(nproc)}" "$binary" tools
