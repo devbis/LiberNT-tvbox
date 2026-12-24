@@ -15,4 +15,4 @@ endforeach()
 
 add_executable(mvdectool umd/mvdectool.c umd/mvdec.c)
 set_module_type(mvdectool win32cui)
-add_importlibs(mvdectool msvcrt kernel32)
+add_importlibs(mvdectool advapi32 msvcrt kernel32)
