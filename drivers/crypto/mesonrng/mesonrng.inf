@@ -1,0 +1,48 @@
+; PROJECT:     LiberNT Amlogic Meson random number generator driver
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; PURPOSE:     Driver installation file
+
+[Version]
+Signature = "$Windows NT$"
+Class = System
+ClassGUID = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider = %LiberNT%
+CatalogFile = mesonrng.cat
+DriverVer = 12/24/2026,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[Manufacturer]
+%LiberNT% = LiberNT,NTARM64
+
+[LiberNT.NTARM64]
+%MesonRng.DeviceDesc% = MesonRng_Inst,FDT\amlogic_meson-rng
+
+[MesonRng_Inst.NT]
+CopyFiles = MesonRng_CopyFiles
+
+[MesonRng_CopyFiles]
+mesonrng.sys
+
+[MesonRng_Inst.NT.Services]
+AddService = mesonrng,0x00000002,MesonRng_Service
+
+[MesonRng_Service]
+DisplayName = %MesonRng.ServiceDesc%
+ServiceType = 1
+StartType = 3
+ErrorControl = 1
+ServiceBinary = %12%\mesonrng.sys
+
+[SourceDisksNames]
+1 = %DiskName%,,,
+
+[SourceDisksFiles]
+mesonrng.sys = 1
+
+[Strings]
+LiberNT = "LiberNT Project"
+DiskName = "LiberNT Amlogic Random Number Generator Driver Disk"
+MesonRng.DeviceDesc = "Amlogic Random Number Generator"
+MesonRng.ServiceDesc = "LiberNT Amlogic Random Number Generator Driver"

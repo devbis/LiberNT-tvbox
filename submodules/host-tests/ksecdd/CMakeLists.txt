@@ -11,3 +11,13 @@ target_compile_options(ksecdd_arm_machine_counter PRIVATE -std=gnu11 -g -Wall -W
 target_link_options(ksecdd_arm_machine_counter PRIVATE -fsanitize=address,undefined)
 target_include_directories(ksecdd_arm_machine_counter PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME ksecdd.arm_machine_counter COMMAND ksecdd_arm_machine_counter)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/add_entropy.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/crypto/ksecdd/random.c
+    BLOCKS "static KSPIN_LOCK KsecRandomLock" "} while (0)"
+    FUNCTIONS KsecRandomCore KsecRandomPermutePool KsecRandomAbsorb KsecAddEntropy KsecGenRandom)
+add_executable(ksecdd_add_entropy t_add_entropy.c ${CMAKE_CURRENT_BINARY_DIR}/add_entropy.h)
+target_compile_options(ksecdd_add_entropy PRIVATE -std=gnu11 -g -Wall -Wextra -Wno-unused-parameter
+    -fsanitize=address,undefined -fno-sanitize-recover=all)
+target_link_options(ksecdd_add_entropy PRIVATE -fsanitize=address,undefined)
+target_include_directories(ksecdd_add_entropy PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${REACTOS_HOST_SOURCE_ROOT}/drivers/crypto/mesonrng)
+add_test(NAME ksecdd.add_entropy COMMAND ksecdd_add_entropy)

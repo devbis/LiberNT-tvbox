@@ -13,6 +13,8 @@
 #define NDEBUG
 #include <debug.h>
 
+#define KSEC_MAXIMUM_ENTROPY_WRITE  4096
+
 
 /* FUNCTIONS ******************************************************************/
 
@@ -177,6 +179,40 @@ KsecDeviceControl(
     return Status;
 }
 
+static
+NTSTATUS
+KsecWriteEntropy(
+    _In_ const VOID *Buffer,
+    _In_ ULONG Length,
+    _In_ KPROCESSOR_MODE PreviousMode)
+{
+    UCHAR Chunk[64];
+    ULONG Offset, ChunkLength;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    Length = min(Length, KSEC_MAXIMUM_ENTROPY_WRITE);
+    for (Offset = 0; Offset < Length; Offset += ChunkLength)
+    {
+        ChunkLength = min(Length - Offset, sizeof(Chunk));
+        _SEH2_TRY
+        {
+            if (PreviousMode != KernelMode)
+                ProbeForRead((PUCHAR)Buffer + Offset, ChunkLength, 1);
+            RtlCopyMemory(Chunk, (const UCHAR *)Buffer + Offset, ChunkLength);
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Status = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+        if (!NT_SUCCESS(Status))
+            break;
+        KsecAddEntropy(Chunk, ChunkLength);
+    }
+    RtlSecureZeroMemory(Chunk, sizeof(Chunk));
+    return Status;
+}
+
 NTSTATUS
 NTAPI
 KsecDdDispatch(
@@ -213,9 +249,10 @@ KsecDdDispatch(
 
         case IRP_MJ_WRITE:
 
-            /* Pretend to have written everything */
-            Status = STATUS_SUCCESS;
-            Information = IoStackLocation->Parameters.Write.Length;
+            Status = KsecWriteEntropy(Irp->UserBuffer,
+                                      IoStackLocation->Parameters.Write.Length,
+                                      Irp->RequestorMode);
+            Information = NT_SUCCESS(Status) ? IoStackLocation->Parameters.Write.Length : 0;
             break;
 
         case IRP_MJ_QUERY_INFORMATION:
