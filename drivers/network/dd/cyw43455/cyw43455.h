@@ -374,7 +374,7 @@ C_ASSERT(FIELD_OFFSET(CYW_EVENTMSGS_EXT, Mask) == 4);
 #define CYW_RX_INDICATE_BATCH           32
 #define CYW_REG_SCRATCH_SIZE            64
 #define CYW_DEFAULT_COUNTRY             "FR"
-#define CYW_5G_PREFER_RSSI              (-75)
+#define CYW_5G_PREFER_RSSI              (-80)
 #define CYW_WLC_BAND_2G                 2
 #define CYW_WLC_BW_40MHZ_BIT            0x2
 #define CYW_WLC_BW_CAP_40MHZ            0x3

@@ -78,6 +78,7 @@ option(HOST_TEST_HDAUDIO "Build native HD Audio driver tests" ON)
 option(HOST_TEST_NETIO "Build native network I/O tests" ON)
 option(HOST_TEST_MSAFD "Build native socket provider tests" ON)
 option(HOST_TEST_SFFDISK "Build native SD storage driver tests" ON)
+option(HOST_TEST_CYW43455 "Build native CYW43xx Wi-Fi driver tests" ON)
 option(HOST_TEST_SDBUS "Build the SD bus driver host tests" ON)
 option(HOST_TEST_SDPORT "Build the SD port driver host tests" ON)
 option(HOST_TEST_NFS "Build native NFS redirector tests" ON)
@@ -259,6 +260,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_SFFDISK)
     add_subdirectory(sffdisk)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_CYW43455)
+    add_subdirectory(cyw43455)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_SDBUS)
