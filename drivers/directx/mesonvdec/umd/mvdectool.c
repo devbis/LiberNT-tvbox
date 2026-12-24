@@ -99,6 +99,53 @@ ProcessTime(VOID)
     return (Kernel.QuadPart + User.QuadPart) / 10000;
 }
 
+typedef struct _HANDOVER
+{
+    HANDLE Opening;
+    PMVDEC_DECODER Decoder;
+    DWORD Error;
+} HANDOVER;
+
+static DWORD WINAPI
+OpenNext(
+    _In_ PVOID Parameter)
+{
+    HANDOVER *Next = Parameter;
+
+    SetEvent(Next->Opening);
+    Next->Error = MvdecOpen(&Next->Decoder);
+    return 0;
+}
+
+/* A player opens the decoder of the next video before it has closed the previous one. */
+static int
+TestHandover(VOID)
+{
+    HANDOVER Next = { 0 };
+    PMVDEC_DECODER First;
+    HANDLE Thread;
+    DWORD Error, Waited;
+
+    Error = MvdecOpen(&First);
+    if (Error != ERROR_SUCCESS)
+    {
+        printf("open failed, error %lu\n", Error);
+        return 1;
+    }
+    Next.Opening = CreateEventW(NULL, FALSE, FALSE, NULL);
+    Thread = CreateThread(NULL, 0, OpenNext, &Next, 0, NULL);
+    if (Next.Opening == NULL || Thread == NULL)
+        return 2;
+    WaitForSingleObject(Next.Opening, INFINITE);
+    Waited = WaitForSingleObject(Thread, 100);
+    MvdecClose(First);
+    WaitForSingleObject(Thread, INFINITE);
+    printf("handover: %s, error %lu\n", Waited == WAIT_TIMEOUT ? "waited" : "did not wait", Next.Error);
+    if (Next.Error == ERROR_SUCCESS)
+        MvdecClose(Next.Decoder);
+    return Next.Error == ERROR_SUCCESS ? 0 : 1;
+}
+
 int
 main(
     int argc,
@@ -115,6 +162,8 @@ main(
     int Argument = 1;
 
     State.Check = TRUE;
+    if (argc == 2 && !strcmp(argv[1], "-handover"))
+        return TestHandover();
     if (argc > 2 && !strcmp(argv[1], "-speed"))
     {
         State.Check = FALSE;
@@ -127,7 +176,7 @@ main(
     }
     if (Argument >= argc)
     {
-        printf("usage: mvdectool [-speed | -passes N] file.h264 [out.nv12]\n");
+        printf("usage: mvdectool [-speed | -passes N] file.h264 [out.nv12]\n       mvdectool -handover\n");
         return 2;
     }
     for (Index = 0; Index < 256; Index++)
