@@ -1,0 +1,48 @@
+; PROJECT:     LiberNT Amlogic G12A memory temperature sensor driver
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; PURPOSE:     Driver installation file
+
+[Version]
+Signature = "$Windows NT$"
+Class = System
+ClassGUID = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider = %LiberNT%
+CatalogFile = mesonddrthermal.cat
+DriverVer = 12/24/2026,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[Manufacturer]
+%LiberNT% = LiberNT,NTARM64
+
+[LiberNT.NTARM64]
+%MesonDdrThermal.DeviceDesc% = MesonDdrThermal_Inst,FDT\amlogic_g12a-ddr-thermal
+
+[MesonDdrThermal_Inst.NT]
+CopyFiles = MesonDdrThermal_CopyFiles
+
+[MesonDdrThermal_CopyFiles]
+mesonddrthermal.sys
+
+[MesonDdrThermal_Inst.NT.Services]
+AddService = mesonddrthermal,0x00000002,MesonDdrThermal_Service
+
+[MesonDdrThermal_Service]
+DisplayName = %MesonDdrThermal.ServiceDesc%
+ServiceType = 1
+StartType = 3
+ErrorControl = 1
+ServiceBinary = %12%\mesonddrthermal.sys
+
+[SourceDisksNames]
+1 = %DiskName%,,,
+
+[SourceDisksFiles]
+mesonddrthermal.sys = 1
+
+[Strings]
+LiberNT = "LiberNT Project"
+DiskName = "LiberNT Amlogic Memory Temperature Sensor Driver Disk"
+MesonDdrThermal.DeviceDesc = "Amlogic Memory Temperature Sensor"
+MesonDdrThermal.ServiceDesc = "LiberNT Amlogic Memory Temperature Sensor Driver"
