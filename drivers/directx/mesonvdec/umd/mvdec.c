@@ -17,6 +17,8 @@
 #define MVDEC_MAX_PENDING   24
 #define MVDEC_BUSY_WAIT_MS  50
 #define MVDEC_BUSY_RETRIES  40
+#define MVDEC_OPEN_WAIT_MS  1000
+#define MVDEC_OPEN_POLL_MS  10
 
 typedef struct _MVDEC_UNIT
 {
@@ -24,12 +26,17 @@ typedef struct _MVDEC_UNIT
     ULONGLONG Cookie;
 } MVDEC_UNIT;
 
+#define MVDEC_SPARE_PICTURES 4
+
 struct _MVDEC_DECODER
 {
     HANDLE Device;
     BOOL NeedRestart;
     MVDEC_UNIT Units[MVDEC_MAX_UNITS];
     ULONG UnitCount;
+    PBYTE Spare[MVDEC_SPARE_PICTURES];
+    ULONG SpareCount;
+    ULONG SpareBytes;
 };
 
 static DWORD
@@ -83,6 +90,42 @@ MvdecMatchUnit(
     }
 }
 
+static VOID
+MvdecFreeSpares(
+    _Inout_ PMVDEC_DECODER Decoder)
+{
+    while (Decoder->SpareCount != 0)
+        free(Decoder->Spare[--Decoder->SpareCount]);
+}
+
+/* A new block costs a page fault for every page of the picture, so released ones are used again. */
+static PBYTE
+MvdecTakeBuffer(
+    _Inout_ PMVDEC_DECODER Decoder,
+    _In_ ULONG Length)
+{
+    if (Decoder->SpareBytes != Length)
+    {
+        MvdecFreeSpares(Decoder);
+        Decoder->SpareBytes = Length;
+    }
+    if (Decoder->SpareCount != 0)
+        return Decoder->Spare[--Decoder->SpareCount];
+    return malloc(Length);
+}
+
+VOID
+MvdecRelease(
+    _Inout_ PMVDEC_DECODER Decoder,
+    _In_opt_ PBYTE Data,
+    _In_ ULONG Length)
+{
+    if (Length == Decoder->SpareBytes && Data != NULL && Decoder->SpareCount < MVDEC_SPARE_PICTURES)
+        Decoder->Spare[Decoder->SpareCount++] = Data;
+    else
+        free(Data);
+}
+
 static DWORD
 MvdecReceive(
     _Inout_ PMVDEC_DECODER Decoder,
@@ -108,13 +151,13 @@ MvdecReceive(
         return ERROR_SUCCESS;
 
     Length = Result.Width * Result.Height + ((Result.Width + 1) & ~1UL) * ((Result.Height + 1) / 2);
-    Picture.Data = malloc(Length);
+    Picture.Data = MvdecTakeBuffer(Decoder, Length);
     if (Picture.Data == NULL)
         return ERROR_NOT_ENOUGH_MEMORY;
     Error = MvdecCall(Decoder, IOCTL_MVDEC_COPY_FRAME, NULL, 0, Picture.Data, Length, NULL);
     if (Error != ERROR_SUCCESS)
     {
-        free(Picture.Data);
+        MvdecRelease(Decoder, Picture.Data, Length);
         return Error;
     }
     Picture.Width = Result.Width;
@@ -166,6 +209,7 @@ MvdecOpen(
 {
     MVDEC_START_IN Start = { MVDEC_CODEC_H264 };
     PMVDEC_DECODER New;
+    ULONGLONG Deadline;
     DWORD Error;
 
     *Decoder = NULL;
@@ -179,7 +223,16 @@ MvdecOpen(
         free(New);
         return Error;
     }
-    Error = MvdecCall(New, IOCTL_MVDEC_START, &Start, sizeof(Start), NULL, 0, NULL);
+
+    /* Players open the next decoder while they still close the previous one, which holds the only session. */
+    Deadline = GetTickCount64() + MVDEC_OPEN_WAIT_MS;
+    for (;;)
+    {
+        Error = MvdecCall(New, IOCTL_MVDEC_START, &Start, sizeof(Start), NULL, 0, NULL);
+        if (Error != ERROR_BUSY || GetTickCount64() >= Deadline)
+            break;
+        Sleep(MVDEC_OPEN_POLL_MS);
+    }
     if (Error != ERROR_SUCCESS)
     {
         MvdecClose(New);
@@ -196,6 +249,7 @@ MvdecClose(
     if (Decoder == NULL)
         return;
     CloseHandle(Decoder->Device);
+    MvdecFreeSpares(Decoder);
     free(Decoder);
 }
 

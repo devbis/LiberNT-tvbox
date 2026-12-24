@@ -971,7 +971,13 @@ static HRESULT copy_video_frame(struct transform *transform, const struct frame 
 
 static void release_frame(struct transform *transform)
 {
-    free(transform->frames[transform->frames_head].data);
+    const struct frame *frame = &transform->frames[transform->frames_head];
+
+    if (transform->meson)
+        MvdecRelease(transform->meson, frame->data, frame->width * frame->height
+                + ((frame->width + 1) & ~1u) * ((frame->height + 1) / 2));
+    else
+        free(frame->data);
     transform->frames[transform->frames_head].data = NULL;
     transform->frames_head = (transform->frames_head + 1) % transform->frames_size;
     --transform->frames_count;

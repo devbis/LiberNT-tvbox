@@ -47,6 +47,13 @@ MvdecDecode(
     _In_ PMVDEC_OUTPUT Output,
     _In_ PVOID Context);
 
+/* Gives a picture buffer back for reuse; free() is allowed too. */
+VOID
+MvdecRelease(
+    _Inout_ PMVDEC_DECODER Decoder,
+    _In_opt_ PBYTE Data,
+    _In_ ULONG Length);
+
 VOID
 MvdecReset(
     _Inout_ PMVDEC_DECODER Decoder);
