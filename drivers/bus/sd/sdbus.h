@@ -945,6 +945,9 @@ SdBusWriteReg32(
     SDHCI_WRITE32(FdoExtension->RegisterBase, Register, Value);
 }
 
+VOID
+MesonMmcSetCardInterrupt(_In_ PFDO_EXTENSION FdoExtension, _In_ BOOLEAN Enable);
+
 typedef struct _SDBUS_SIGNAL_ENABLE_UPDATE
 {
     PFDO_EXTENSION FdoExtension;
@@ -962,6 +965,12 @@ SdBusUpdateInterruptSignalEnableSynchronized(
 
     if (Update->FdoExtension->Common.DevicePowerState != PowerDeviceD0)
     {
+        return TRUE;
+    }
+
+    if (Update->FdoExtension->HostType == SdBusHostMeson)
+    {
+        MesonMmcSetCardInterrupt(Update->FdoExtension, (Update->SetMask & SDHCI_INT_CARD_INTERRUPT) != 0);
         return TRUE;
     }
 
@@ -993,8 +1002,16 @@ SdBusUpdateInterruptSignalEnable(
         return 0;
     }
 
+    /* A Meson host signals only the card interrupt, on the slot that connected it */
+    if (FdoExtension->HostType == SdBusHostMeson)
+    {
+        if (FdoExtension->InterruptObject == NULL || !((SetMask | ClearMask) & SDHCI_INT_CARD_INTERRUPT))
+        {
+            return 0;
+        }
+    }
     /* The BCM2835 SDHost backend is fully polled and has no SDHCI interrupt registers */
-    if (FdoExtension->HostType != SdBusHostSdhci)
+    else if (FdoExtension->HostType != SdBusHostSdhci)
     {
         return 0;
     }

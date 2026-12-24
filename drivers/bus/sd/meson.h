@@ -25,6 +25,13 @@ MesonMmcStopCardDetectPolling(_In_ PFDO_EXTENSION FdoExtension);
 NTSTATUS
 MesonMmcInitializeController(_In_ PFDO_EXTENSION FdoExtension);
 
+BOOLEAN
+MesonMmcUsesCardInterrupt(_In_ PFDO_EXTENSION FdoExtension);
+
+BOOLEAN
+NTAPI
+MesonMmcInterruptService(_In_ PKINTERRUPT Interrupt, _In_ PVOID ServiceContext);
+
 NTSTATUS
 MesonMmcReset(_In_ PFDO_EXTENSION FdoExtension);
 

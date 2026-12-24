@@ -35,3 +35,5 @@ add_executable(sdbus_amd_emmc t_amd_emmc.c ${CMAKE_CURRENT_BINARY_DIR}/sdbus_amd
 target_compile_options(sdbus_amd_emmc PRIVATE -std=gnu11 -g -Wall -Wno-unused-function)
 target_include_directories(sdbus_amd_emmc PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include)
 add_test(NAME sdbus.amd_emmc COMMAND sdbus_amd_emmc)
+
+host_c_test(NAME sdbus.meson_card_interrupt SOURCE t_meson_card_interrupt.c COMPONENT sdbus)

@@ -951,6 +951,26 @@ SdBusFdoStartDevice(
         }
     }
 
+    else if (FoundInterrupt && FdoExtension->HostType == SdBusHostMeson && MesonMmcUsesCardInterrupt(FdoExtension))
+    {
+        Status = IoConnectInterrupt(&FdoExtension->InterruptObject,
+                                    MesonMmcInterruptService,
+                                    FdoExtension,
+                                    NULL,
+                                    InterruptVector,
+                                    InterruptLevel,
+                                    InterruptLevel,
+                                    InterruptMode,
+                                    InterruptShareable,
+                                    InterruptAffinity,
+                                    FALSE);
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("SdBusFdoStartDevice: no card interrupt (0x%08lx), the function driver has to poll\n", Status);
+            FdoExtension->InterruptObject = NULL;
+        }
+    }
+
     ASSERT(FdoExtension->DevicePowerIrp == NULL);
     FdoExtension->Common.DevicePowerState = PowerDeviceD0;
     InterlockedExchange(&FdoExtension->PowerGate, SdBusPowerGateOpen);
