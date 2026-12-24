@@ -146,6 +146,40 @@ TestHandover(VOID)
     return Next.Error == ERROR_SUCCESS ? 0 : 1;
 }
 
+/* A browser decodes in a process with a restricted token at low integrity */
+static BOOL
+RestrictThread(VOID)
+{
+    BYTE Sids[3][SECURITY_MAX_SID_SIZE];
+    const WELL_KNOWN_SID_TYPE Types[] = { WinWorldSid, WinBuiltinUsersSid, WinRestrictedCodeSid };
+    SID_AND_ATTRIBUTES Restricting[ARRAYSIZE(Types)] = { { 0 } };
+    TOKEN_MANDATORY_LABEL Label = { { 0 } };
+    BYTE LowSid[SECURITY_MAX_SID_SIZE];
+    HANDLE Process, Restricted, Thread;
+    DWORD Length;
+    ULONG Index;
+
+    for (Index = 0; Index < ARRAYSIZE(Types); Index++)
+    {
+        Length = sizeof(Sids[Index]);
+        if (!CreateWellKnownSid(Types[Index], NULL, Sids[Index], &Length))
+            return FALSE;
+        Restricting[Index].Sid = Sids[Index];
+    }
+    Length = sizeof(LowSid);
+    if (!CreateWellKnownSid(WinLowLabelSid, NULL, LowSid, &Length))
+        return FALSE;
+    Label.Label.Sid = LowSid;
+    Label.Label.Attributes = SE_GROUP_INTEGRITY;
+
+    return OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &Process) &&
+           CreateRestrictedToken(Process, DISABLE_MAX_PRIVILEGE, 0, NULL, 0, NULL, ARRAYSIZE(Restricting), Restricting,
+                                 &Restricted) &&
+           DuplicateTokenEx(Restricted, TOKEN_ALL_ACCESS, NULL, SecurityImpersonation, TokenImpersonation, &Thread) &&
+           SetTokenInformation(Thread, TokenIntegrityLevel, &Label, sizeof(Label)) &&
+           SetThreadToken(NULL, Thread);
+}
+
 int
 main(
     int argc,
@@ -160,6 +194,7 @@ main(
     DWORD Error, Ticks;
     FILE *File;
     int Argument = 1;
+    BOOL Restrict = FALSE;
 
     State.Check = TRUE;
     if (argc == 2 && !strcmp(argv[1], "-handover"))
@@ -174,9 +209,14 @@ main(
         Passes = strtoul(argv[2], NULL, 10);
         Argument = 3;
     }
+    else if (argc > 2 && !strcmp(argv[1], "-restricted"))
+    {
+        Restrict = TRUE;
+        Argument = 2;
+    }
     if (Argument >= argc)
     {
-        printf("usage: mvdectool [-speed | -passes N] file.h264 [out.nv12]\n       mvdectool -handover\n");
+        printf("usage: mvdectool [-speed | -passes N | -restricted] file.h264 [out.nv12]\n       mvdectool -handover\n");
         return 2;
     }
     for (Index = 0; Index < 256; Index++)
@@ -205,6 +245,11 @@ main(
     if (Argument + 1 < argc)
         State.File = fopen(argv[Argument + 1], "wb");
 
+    if (Restrict && !RestrictThread())
+    {
+        printf("cannot restrict the thread, error %lu\n", GetLastError());
+        return 2;
+    }
     Error = MvdecOpen(&Decoder);
     if (Error != ERROR_SUCCESS)
     {

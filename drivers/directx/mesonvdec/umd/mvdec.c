@@ -188,7 +188,7 @@ MvdecReceiveReady(
 static HANDLE
 MvdecOpenDevice(VOID)
 {
-    return CreateFileW(MVDEC_USER_PATH, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+    return CreateFileW(MVDEC_USER_PATH, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
                        OPEN_EXISTING, 0, NULL);
 }
 
