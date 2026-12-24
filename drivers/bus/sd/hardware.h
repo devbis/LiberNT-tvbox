@@ -112,6 +112,19 @@ NTSTATUS
 SdBusRk3328Attach(
     _In_ PFDO_EXTENSION FdoExtension);
 
+/* Blinks the LED of the device tree while a Meson storage host transfers data */
+VOID
+SdBusMesonLedAttach(
+    _In_ PFDO_EXTENSION FdoExtension);
+
+VOID
+SdBusMesonLedRelease(
+    _In_ PFDO_EXTENSION FdoExtension);
+
+VOID
+SdBusMesonLedActivity(
+    _In_ PFDO_EXTENSION FdoExtension);
+
 /* Flashes the activity LED (H96 Max V11 SD card controller only; no-op elsewhere). */
 VOID
 SdBusRk3328Activity(

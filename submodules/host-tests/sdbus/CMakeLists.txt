@@ -37,3 +37,4 @@ target_include_directories(sdbus_amd_emmc PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${
 add_test(NAME sdbus.amd_emmc COMMAND sdbus_amd_emmc)
 
 host_c_test(NAME sdbus.meson_card_interrupt SOURCE t_meson_card_interrupt.c COMPONENT sdbus)
+host_c_test(NAME sdbus.meson_led SOURCE t_meson_led.c COMPONENT sdbus)

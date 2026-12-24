@@ -1624,6 +1624,7 @@ MesonRelease(_In_ PFDO_EXTENSION FdoExtension)
     }
 
     MesonMmcStopCardDetectPolling(FdoExtension);
+    SdBusMesonLedRelease(FdoExtension);
 
     if (Extension->Descriptors != NULL && Extension->DmaAdapter != NULL)
     {
@@ -1763,6 +1764,8 @@ SdBusMesonAttach(_In_ PFDO_EXTENSION FdoExtension)
             Extension->BusWidth,
             Extension->ClockHz,
             FdoExtension->NonRemovable ? "non-removable" : "removable");
+    if (!Extension->WifiPowerSequencePresent)
+        SdBusMesonLedAttach(FdoExtension);
     return STATUS_SUCCESS;
 }
 
