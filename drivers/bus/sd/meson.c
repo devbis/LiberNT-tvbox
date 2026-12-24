@@ -19,6 +19,7 @@
 #define MESON_CLOCK_TX_PHASE_MASK       0x00000C00UL
 #define MESON_CLOCK_RX_PHASE_MASK       0x00003000UL
 #define MESON_CLOCK_ALWAYS_ON           (1UL << 28)
+#define MESON_CLOCK_CARD_IRQ_SLEEP      (1UL << 29)
 #define MESON_CLOCK_SOURCE_CLKIN0       0UL
 #define MESON_CLOCK_SOURCE_CLKIN1       1UL
 #define MESON_FCLK_DIV2_HZ              1000000000UL
@@ -65,6 +66,7 @@
 #define MESON_IRQ_DESC_TIMEOUT          (1UL << 12)
 #define MESON_IRQ_END_OF_CHAIN          (1UL << 13)
 #define MESON_IRQ_RESP_STATUS           (1UL << 14)
+#define MESON_IRQ_CARD                  (1UL << 15)
 #define MESON_IRQ_ERROR_MASK            (MESON_IRQ_RX_ERROR_MASK | MESON_IRQ_TX_ERROR | \
                                          MESON_IRQ_DESC_ERROR | MESON_IRQ_RESP_ERROR)
 #define MESON_IRQ_TIMEOUT_MASK          (MESON_IRQ_RESP_TIMEOUT | MESON_IRQ_DESC_TIMEOUT)
@@ -1925,6 +1927,10 @@ MesonMmcSetClock(_In_ PFDO_EXTENSION FdoExtension, _In_ ULONG TargetClockKhz)
             (Source << 6) |
             Divider |
             (MESON_CLOCK_PHASE_180 << 8);
+    if (Extension->WifiPowerSequencePresent)
+    {
+        Clock |= MESON_CLOCK_CARD_IRQ_SLEEP;
+    }
     MesonWrite(FdoExtension, MESON_CLOCK, Clock);
 
     Config &= ~MESON_CONFIG_STOP_CLOCK;
@@ -1935,6 +1941,49 @@ MesonMmcSetClock(_In_ PFDO_EXTENSION FdoExtension, _In_ ULONG TargetClockKhz)
     Extension->CurrentDivider = Divider;
     InterlockedExchange(&FdoExtension->CurrentClockKhz, (LONG)ActualClockKhz);
     return STATUS_SUCCESS;
+}
+
+BOOLEAN
+MesonMmcUsesCardInterrupt(_In_ PFDO_EXTENSION FdoExtension)
+{
+    PSDBUS_MESON_EXTENSION Extension = MesonGetExtension(FdoExtension);
+
+    return Extension != NULL && Extension->WifiPowerSequencePresent;
+}
+
+/* Runs at the interrupt's IRQL, synchronized with MesonMmcInterruptService. */
+VOID
+MesonMmcSetCardInterrupt(_In_ PFDO_EXTENSION FdoExtension, _In_ BOOLEAN Enable)
+{
+    ASSERT(FdoExtension->HostType == SdBusHostMeson);
+    ASSERT(FdoExtension->RegisterBase != NULL);
+    ASSERT(!Enable || MesonMmcUsesCardInterrupt(FdoExtension));
+
+    MesonWrite(FdoExtension, MESON_IRQ_ENABLE, Enable ? MESON_IRQ_CARD : 0);
+}
+
+/* Commands are polled, so the card is the only enabled source. It stays masked until the function driver acknowledges. */
+BOOLEAN
+NTAPI
+MesonMmcInterruptService(_In_ PKINTERRUPT Interrupt, _In_ PVOID ServiceContext)
+{
+    PFDO_EXTENSION FdoExtension = (PFDO_EXTENSION)ServiceContext;
+
+    UNREFERENCED_PARAMETER(Interrupt);
+    ASSERT(FdoExtension->HostType == SdBusHostMeson);
+    ASSERT(FdoExtension->RegisterBase != NULL);
+
+    if (!(MesonRead(FdoExtension, MESON_IRQ_ENABLE) & MESON_IRQ_CARD) ||
+        !(MesonRead(FdoExtension, MESON_STATUS) & MESON_IRQ_CARD))
+    {
+        return FALSE;
+    }
+
+    MesonWrite(FdoExtension, MESON_IRQ_ENABLE, 0);
+    MesonWrite(FdoExtension, MESON_STATUS, MESON_IRQ_CARD);
+    InterlockedOr((volatile LONG *)&FdoExtension->PendingInterruptStatus, SDHCI_INT_CARD_INTERRUPT);
+    KeInsertQueueDpc(&FdoExtension->CardDetectDpc, NULL, NULL);
+    return TRUE;
 }
 
 VOID
