@@ -1,0 +1,17 @@
+/*
+ * PROJECT:     LiberNT Amlogic SM1 video decoder
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Version resource
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include <windows.h>
+#include <ntverp.h>
+
+#define VER_FILETYPE                    VFT_DRV
+#define VER_FILESUBTYPE                 VFT2_DRV_SYSTEM
+#define VER_FILEDESCRIPTION_STR         "Amlogic SM1 Video Decoder"
+#define VER_INTERNALNAME_STR            "mesonvdec"
+#define VER_ORIGINALFILENAME_STR        "mesonvdec.sys"
+
+#include "common.ver"

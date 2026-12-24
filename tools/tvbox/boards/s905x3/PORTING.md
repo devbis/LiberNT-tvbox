@@ -483,6 +483,19 @@ Building a Vontar-specific U-Boot image is therefore not just a matter of
 adding a defconfig; first establish whether the stock bootloader can launch the
 EFI loader, and keep any U-Boot replacement recoverable.
 
+## Video decoder
+
+`drivers/directx/mesonvdec` drives the SM1 VDEC_1 core: H.264, 8-bit 4:2:0, one session at a time. HEVC and VP9 are not
+supported. The microcode is `drivers/directx/mesonvdec/fw/g12a_h264.bin` from linux-firmware, installed as
+`system32\drivers\meson\vdec\g12a_h264.bin`; it stays a separate file under its own licence. `msmpeg2vdec.dll` uses the
+decoder for the Media Foundation H.264 transform.
+
+Check it without a display or a browser:
+
+- `mvdectool file.h264` decodes an Annex-B file through the driver and prints the CRC-32 of the NV12 frames, which must
+  equal the one of `ffmpeg -i file.h264 -pix_fmt nv12 -f rawvideo`. `-speed` measures the time without the checksum.
+- `mfthwtest file.h264 NUL` does the same through Media Foundation; `-dll path` tests a library that is not installed.
+
 ## Implementation plan
 
 ### 1. Confirm the board and boot contract

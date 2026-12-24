@@ -1,0 +1,49 @@
+; PROJECT:     LiberNT Amlogic SM1 video decoder
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; PURPOSE:     Binds mesonvdec.sys to the "amlogic,sm1-vdec" device tree node
+; COPYRIGHT:   Copyright 2026 LiberNT
+
+[Version]
+Signature="$Windows NT$"
+Class=System
+ClassGUID={4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider=%ProviderName%
+CatalogFile=mesonvdec.cat
+DriverVer=12/24/2026,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir=12
+
+[Manufacturer]
+%ManufacturerName%=AmlogicMfg,NTARM64
+
+[AmlogicMfg.NTARM64]
+%MesonVdec.DeviceDesc%=MesonVdec_Inst,FDT\amlogic_sm1-vdec
+
+[MesonVdec_Inst.NT]
+CopyFiles=MesonVdec_CopyFiles
+
+[MesonVdec_CopyFiles]
+mesonvdec.sys
+
+[MesonVdec_Inst.NT.Services]
+AddService=mesonvdec,0x00000002,MesonVdec_Service
+
+[MesonVdec_Service]
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\mesonvdec.sys
+DisplayName=%MesonVdec.DeviceDesc%
+
+[SourceDisksNames]
+1=%DiskName%,,,
+
+[SourceDisksFiles]
+mesonvdec.sys=1
+
+[Strings]
+ProviderName="LiberNT Project"
+ManufacturerName="Amlogic"
+DiskName="LiberNT Amlogic SM1 Video Decoder Driver Disk"
+MesonVdec.DeviceDesc="Amlogic SM1 Video Decoder"

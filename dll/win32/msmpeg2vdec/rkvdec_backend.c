@@ -2,7 +2,8 @@
  * PROJECT:     LiberNT Media Foundation decoders
  * FILE:        dll/win32/msmpeg2vdec/rkvdec_backend.c
  * PURPOSE:     Wine's decoder transform interface (wg_transform_*) implemented on the RK3328 RKVDEC hardware
- *              through the user-mode H.264 / HEVC libraries of drivers/directx/rkvdec/umd. Video only.
+ *              through the user-mode H.264 / HEVC libraries of drivers/directx/rkvdec/umd, or on the Amlogic SM1
+ *              decoder (H.264) through drivers/directx/mesonvdec/umd. Video only.
  *
  * SPDX-FileCopyrightText: 2026 LiberNT contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -21,6 +22,7 @@
 
 #include "rkvdec_os_win.h"
 #include "rkvdec_hevc.h"
+#include "mvdec.h"
 
 #include "wine/debug.h"
 
@@ -32,6 +34,7 @@ struct packet
 {
     BYTE *data;
     UINT32 size;
+    UINT64 sequence;
     BOOL discontinuity;
 };
 
@@ -40,7 +43,11 @@ struct timestamp
     INT64 pts;
     UINT64 duration;
     BOOL has_duration;
+    UINT64 sequence;            /* of the packet it came with */
 };
+
+/* H.264 holds back at most this many decoded pictures. */
+#define MAX_REORDER 16
 
 struct frame
 {
@@ -61,6 +68,7 @@ struct transform
     rkvdec_win *win;
     rkh_dec *h264;
     rkhv_dec *h265;
+    MVDEC_DECODER *meson;
 
     BYTE *config;               /* parameter sets as Annex-B, decoded after every (re)creation of the decoder */
     UINT32 config_size;
@@ -70,6 +78,7 @@ struct transform
     UINT32 queue_size;
     UINT32 queue_head;
     UINT32 queue_count;
+    UINT64 next_sequence;
 
     struct timestamp *times;
     UINT32 times_count;
@@ -327,6 +336,7 @@ static void free_transform(struct transform *transform)
     destroy_decoder(transform);
     if (transform->win)
         rkvdec_win_close(transform->win);
+    MvdecClose(transform->meson);
     free(transform->queue);
     free(transform->times);
     free(transform->frames);
@@ -336,9 +346,10 @@ static void free_transform(struct transform *transform)
 }
 
 /* Records an input timestamp, keeping the list sorted (insertion sort, the list is short). */
-static void add_timestamp(struct transform *transform, const struct wg_sample *sample)
+static void add_timestamp(struct transform *transform, const struct wg_sample *sample, UINT64 sequence)
 {
-    struct timestamp ts = {sample->pts, sample->duration, !!(sample->flags & WG_SAMPLE_FLAG_HAS_DURATION)};
+    struct timestamp ts = {sample->pts, sample->duration, !!(sample->flags & WG_SAMPLE_FLAG_HAS_DURATION),
+            sequence};
     UINT32 i;
 
     if (!(sample->flags & WG_SAMPLE_FLAG_HAS_PTS))
@@ -363,6 +374,68 @@ static void add_timestamp(struct transform *transform, const struct wg_sample *s
 /* Decoder                                                                                                       */
 /* ------------------------------------------------------------------------------------------------------------- */
 
+static struct frame *next_frame(struct transform *transform)
+{
+    struct frame *frame;
+
+    if (transform->frames_count == transform->frames_size)
+    {
+        UINT32 size = transform->frames_size ? transform->frames_size * 2 : 8, i;
+        struct frame *frames = calloc(size, sizeof(*frames));
+
+        if (!frames)
+            return NULL;
+        for (i = 0; i < transform->frames_count; ++i)
+            frames[i] = transform->frames[(transform->frames_head + i) % transform->frames_size];
+        free(transform->frames);
+        transform->frames = frames;
+        transform->frames_size = size;
+        transform->frames_head = 0;
+    }
+    frame = &transform->frames[(transform->frames_head + transform->frames_count) % transform->frames_size];
+    memset(frame, 0, sizeof(*frame));
+    return frame;
+}
+
+static void finish_frame(struct transform *transform, struct frame *frame)
+{
+    if (transform->times_count)
+    {
+        frame->pts = transform->times[0].pts;
+        frame->has_pts = TRUE;
+        if ((frame->has_duration = transform->times[0].has_duration))
+            frame->duration = transform->times[0].duration;
+        memmove(transform->times, transform->times + 1, --transform->times_count * sizeof(*transform->times));
+    }
+    frame->discontinuity = transform->discontinuity;
+    transform->discontinuity = FALSE;
+    ++transform->frames_count;
+}
+
+/* Pictures the firmware dropped leave their timestamps behind. */
+static BOOL meson_frame_callback(void *user, const MVDEC_PICTURE *picture)
+{
+    struct transform *transform = user;
+    struct frame *frame;
+    UINT32 i, count = 0;
+
+    if (!(frame = next_frame(transform)))
+    {
+        free(picture->Data);
+        return FALSE;
+    }
+    frame->data = picture->Data;
+    frame->width = picture->Width;
+    frame->height = picture->Height;
+
+    for (i = 0; i < transform->times_count; ++i)
+        if (!picture->HasCookie || transform->times[i].sequence + MAX_REORDER >= picture->Cookie)
+            transform->times[count++] = transform->times[i];
+    transform->times_count = count;
+    finish_frame(transform, frame);
+    return TRUE;
+}
+
 static int frame_callback(void *user, const rkh_out_frame *src)
 {
     struct transform *transform = user;
@@ -375,22 +448,8 @@ static int frame_callback(void *user, const rkh_out_frame *src)
     if (!width || !height)
         return 0;
 
-    if (transform->frames_count == transform->frames_size)
-    {
-        UINT32 size = transform->frames_size ? transform->frames_size * 2 : 8, i;
-        struct frame *frames = calloc(size, sizeof(*frames));
-
-        if (!frames)
-            return 1;
-        for (i = 0; i < transform->frames_count; ++i)
-            frames[i] = transform->frames[(transform->frames_head + i) % transform->frames_size];
-        free(transform->frames);
-        transform->frames = frames;
-        transform->frames_size = size;
-        transform->frames_head = 0;
-    }
-    frame = &transform->frames[(transform->frames_head + transform->frames_count) % transform->frames_size];
-    memset(frame, 0, sizeof(*frame));
+    if (!(frame = next_frame(transform)))
+        return 1;
     if (!(frame->data = malloc((size_t)width * height + (size_t)chroma_width * 2 * chroma_height)))
         return 1;
     frame->width = width;
@@ -416,18 +475,45 @@ static int frame_callback(void *user, const rkh_out_frame *src)
         }
     }
 
-    if (transform->times_count)
-    {
-        frame->pts = transform->times[0].pts;
-        frame->has_pts = TRUE;
-        if ((frame->has_duration = transform->times[0].has_duration))
-            frame->duration = transform->times[0].duration;
-        memmove(transform->times, transform->times + 1, --transform->times_count * sizeof(*transform->times));
-    }
-    frame->discontinuity = transform->discontinuity;
-    transform->discontinuity = FALSE;
-    ++transform->frames_count;
+    finish_frame(transform, frame);
     return 0;
+}
+
+static int meson_status(DWORD error)
+{
+    if (error == ERROR_SUCCESS)
+        return RKH_OK;
+    return error == ERROR_NOT_ENOUGH_MEMORY ? RKH_ERR_NOMEM : RKH_ERR_HW;
+}
+
+/* The firmware decodes 8-bit 4:2:0 only. */
+static BOOL is_meson_stream(const BYTE *data, UINT32 size)
+{
+    size_t pos = 0;
+    rkh_nal nal;
+    rkh_sps sps;
+
+    while (rkh_nal_next(data, size, &pos, &nal))
+    {
+        if (nal.Type != 7)
+            continue;
+        if (rkh_parse_sps(nal.Data, nal.Size, &sps) == RKH_ERR_UNSUPPORTED)
+            return FALSE;
+        if (sps.ChromaFormatIdc != 1 || sps.BitDepthLumaMinus8 || sps.BitDepthChromaMinus8)
+            return FALSE;
+    }
+    return TRUE;
+}
+
+static int meson_decode(struct transform *transform, const BYTE *data, UINT32 size, const UINT64 *sequence)
+{
+    DWORD error;
+
+    if (!is_meson_stream(data, size))
+        return RKH_ERR_UNSUPPORTED;
+    if ((error = MvdecDecode(transform->meson, data, size, sequence, meson_frame_callback, transform)))
+        WARN("Meson decode failed, error %lu.\n", error);
+    return meson_status(error);
 }
 
 static HRESULT decoder_status_to_hr(int status)
@@ -439,9 +525,12 @@ static HRESULT decoder_status_to_hr(int status)
     return E_FAIL;
 }
 
-static int decoder_decode(struct transform *transform, const BYTE *data, UINT32 size)
+static int decoder_decode(struct transform *transform, const BYTE *data, UINT32 size, const UINT64 *sequence)
 {
     int ret;
+
+    if (transform->meson)
+        return meson_decode(transform, data, size, sequence);
 
     if (transform->hevc)
     {
@@ -456,6 +545,9 @@ static int decoder_decode(struct transform *transform, const BYTE *data, UINT32 
 static int decoder_flush(struct transform *transform)
 {
     int ret;
+
+    if (transform->meson)
+        return meson_status(MvdecDrain(transform->meson, meson_frame_callback, transform));
 
     if (transform->hevc)
     {
@@ -473,14 +565,16 @@ static HRESULT create_decoder(struct transform *transform)
     int ret;
 
     destroy_decoder(transform);
-    if (transform->hevc)
+    if (transform->meson)
+        MvdecReset(transform->meson);
+    else if (transform->hevc)
         transform->h265 = rkhv_dec_create(&transform->os, 1);
     else
         transform->h264 = rkh_dec_create(&transform->os, 1);
-    if (!transform->h264 && !transform->h265)
+    if (!transform->h264 && !transform->h265 && !transform->meson)
         return E_OUTOFMEMORY;
 
-    if (transform->config_size && (ret = decoder_decode(transform, transform->config, transform->config_size)))
+    if (transform->config_size && (ret = decoder_decode(transform, transform->config, transform->config_size, NULL)))
         return decoder_status_to_hr(ret);
     return S_OK;
 }
@@ -518,7 +612,7 @@ static HRESULT receive_frame(struct transform *transform)
                     transform->discontinuity = TRUE;
             }
             if (!ret)
-                ret = decoder_decode(transform, converted ? converted : packet->data, size);
+                ret = decoder_decode(transform, converted ? converted : packet->data, size, &packet->sequence);
             free(converted);
 
             free(packet->data);
@@ -630,8 +724,13 @@ static HRESULT create_video(struct transform *transform, IMFMediaType *input_typ
 
     if (!(transform->win = rkvdec_win_open(&transform->os)))
     {
-        WARN("Cannot open the RKVDEC device, error %lu.\n", GetLastError());
-        return MF_E_TOPO_CODEC_NOT_FOUND;
+        DWORD error = transform->hevc ? ERROR_NOT_SUPPORTED : MvdecOpen(&transform->meson);
+
+        if (error)
+        {
+            WARN("No hardware decoder is available, error %lu.\n", error);
+            return MF_E_TOPO_CODEC_NOT_FOUND;
+        }
     }
     if (FAILED(hr = create_decoder(transform)))
         return hr;
@@ -710,8 +809,9 @@ HRESULT wg_transform_push_data(wg_transform_t handle, struct wg_sample *sample)
             memcpy(data, wg_sample_data(sample), sample->size);
             packet->data = data;
             packet->size = sample->size;
+            packet->sequence = transform->next_sequence++;
             packet->discontinuity = !!(sample->flags & WG_SAMPLE_FLAG_DISCONTINUITY);
-            add_timestamp(transform, sample);
+            add_timestamp(transform, sample, packet->sequence);
         }
     }
 
@@ -1044,6 +1144,8 @@ HRESULT check_video_transform_support(const MFVIDEOFORMAT *input, const MFVIDEOF
     if ((!is_h264_subtype(&input->guidFormat) && !is_hevc_subtype(&input->guidFormat))
             || !is_video_output_subtype(&output->guidFormat))
         return MF_E_INVALIDMEDIATYPE;
+    if (is_h264_subtype(&input->guidFormat) && MvdecProbe())
+        return S_OK;
     return rkvdec_win_probe() ? S_OK : MF_E_TOPO_CODEC_NOT_FOUND;
 }
 

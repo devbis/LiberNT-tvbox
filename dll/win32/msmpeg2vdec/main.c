@@ -120,7 +120,7 @@ static const IClassFactoryVtbl class_factory_vtbl =
 };
 
 #ifdef MSMPEG2VDEC_RKVDEC
-/* Media Foundation H.264 / HEVC decoders on the RK3328 RKVDEC block (rkvdec_backend.c). The device is opened when a
+/* Media Foundation H.264 / HEVC decoders on the RK3328 RKVDEC or Amlogic SM1 (H.264) block (rkvdec_backend.c). The device is opened when a
  * decoder is created, so a box without it fails there with MF_E_TOPO_CODEC_NOT_FOUND, or falls back to FFmpeg when
  * that is built in (rkvdec_dispatch.c). */
 #define msmpeg2vdec_load_video() TRUE
