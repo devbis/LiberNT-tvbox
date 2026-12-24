@@ -154,6 +154,35 @@ KsecInitializeRandomSupport(VOID)
     RtlSecureZeroMemory(Pool, sizeof(Pool));
 }
 
+VOID
+NTAPI
+KsecAddEntropy(
+    _In_reads_bytes_(Length) const VOID *Data,
+    _In_ SIZE_T Length)
+{
+    ULONG Digest[16];
+    ULONG Pool[16];
+    KIRQL OldIrql;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(Data != NULL || Length == 0);
+    RtlCopyMemory(Digest, KsecRandomSigma, sizeof(KsecRandomSigma));
+    RtlZeroMemory(&Digest[4], sizeof(Digest) - sizeof(KsecRandomSigma));
+    KsecRandomAbsorb(Digest, Data, Length);
+
+    /* The old key stays in the pool, so data known to its writer cannot weaken the generator */
+    RtlCopyMemory(Pool, KsecRandomSigma, sizeof(KsecRandomSigma));
+    RtlZeroMemory(&Pool[12], 4 * sizeof(ULONG));
+    KeAcquireSpinLock(&KsecRandomLock, &OldIrql);
+    RtlCopyMemory(&Pool[4], KsecRandomKey, sizeof(KsecRandomKey));
+    KsecRandomAbsorb(Pool, &Digest[4], sizeof(KsecRandomKey));
+    RtlCopyMemory(KsecRandomKey, &Pool[4], sizeof(KsecRandomKey));
+    KeReleaseSpinLock(&KsecRandomLock, OldIrql);
+
+    RtlSecureZeroMemory(Digest, sizeof(Digest));
+    RtlSecureZeroMemory(Pool, sizeof(Pool));
+}
+
 NTSTATUS
 NTAPI
 KsecGenRandom(
