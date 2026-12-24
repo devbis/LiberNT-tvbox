@@ -3123,7 +3123,10 @@ SdBusHandleDeviceCommand(
                CmdDesc->TransferType != SDTT_CMD_ONLY);
     MaxRetries = HasData ? SD_MAX_RETRIES : 0;
     if (HasData)
+    {
         SdBusRk3328Activity(FdoExtension);
+        SdBusMesonLedActivity(FdoExtension);
+    }
 
     for (Retry = 0; ; Retry++)
     {

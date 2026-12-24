@@ -18,6 +18,7 @@ list(APPEND SOURCE
     sdhost.c
     dwmmc.c
     meson.c
+    mesonled.c
     k1x.c
     jh7110.c
     rk3328.c

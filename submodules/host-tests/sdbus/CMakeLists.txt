@@ -4,3 +4,4 @@
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 host_c_test(NAME sdbus.meson_card_interrupt SOURCE t_meson_card_interrupt.c COMPONENT sdbus)
+host_c_test(NAME sdbus.meson_led SOURCE t_meson_led.c COMPONENT sdbus)
