@@ -11,3 +11,7 @@ if(ARCH STREQUAL "amd64")
     add_subdirectory(hyperkbd)
     add_subdirectory(hypermou)
 endif()
+
+if((ARCH STREQUAL "arm64") AND VONTAR_X3_SUPPORT)
+    add_subdirectory(mesonir)
+endif()

@@ -1,0 +1,49 @@
+; PROJECT:     LiberNT Amlogic Meson infrared receiver driver
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; PURPOSE:     Installs the remote control receiver as a keyboard port
+
+[Version]
+Signature = "$Windows NT$"
+Class = Keyboard
+ClassGUID = {4D36E96B-E325-11CE-BFC1-08002BE10318}
+Provider = %LiberNT%
+CatalogFile = mesonir.cat
+DriverVer = 12/24/2026,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[Manufacturer]
+%LiberNT% = LiberNT,NTARM64
+
+[LiberNT.NTARM64]
+%MesonIr.DeviceDesc% = MesonIr_Inst,FDT\amlogic_meson-gxbb-ir
+
+[MesonIr_Inst.NT]
+CopyFiles = MesonIr_CopyFiles
+
+[MesonIr_CopyFiles]
+mesonir.sys
+
+[MesonIr_Inst.NT.Services]
+AddService = mesonir,0x00000002,MesonIr_Service
+
+[MesonIr_Service]
+DisplayName = %MesonIr.ServiceDesc%
+ServiceType = 1
+StartType = 3
+ErrorControl = 1
+ServiceBinary = %12%\mesonir.sys
+LoadOrderGroup = Keyboard Port
+
+[SourceDisksNames]
+1 = %DiskName%,,,
+
+[SourceDisksFiles]
+mesonir.sys = 1
+
+[Strings]
+LiberNT = "LiberNT Project"
+DiskName = "LiberNT Amlogic Remote Control Receiver Driver Disk"
+MesonIr.DeviceDesc = "Amlogic Remote Control Receiver"
+MesonIr.ServiceDesc = "LiberNT Amlogic Remote Control Receiver Driver"
