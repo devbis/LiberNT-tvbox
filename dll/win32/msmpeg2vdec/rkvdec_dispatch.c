@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Media Foundation decoders
  * FILE:        dll/win32/msmpeg2vdec/rkvdec_dispatch.c
- * PURPOSE:     wg_transform_* front that sends H.264 / HEVC to the RKVDEC backend and everything else (AAC, and H.264
+ * PURPOSE:     wg_transform_* front that sends H.264 / HEVC to the hardware backend and everything else (AAC, and H.264
  *              when the hardware is missing) to the FFmpeg backend, when that is built in.
  *
  * SPDX-FileCopyrightText: 2026 LiberNT contributors
@@ -39,7 +39,8 @@ DECLARE_BACKEND(rkvdec)
 
 #ifdef MSMPEG2VDEC_FFMPEG
 DECLARE_BACKEND(ffmpeg)
-#define FFMPEG(call) ffmpeg_##call
+BOOL msmpeg2vdec_load_ffmpeg(VOID);
+#define FFMPEG(call) (msmpeg2vdec_load_ffmpeg() ? ffmpeg_##call : MF_E_TOPO_CODEC_NOT_FOUND)
 #else
 #define FFMPEG(call) ((void)0, MF_E_TOPO_CODEC_NOT_FOUND)
 #endif
@@ -68,7 +69,6 @@ HRESULT wg_transform_create_mf(IMFMediaType *input_type, IMFMediaType *output_ty
     if (!(dispatch = calloc(1, sizeof(*dispatch))))
         return E_OUTOFMEMORY;
 
-    hr = MF_E_TOPO_CODEC_NOT_FOUND;
     if (IsEqualGUID(&major, &MFMediaType_Video))
     {
         if (SUCCEEDED(hr = rkvdec_wg_transform_create_mf(input_type, output_type, attrs, &dispatch->inner)))
@@ -76,16 +76,12 @@ HRESULT wg_transform_create_mf(IMFMediaType *input_type, IMFMediaType *output_ty
         else if (SUCCEEDED(IMFMediaType_GetGUID(input_type, &MF_MT_SUBTYPE, &subtype))
                 && (IsEqualGUID(&subtype, &MFVideoFormat_H264) || IsEqualGUID(&subtype, &MFVideoFormat_H264_ES)))
         {
-            WARN("RKVDEC transform unavailable (%#lx), falling back to the software decoder.\n", hr);
-#ifdef MSMPEG2VDEC_FFMPEG
-            hr = ffmpeg_wg_transform_create_mf(input_type, output_type, attrs, &dispatch->inner);
-#endif
+            WARN("Hardware transform unavailable (%#lx), falling back to the software decoder.\n", hr);
+            hr = FFMPEG(wg_transform_create_mf(input_type, output_type, attrs, &dispatch->inner));
         }
     }
-#ifdef MSMPEG2VDEC_FFMPEG
     else
-        hr = ffmpeg_wg_transform_create_mf(input_type, output_type, attrs, &dispatch->inner);
-#endif
+        hr = FFMPEG(wg_transform_create_mf(input_type, output_type, attrs, &dispatch->inner));
 
     if (FAILED(hr))
     {

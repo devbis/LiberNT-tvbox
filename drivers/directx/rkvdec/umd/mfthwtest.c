@@ -6,11 +6,13 @@
  *              cropped to the display rectangle, CRC-32 (zlib) checked and optionally written.
  * COPYRIGHT:   Copyright 2026 LiberNT contributors
  *
- * Usage: mfthwtest [-avcc] [-len N] [-clsid] [-v] in.h264|in.h265 [out.nv12|NUL]
+ * Usage: mfthwtest [-avcc] [-len N] [-clsid] [-dll path] [-speed] [-v] in.h264|in.h265 [out.nv12|NUL]
  *   -avcc    wrap the stream as length-prefixed AVCC / HVCC samples with the codec configuration record
  *            (MF_MT_MPEG_SEQUENCE_HEADER) instead of Annex-B samples
  *   -len N   NAL length field size for -avcc (1, 2 or 4, default 4)
  *   -clsid   skip MFTEnumEx and CoCreateInstance the decoder class directly
+ *   -dll path  create the decoder class from this library instead of the registered one
+ *   -speed   skip the checksum and print the decoding time
  *   -v       print every output frame
  * Prints `crc32 xxxxxxxx` of the cropped NV12 bytes in output order (equal to ffmpeg -pix_fmt nv12 rawvideo).
  * Exit code 0 on success, non-zero on any error.
@@ -46,6 +48,8 @@ typedef struct AU
 
 static int g_Hevc;
 static int g_Verbose;
+static const char *g_Dll;
+static int g_Speed;
 
 static uint32_t g_Crc;
 static FILE *g_Out;
@@ -57,6 +61,8 @@ CrcUpdate(const uint8_t *Data, size_t Len)
     size_t I;
     int K;
 
+    if (g_Speed)
+        return;
     for (I = 0; I < Len; I++)
     {
         Crc ^= Data[I];
@@ -503,6 +509,27 @@ Pull(OUTSTATE *St)
 }
 
 static HRESULT
+CreateFromLibrary(const GUID *Clsid, IMFTransform **Out)
+{
+    HRESULT (WINAPI *GetClassObject)(REFCLSID, REFIID, void **);
+    IClassFactory *Factory;
+    HMODULE Module = LoadLibraryExA(g_Dll, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+    HRESULT Hr;
+
+    if (!Module)
+        return HRESULT_FROM_WIN32(GetLastError());
+    GetClassObject = (void *)GetProcAddress(Module, "DllGetClassObject");
+    if (!GetClassObject)
+        return HRESULT_FROM_WIN32(GetLastError());
+    Hr = GetClassObject(Clsid, &IID_IClassFactory, (void **)&Factory);
+    if (FAILED(Hr))
+        return Hr;
+    Hr = IClassFactory_CreateInstance(Factory, NULL, &IID_IMFTransform, (void **)Out);
+    IClassFactory_Release(Factory);
+    return Hr;
+}
+
+static HRESULT
 CreateDecoder(int UseClsid, IMFTransform **Out)
 {
     static const GUID ClsidH264 = {0x62ce7e72, 0x4c71, 0x4d20, {0xb1, 0x5d, 0x45, 0x28, 0x31, 0xa8, 0x7d, 0x9d}};
@@ -513,6 +540,12 @@ CreateDecoder(int UseClsid, IMFTransform **Out)
     HRESULT Hr = E_FAIL;
 
     *Out = NULL;
+    if (g_Dll)
+    {
+        Hr = CreateFromLibrary(g_Hevc ? &ClsidHevc : &ClsidH264, Out);
+        printf("%s: %08lx\n", g_Dll, (unsigned long)Hr);
+        return Hr;
+    }
     if (!UseClsid)
     {
         In.guidMajorType = MFMediaType_Video;
@@ -740,6 +773,7 @@ main(int argc, char **argv)
     uint8_t *Data;
     size_t Size, Len;
     FILE *F;
+    ULONGLONG Start;
     HRESULT Hr;
 
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -751,6 +785,10 @@ main(int argc, char **argv)
             LenSize = (unsigned)atoi(argv[++I]);
         else if (!strcmp(argv[I], "-clsid"))
             UseClsid = 1;
+        else if (!strcmp(argv[I], "-dll") && I + 1 < argc)
+            g_Dll = argv[++I];
+        else if (!strcmp(argv[I], "-speed"))
+            g_Speed = 1;
         else if (!strcmp(argv[I], "-v"))
             g_Verbose = 1;
         else if (!In)
@@ -760,7 +798,7 @@ main(int argc, char **argv)
     }
     if (!In || (LenSize != 1 && LenSize != 2 && LenSize != 4))
     {
-        printf("usage: mfthwtest [-avcc] [-len 1|2|4] [-clsid] [-v] in.h264|in.h265 [out.nv12|NUL]\n");
+        printf("usage: mfthwtest [-avcc] [-len 1|2|4] [-clsid] [-dll path] [-speed] [-v] in.h264|in.h265 [out.nv12|NUL]\n");
         return 2;
     }
     Len = strlen(In);
@@ -809,7 +847,10 @@ main(int argc, char **argv)
         return 1;
     }
     printf("%s, %s input\n", g_Hevc ? "HEVC" : "H.264", Wrap ? "length-prefixed" : "Annex-B");
+    Start = GetTickCount64();
     Hr = Run(Data, Size, Wrap, LenSize, UseClsid);
+    if (g_Speed)
+        printf("%lu ms\n", (unsigned long)(GetTickCount64() - Start));
     MFShutdown();
     CoUninitialize();
     if (g_Out)

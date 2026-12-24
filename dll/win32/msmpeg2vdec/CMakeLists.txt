@@ -1,16 +1,17 @@
 
 spec2def(msmpeg2vdec.dll msmpeg2vdec.spec)
 
-option(MSMPEG2VDEC_USE_RKVDEC "Build the RK3328 RKVDEC hardware H.264/HEVC backend into msmpeg2vdec (arm64, H96_MAX_V11_SUPPORT or RK3318_SUPPORT)" ON)
+option(MSMPEG2VDEC_USE_RKVDEC "Build the RK3328 RKVDEC and Amlogic SM1 hardware backend into msmpeg2vdec (arm64, H96_MAX_V11_SUPPORT, RK3318_SUPPORT or VONTAR_X3_SUPPORT)" ON)
 
 set(WINEGSTREAMER_DIR ${REACTOS_SOURCE_DIR}/dll/directx/wine/winegstreamer)
 set(RKVDEC_UMD_DIR ${REACTOS_SOURCE_DIR}/drivers/directx/rkvdec/umd)
+set(MESONVDEC_UMD_DIR ${REACTOS_SOURCE_DIR}/drivers/directx/mesonvdec/umd)
 
 # RK3328 (H96 Max V11 / RK3318): H.264 and HEVC decode on the RKVDEC hardware block through the user-mode libraries of
-# drivers/directx/rkvdec/umd. Without FFmpeg this replaces the stub (AAC stays unsupported); with FFmpeg both backends
+# drivers/directx/rkvdec/umd. Vontar X3 (S905X3): H.264 through drivers/directx/mesonvdec/umd. Without FFmpeg this replaces the stub (AAC stays unsupported); with FFmpeg both backends
 # are built and rkvdec_dispatch.c sends H.264 / HEVC to the hardware, AAC (and H.264 when there is no device) to FFmpeg.
 set(_msmpeg2vdec_rkvdec FALSE)
-if((ARCH STREQUAL "arm64") AND (H96_MAX_V11_SUPPORT OR RK3318_SUPPORT) AND MSMPEG2VDEC_USE_RKVDEC)
+if((ARCH STREQUAL "arm64") AND (H96_MAX_V11_SUPPORT OR RK3318_SUPPORT OR VONTAR_X3_SUPPORT) AND MSMPEG2VDEC_USE_RKVDEC)
     set(_msmpeg2vdec_rkvdec TRUE)
 endif()
 
@@ -49,7 +50,8 @@ if(_msmpeg2vdec_rkvdec)
         ${RKVDEC_UMD_DIR}/rkvdec_h264.c
         ${RKVDEC_UMD_DIR}/rkvdec_cabac_tables.c
         ${RKVDEC_UMD_DIR}/rkvdec_hevc.c
-        ${RKVDEC_UMD_DIR}/rkvdec_hevc_cabac_table.c)
+        ${RKVDEC_UMD_DIR}/rkvdec_hevc_cabac_table.c
+        ${MESONVDEC_UMD_DIR}/mvdec.c)
 
     # Both backends implement the wg_transform_* interface; rename theirs so rkvdec_dispatch.c can provide the real names.
     set(_wg_transform_api wg_transform_create_mf wg_transform_destroy wg_transform_push_data wg_transform_read_data
@@ -81,7 +83,7 @@ if(FFMPEG_ROOT)
 endif()
 if(_msmpeg2vdec_rkvdec)
     add_registry_inf(msmpeg2vdec_rkvdec_reg.inf)
-    target_include_directories(msmpeg2vdec PRIVATE ${RKVDEC_UMD_DIR})
+    target_include_directories(msmpeg2vdec PRIVATE ${RKVDEC_UMD_DIR} ${MESONVDEC_UMD_DIR})
     target_compile_definitions(msmpeg2vdec PRIVATE MSMPEG2VDEC_RKVDEC)
 endif()
 set_module_type(msmpeg2vdec win32dll)
