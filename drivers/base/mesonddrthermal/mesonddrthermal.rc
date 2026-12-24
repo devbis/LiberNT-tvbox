@@ -1,0 +1,5 @@
+#define REACTOS_VERSION_DLL
+#define REACTOS_STR_FILE_DESCRIPTION  "LiberNT Amlogic G12A memory temperature sensor Driver"
+#define REACTOS_STR_INTERNAL_NAME     "mesonddrthermal"
+#define REACTOS_STR_ORIGINAL_FILENAME "mesonddrthermal.sys"
+#include <libernt/version.rc>

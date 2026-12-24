@@ -30,6 +30,10 @@ add_subdirectory(umpass)
 add_subdirectory(werkernel)
 add_subdirectory(wpprecorder)
 
+if((ARCH STREQUAL "arm64") AND VONTAR_X3_SUPPORT)
+    add_subdirectory(mesonddrthermal)
+endif()
+
 if((ARCH STREQUAL "riscv64") AND SPACEMIT_K1_SUPPORT)
     add_subdirectory(k1xgpio)
     add_subdirectory(k1xi2c)
