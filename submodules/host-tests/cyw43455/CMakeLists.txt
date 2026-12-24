@@ -9,3 +9,9 @@ add_executable(cyw43455_reset t_reset.c ${CMAKE_CURRENT_BINARY_DIR}/cyw43455_res
 target_compile_options(cyw43455_reset PRIVATE -std=gnu11 -g -Wall -Wno-unused-function)
 target_include_directories(cyw43455_reset PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME cyw43455.reset COMMAND cyw43455_reset)
+
+set(CYW43455_SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/drivers/network/dd/cyw43455)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/join_select.h SOURCE ${CYW43455_SOURCE}/fwil.c
+    FUNCTIONS CywSelectJoinChanspecLocked)
+host_c_test(NAME cyw43455.join_band SOURCE t_join_band.c SOURCES ${CMAKE_CURRENT_BINARY_DIR}/join_select.h
+    INCLUDES ${CYW43455_SOURCE} ${CMAKE_CURRENT_BINARY_DIR} DEFINES NDIS_MINIPORT_DRIVER NDIS620_MINIPORT)
