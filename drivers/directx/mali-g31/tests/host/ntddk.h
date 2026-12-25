@@ -16,6 +16,7 @@
 #define _Out_
 #define _Inout_
 #define VOID void
+typedef void *PVOID;
 #define TRUE 1
 #define FALSE 0
 #define NULL_PTR ((void *)0)
@@ -43,6 +44,9 @@ typedef union _PHYSICAL_ADDRESS { int64_t QuadPart; } PHYSICAL_ADDRESS;
 typedef enum { MmNonCached, MmCached } MEMORY_CACHING_TYPE;
 
 #define RtlZeroMemory(p, n) memset((p), 0, (n))
+#define RtlCopyMemory(d, s, n) memcpy((d), (s), (n))
+#define min(a, b) ((a) < (b) ? (a) : (b))
+#define NT_SUCCESS(s) ((NTSTATUS)(s) >= 0)
 #define KeMemoryBarrier() __sync_synchronize()
 
 static inline int KeGetCurrentIrql(void) { return 0; }

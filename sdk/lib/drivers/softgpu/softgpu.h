@@ -209,6 +209,8 @@ typedef struct _SOFTGPU_APERTURE_RANGE
     KEVENT     ZeroEvent;
     /* Frame number of every page of the range, so a GPU with its own page tables can map the pages */
     ULONG_PTR *Pfns;
+    /* Differs for every mapping command, also when it maps the same address again */
+    ULONGLONG  Stamp;
 } SOFTGPU_APERTURE_RANGE, *PSOFTGPU_APERTURE_RANGE;
 
 /* CPU access to a run of segment addresses, held from acquire to release. */
@@ -302,6 +304,7 @@ typedef struct _SOFTGPU_DEVICE
     SIZE_T              ApertureSize;
     KSPIN_LOCK          ApertureLock;
     LIST_ENTRY          ApertureRanges;
+    ULONGLONG           ApertureStamp;
     /* Optional platform-owned segment for constrained DMA workspaces. */
     PHYSICAL_ADDRESS    DmaWorkspacePhysical;
     SIZE_T              DmaWorkspaceSize;
@@ -1155,6 +1158,12 @@ SoftGpuApertureEnumeratePages(
     _In_ ULONGLONG Size,
     _In_ PSOFTGPU_APERTURE_PAGES_FN Function,
     _In_opt_ PVOID Context);
+
+ULONGLONG
+SoftGpuApertureQueryStamp(
+    _In_ PSOFTGPU_DEVICE Device,
+    _In_ ULONGLONG Address,
+    _In_ ULONGLONG Size);
 
 VOID
 SoftGpuReleaseApertureRanges(

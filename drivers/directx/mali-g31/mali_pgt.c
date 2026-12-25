@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Mali-G31 WDDM miniport
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Kernel-built AArch64 4K page table used for one Mali job submission
+ * PURPOSE:     Kernel-built AArch64 4K page table of one Mali job slot
  * COPYRIGHT:   Copyright 2026 LiberNT contributors
  */
 
@@ -13,6 +13,15 @@
 #define MALI_PGT_L3_SHIFT   12
 #define MALI_PGT_INDEX(va, shift)   ((ULONG)(((va) >> (shift)) & (MALI_PGT_ENTRIES - 1)))
 
+static VOID
+MaliPgtMarkDirty(_Inout_ PMALI_PGT Pgt, _In_ const ULONGLONG *Table)
+{
+    ULONG Page = (ULONG)((Table - Pgt->Base) / MALI_PGT_ENTRIES);
+
+    ASSERT(Page < Pgt->Used);
+    Pgt->Dirty[Page / 32] |= 1UL << (Page % 32);
+}
+
 NTSTATUS
 MaliPgtInitialize(
     _Out_ PMALI_PGT Pgt,
@@ -23,7 +32,7 @@ MaliPgtInitialize(
     PHYSICAL_ADDRESS Boundary;
 
     ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
-    ASSERT(Pages >= 4);
+    ASSERT(Pages >= 4 && Pages <= MALI_PGT_POOL_PAGES);
     RtlZeroMemory(Pgt, sizeof(*Pgt));
     Low.QuadPart = 0;
     High.QuadPart = 0xFFFFFFFFULL;
@@ -37,6 +46,7 @@ MaliPgtInitialize(
     RtlZeroMemory(Pgt->Base, (SIZE_T)Pages * MALI_PGT_PAGE_SIZE);
     Pgt->Capacity = Pages;
     Pgt->Used = 1;
+    MaliPgtMarkDirty(Pgt, Pgt->Base);
     return STATUS_SUCCESS;
 }
 
@@ -51,21 +61,27 @@ MaliPgtDestroy(_Inout_ PMALI_PGT Pgt)
 
 /*
  * The tables are ordinary cached memory (building 128 MB of tiler heap mappings in non-cached memory took 23 ms per
- * job), and the GPU does not snoop the CPU caches, so the used part is cleaned to memory before the GPU walks it.
+ * job), and the GPU does not snoop the CPU caches, so the tables that changed are cleaned to memory before the GPU walks them.
  */
 VOID
-MaliPgtSync(_In_ const MALI_PGT *Pgt)
+MaliPgtSync(_Inout_ PMALI_PGT Pgt)
 {
 #if defined(__aarch64__) || defined(_M_ARM64)
-    PUCHAR Va = (PUCHAR)Pgt->Base;
-    PUCHAR End = Va + (SIZE_T)Pgt->Used * MALI_PGT_PAGE_SIZE;
+    ULONG Page;
 
-    for (; Va < End; Va += 64)
-        __asm__ volatile("dc civac, %0" : : "r"(Va) : "memory");
+    for (Page = 0; Page < Pgt->Used; ++Page)
+    {
+        PUCHAR Va = (PUCHAR)Pgt->Base + (SIZE_T)Page * MALI_PGT_PAGE_SIZE;
+        PUCHAR End = Va + MALI_PGT_PAGE_SIZE;
+
+        if (!(Pgt->Dirty[Page / 32] & (1UL << (Page % 32))))
+            continue;
+        for (; Va < End; Va += 64)
+            __asm__ volatile("dc civac, %0" : : "r"(Va) : "memory");
+    }
     __asm__ volatile("dsb sy" : : : "memory");
-#else
-    UNREFERENCED_PARAMETER(Pgt);
 #endif
+    RtlZeroMemory(Pgt->Dirty, sizeof(Pgt->Dirty));
 }
 
 NTSTATUS
@@ -75,6 +91,8 @@ MaliPgtReset(_Inout_ PMALI_PGT Pgt)
     ASSERT(Pgt->Used >= 1 && Pgt->Used <= Pgt->Capacity);
     RtlZeroMemory(Pgt->Base, (SIZE_T)Pgt->Used * MALI_PGT_PAGE_SIZE);
     Pgt->Used = 1;
+    RtlZeroMemory(Pgt->Dirty, sizeof(Pgt->Dirty));
+    MaliPgtMarkDirty(Pgt, Pgt->Base);
     return STATUS_SUCCESS;
 }
 
@@ -94,8 +112,9 @@ MaliPgtTableVa(_In_ const MALI_PGT *Pgt, _In_ ULONGLONG Entry)
 }
 
 static PULONGLONG
-MaliPgtNextTable(_Inout_ PMALI_PGT Pgt, _Inout_ PULONGLONG Slot)
+MaliPgtNextTable(_Inout_ PMALI_PGT Pgt, _Inout_ PULONGLONG Parent, _In_ ULONG Index)
 {
+    PULONGLONG Slot = &Parent[Index];
     PULONGLONG Table;
 
     if (*Slot != 0)
@@ -105,6 +124,8 @@ MaliPgtNextTable(_Inout_ PMALI_PGT Pgt, _Inout_ PULONGLONG Slot)
     Table = Pgt->Base + (ULONGLONG)Pgt->Used * (MALI_PGT_PAGE_SIZE / sizeof(ULONGLONG));
     *Slot = ((ULONGLONG)Pgt->BasePhys.QuadPart + (ULONGLONG)Pgt->Used * MALI_PGT_PAGE_SIZE) | MALI_PTE_TYPE_TABLE;
     ++Pgt->Used;
+    MaliPgtMarkDirty(Pgt, Parent);
+    MaliPgtMarkDirty(Pgt, Table);
     return Table;
 }
 
@@ -145,12 +166,13 @@ MaliPgtMap(
         ULONG Index = MALI_PGT_INDEX(Va, MALI_PGT_L3_SHIFT);
         ULONGLONG Count = min((ULONGLONG)(MALI_PGT_ENTRIES - Index), (Size - Offset) / MALI_PGT_PAGE_SIZE);
 
-        L2 = MaliPgtNextTable(Pgt, &L1[MALI_PGT_INDEX(Va, MALI_PGT_L1_SHIFT)]);
+        L2 = MaliPgtNextTable(Pgt, L1, MALI_PGT_INDEX(Va, MALI_PGT_L1_SHIFT));
         if (L2 == NULL)
             return STATUS_INSUFFICIENT_RESOURCES;
-        L3 = MaliPgtNextTable(Pgt, &L2[MALI_PGT_INDEX(Va, MALI_PGT_L2_SHIFT)]);
+        L3 = MaliPgtNextTable(Pgt, L2, MALI_PGT_INDEX(Va, MALI_PGT_L2_SHIFT));
         if (L3 == NULL)
             return STATUS_INSUFFICIENT_RESOURCES;
+        MaliPgtMarkDirty(Pgt, L3);
         /* One leaf table covers 2 MiB: fill its run of entries without walking from the root again */
         for (; Count != 0; --Count, ++Index, Offset += MALI_PGT_PAGE_SIZE)
         {
@@ -161,6 +183,37 @@ MaliPgtMap(
     }
     KeMemoryBarrier();
     return STATUS_SUCCESS;
+}
+
+VOID
+MaliPgtUnmap(
+    _Inout_ PMALI_PGT Pgt,
+    _In_ ULONGLONG GpuVa,
+    _In_ ULONGLONG Size)
+{
+    ULONGLONG Offset;
+
+    ASSERT(((GpuVa | Size) & (MALI_PGT_PAGE_SIZE - 1)) == 0);
+    ASSERT(GpuVa < MALI_GPU_VA_LIMIT && Size <= MALI_GPU_VA_LIMIT - GpuVa);
+    for (Offset = 0; Offset < Size;)
+    {
+        ULONGLONG Va = GpuVa + Offset;
+        ULONG Index = MALI_PGT_INDEX(Va, MALI_PGT_L3_SHIFT);
+        ULONGLONG Count = min((ULONGLONG)(MALI_PGT_ENTRIES - Index), (Size - Offset) / MALI_PGT_PAGE_SIZE);
+        ULONGLONG Entry = Pgt->Base[MALI_PGT_INDEX(Va, MALI_PGT_L1_SHIFT)];
+        PULONGLONG L3;
+
+        ASSERT(Entry != 0);
+        Entry = MaliPgtTableVa(Pgt, Entry)[MALI_PGT_INDEX(Va, MALI_PGT_L2_SHIFT)];
+        ASSERT(Entry != 0);
+        L3 = MaliPgtTableVa(Pgt, Entry);
+        MaliPgtMarkDirty(Pgt, L3);
+        for (; Count != 0; --Count, ++Index, Offset += MALI_PGT_PAGE_SIZE)
+        {
+            ASSERT(L3[Index] != 0);
+            L3[Index] = 0;
+        }
+    }
 }
 
 ULONG

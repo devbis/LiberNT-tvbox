@@ -21,7 +21,8 @@ SoC bring-up facts (found by diffing SoC registers against a working Android):
 
 Implemented:
 - `mali_hw.c`: soft reset, GPU info readout, L2/tiler/shader power, interrupt latching, AS programming, job slot start/stop.
-- `mali_pgt.c`: kernel-built AArch64-4K page table (39-bit VA) per submission, from a fixed contiguous pool.
+- `mali_pgt.c`: kernel-built AArch64-4K page table (39-bit VA) per job slot, from a fixed contiguous pool.
+- `mali_jobmap.c`: keeps that table between jobs and rewrites only the mappings that differ from the last job of the slot.
 - `platform_mali.c`: Render validation (allocation/slab bounds, overlaps, page budget, job chain mapped, write flags),
   ring of 16 submissions, concurrent execution across job slots, ISR + DPC fence retirement, 100 ms watchdog with 5 s job timeout,
   fault notification (`DXGK_INTERRUPT_DMA_FAULTED`), GPU reset through a work item, ordered NOP entries, private escape.
@@ -53,6 +54,7 @@ The driver lives in `drivers/directx/mali-g31`, added by `drivers/directx/CMakeL
 
 ```sh
 cc -std=c11 -Wall -Itests/host -I. -o /tmp/pgt_test tests/host/pgt_test.c mali_pgt.c
+cc -std=c11 -Wall -Wextra -Itests/host -I. -o /tmp/jobmap_test tests/host/jobmap_test.c mali_jobmap.c mali_pgt.c
 cc -std=c11 -Wall -Wextra -o /tmp/va_test tests/host/va_test.c
 cc -std=c11 -Wall -Wextra -o /tmp/pending_test tests/host/pending_test.c
 cc -std=c11 -Wall -Wextra -I. -o /tmp/sched_test tests/host/sched_test.c
