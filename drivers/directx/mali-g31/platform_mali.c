@@ -47,6 +47,7 @@ typedef struct _MALI_RING_ENTRY
 } MALI_RING_ENTRY, *PMALI_RING_ENTRY;
 
 #define MALI_PERF_WAIT_100NS        (10000000LL)
+#define MALI_PERF_POLL_100NS        (10000LL)
 
 typedef struct _MALI_PERF
 {
@@ -646,8 +647,10 @@ MaliPerfDump(
     _Out_ PULONG Written)
 {
     LARGE_INTEGER Timeout;
+    ULONGLONG Deadline;
     NTSTATUS Status;
     KIRQL OldIrql;
+    BOOLEAN Event;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     *Written = 0;
@@ -667,8 +670,19 @@ MaliPerfDump(
     if (!NT_SUCCESS(Status))
         return Status;
 
-    Timeout.QuadPart = -MALI_PERF_WAIT_100NS;
-    Status = KeWaitForSingleObject(&Context->Perf.Done, Executive, KernelMode, FALSE, &Timeout);
+    Deadline = KeQueryInterruptTime() + MALI_PERF_WAIT_100NS;
+    Timeout.QuadPart = -MALI_PERF_POLL_100NS;
+    for (;;)
+    {
+        Status = KeWaitForSingleObject(&Context->Perf.Done, Executive, KernelMode, FALSE, &Timeout);
+        if (Status != STATUS_TIMEOUT || KeQueryInterruptTime() >= Deadline)
+            break;
+        KeAcquireSpinLock(&Device->FenceLock, &OldIrql);
+        Event = !Context->ResetPending && MaliHwPollGpu(&Context->Hw);
+        KeReleaseSpinLock(&Device->FenceLock, OldIrql);
+        if (Event && Device->DxgkInterface.DxgkCbQueueDpc != NULL)
+            Device->DxgkInterface.DxgkCbQueueDpc(Device->DxgkInterface.DeviceHandle);
+    }
     KeAcquireSpinLock(&Device->FenceLock, &OldIrql);
     if (Status == STATUS_TIMEOUT)
     {

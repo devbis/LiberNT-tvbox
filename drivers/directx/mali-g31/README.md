@@ -61,6 +61,18 @@ cc -std=c11 -Wall -Wextra -I. -o /tmp/sched_test tests/host/sched_test.c
 cc -std=c11 -Wall -Wextra -I. -o /tmp/cache_test tests/host/cache_test.c
 ```
 
+`kmod_wait_test` runs the real `pan_d3dkmt_kmod.c` of the Mesa submodule against a model GPU (bash):
+
+```sh
+M=../../../submodules/mesa/src
+cc -std=gnu11 -Wall -Wno-unused-function -DHAVE_PTHREAD -DHAVE_STRUCT_TIMESPEC -DHAVE_TIMESPEC_GET \
+   -Itests/host/kmod_wait -I$M/gallium/winsys/panfrost/d3dkmt -Iumd -I. -I$M/../include -I$M -I$M/panfrost/lib \
+   -I$M/panfrost/lib/kmod -I$M/panfrost -I$M/panfrost/genxml -I$M/panfrost/model -I$M/gallium/include \
+   -idirafter $M/../cmake/panfrost/compat -o /tmp/kmod_wait_test tests/host/kmod_wait_test.c tests/host/kmod_wait/stubs.c \
+   $M/util/{ralloc,sparse_array,u_dynarray,os_time,blob,hash_table,simple_mtx,log,os_misc,u_call_once,rand_xor}.c \
+   $M/c11/impl/{threads_posix,time}.c $M/panfrost/lib/kmod/pan_kmod.c
+```
+
 `umd/pan_d3dkmt_{kmod.c,kmod.h,va.h,pending.h}` are mirrored in
 `submodules/mesa/src/gallium/winsys/panfrost/d3dkmt/` (the Mesa submodule is a separate repository); keep the copies identical.
 
@@ -135,7 +147,7 @@ Implements Mesa's OS-neutral `pan_kmod_ops` on top of `malikmt`. It is not part 
 
 ## Perf counters
 
-Escape ABI v4 (`MALI_ESCAPE_OP_PERF`, `MALI_CAP_PERFCNT`) and `malikmt_perf_start/dump/stop` give one counter session per adapter; `malikmt_perf_start_masked` selects the job manager, shader, tiler and L2 enable masks (default: all). The session is owned by the KMD device (one per process), and `SoftGpuPlatformDestroyDevice` stops it when the owner's device is destroyed. The dump buffer is non-cached contiguous memory mapped through its own address space (`MALI_PERF_AS`, 3); the dump size follows the block layout in `mali_perf.h` (host test `perf_test`). A dump issues the sample command, then a cache clean, and waits for both interrupts (1 s timeout). A GPU reset or a timeout kills the session until stop and start. The session holds the cores powered.
+Escape ABI v4 (`MALI_ESCAPE_OP_PERF`, `MALI_CAP_PERFCNT`) and `malikmt_perf_start/dump/stop` give one counter session per adapter; `malikmt_perf_start_masked` selects the job manager, shader, tiler and L2 enable masks (default: all). The session is owned by the KMD device (one per process), and `SoftGpuPlatformDestroyDevice` stops it when the owner's device is destroyed. The dump buffer is non-cached contiguous memory mapped through its own address space (`MALI_PERF_AS`, 3); the dump size follows the block layout in `mali_perf.h` (host test `perf_test`). A dump issues the sample command, then a cache clean, and waits for both events (1 s timeout). dxgkrnl connects only the first interrupt line (job), so the dump polls the GPU event register every millisecond (host test `mali-g31.perf_dump`). A GPU reset or a timeout kills the session until stop and start. The session holds the cores powered.
 
 Mesa: `pan_d3dkmt_kmod.c` implements `perf_create/enable/disable/dump/destroy` for Mesa's `pan_kmod` perf sessions. It samples on each dump (no thread), patches the block timestamps with the CPU monotonic clock in nanoseconds and consolidates like the Linux backend. Compile-verified only; untested on hardware.
 
@@ -193,6 +205,6 @@ On the Vontar X3, `d3d10probe` clears a 64x64 RGBA8 render target through `malid
 - Ring entries start strictly in order, because the fragment job consumes the tiler output (`mali_sched.h`, `tests/host/sched_test.c`).
 - `SoftGpuPlatformResetFromTimeout` empties the ring and soft-resets the GPU before dxgkrnl reuses the jobs' memory. dxgkrnl gives up on a job after 2 s, the driver's own watchdog only after 5 s (`submodules/host-tests/mali-g31/t_timeout_reset.c`).
 - All slots use address space 0.
-- The UMD waits for the GPU to be idle before returning BO pages to the arena, and `bo_map_lock` of the panfrost device is initialised.
+- The UMD returns the pages of a freed BO to the arena after the last job that uses them, without waiting for it, and `bo_map_lock` of the panfrost device is initialised.
 
 Only this one scene was run. Idle power gating after 3 s stayed enabled in this run.

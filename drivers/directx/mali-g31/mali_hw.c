@@ -525,6 +525,7 @@ MaliHwPerfSample(_Inout_ PMALI_HW Hw, _In_ ULONGLONG GpuVa)
     ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
     MaliWrite64(Hw, MALI_GPU_PERFCNT_BASE_LO, GpuVa);
     MaliWrite(Hw, MALI_GPU_INT_CLEAR, MALI_GPU_IRQ_PERFCNT_SAMPLE_DONE | MALI_GPU_IRQ_CLEAN_CACHES_DONE);
+    InterlockedAnd(&Hw->GpuPending, ~(LONG)(MALI_GPU_IRQ_PERFCNT_SAMPLE_DONE | MALI_GPU_IRQ_CLEAN_CACHES_DONE));
     MaliWrite(Hw, MALI_GPU_CMD, MALI_GPU_CMD_PERFCNT_SAMPLE);
 }
 
@@ -596,6 +597,22 @@ MaliHwPollRaw(_Inout_ PMALI_HW Hw)
         MaliWrite(Hw, MALI_MMU_INT_CLEAR, Mmu);
         InterlockedOr(&Hw->MmuPending, (LONG)Mmu);
     }
+}
+
+BOOLEAN
+MaliHwPollGpu(_Inout_ PMALI_HW Hw)
+{
+    ULONG Gpu;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    if (Hw->Registers == NULL)
+        return FALSE;
+    Gpu = MaliRead(Hw, MALI_GPU_INT_RAWSTAT);
+    if (Gpu == 0)
+        return FALSE;
+    MaliWrite(Hw, MALI_GPU_INT_CLEAR, Gpu);
+    InterlockedOr(&Hw->GpuPending, (LONG)Gpu);
+    return TRUE;
 }
 
 ULONG
