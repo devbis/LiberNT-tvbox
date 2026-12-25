@@ -48,6 +48,17 @@ bool pan_d3dkmt_kmod_runtime_open_begin(struct pan_kmod_dev *dev, void *runtime_
                                         uint32_t size);
 bool pan_d3dkmt_kmod_runtime_end(struct pan_kmod_dev *dev);
 
+/*
+ * Non-runtime mode: the next BO allocated after share_begin becomes a shared render target another adapter's compositor
+ * (DWM) can open; finish the window with pan_d3dkmt_kmod_runtime_end(). blob is at most 64 bytes of resource-level data.
+ */
+bool pan_d3dkmt_kmod_share_begin(struct pan_kmod_dev *dev, uint32_t width, uint32_t height, const void *blob,
+                                 uint32_t blob_size);
+/* The D3DKMT global share of a BO created through share_begin, or 0. */
+uint32_t pan_d3dkmt_kmod_bo_global_share(struct pan_kmod_bo *bo);
+/* LUID of the adapter the device is open on. */
+bool pan_d3dkmt_kmod_adapter_luid(struct pan_kmod_dev *dev, uint32_t *low, int32_t *high);
+
 /* Kernel allocation handle backing a BO. */
 uint32_t pan_d3dkmt_kmod_bo_allocation(struct pan_kmod_bo *bo);
 

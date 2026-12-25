@@ -9,6 +9,9 @@
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <windows.h>
 
 #include "kmod/pan_kmod_backend.h"
 #include "pan_d3dkmt_kmod.h"
@@ -21,6 +24,7 @@
 #define D3D_PAGE_SIZE           0x1000ull
 #define D3D_ARENA_SIZE          (8ull << 20)
 #define D3D_DEDICATED_MIN       (1ull << 20)
+#define D3D_DEAD_PAGES_MAX      (uint32_t)(D3D_ARENA_SIZE / D3D_PAGE_SIZE)
 #define D3D_VA_LOW_BASE         0x01000000ull
 #define D3D_VA_HW_LIMIT         (1ull << 39)
 #define D3D_SLOT_FRAGMENT       0u
@@ -38,8 +42,10 @@ struct d3d_arena
    uint32_t epoch;
    uint32_t share;
    uint32_t refs;
+   uint64_t last_seq;
    uint8_t *page_used;
    bool exec;
+   bool cached;
    bool dedicated;
 };
 
@@ -49,8 +55,11 @@ struct d3d_kmod_dev
    MALIKMT_DEVICE *kmt;
    bool runtime;
    struct d3d_pending pending;
+   DWORD share_thread; /* Non-runtime mode: only this thread's allocations may consume a pending share window. */
    simple_mtx_t lock;
    struct d3d_arena *arenas;
+   struct d3d_kmod_bo *dead; /* Freed BOs whose pages a queued job still uses. */
+   uint32_t dead_pages;
    struct d3d_va_set va;
    uint32_t next_handle;
    uint32_t epoch;
@@ -65,6 +74,8 @@ struct d3d_kmod_bo
    struct pan_kmod_bo base;
    struct d3d_arena *arena;
    uint32_t first_page;
+   uint64_t last_seq;
+   struct d3d_kmod_bo *next_dead;
 };
 
 static inline struct d3d_kmod_dev *
@@ -79,6 +90,13 @@ to_d3d_bo(const struct pan_kmod_bo *bo)
    return container_of(bo, struct d3d_kmod_bo, base);
 }
 
+/* The last job that uses the BO. Imports of one share are several BOs over one dedicated arena. */
+static inline uint64_t *
+d3d_bo_last_seq(struct d3d_kmod_bo *bo)
+{
+   return bo->arena->dedicated ? &bo->arena->last_seq : &bo->last_seq;
+}
+
 static void
 d3d_arena_destroy(struct d3d_kmod_dev *dev, struct d3d_arena *arena)
 {
@@ -88,13 +106,76 @@ d3d_arena_destroy(struct d3d_kmod_dev *dev, struct d3d_arena *arena)
    free(arena);
 }
 
-int pan_d3dkmt_kmod_wait_idle(struct pan_kmod_dev *pdev);
+static bool d3d_kmod_bo_wait(struct pan_kmod_bo *bo, int64_t timeout_ns, bool for_read_only_access);
+
+static void
+d3d_bo_release_pages(struct d3d_kmod_bo *bo)
+{
+   uint32_t pages = (uint32_t)(bo->base.size / D3D_PAGE_SIZE);
+
+   assert(bo->arena->used >= pages);
+   assert(bo->first_page + pages <= bo->arena->pages);
+   memset(bo->arena->page_used + bo->first_page, 0, pages);
+   bo->arena->used -= pages;
+}
+
+/* Returns the pages of the dead BOs whose last job is not newer than seq. The caller holds the lock. */
+static void
+d3d_reap_dead(struct d3d_kmod_dev *dev, uint64_t seq)
+{
+   struct d3d_kmod_bo **link = &dev->dead;
+
+   while (*link) {
+      struct d3d_kmod_bo *bo = *link;
+
+      if (bo->last_seq > seq) {
+         link = &bo->next_dead;
+         continue;
+      }
+      *link = bo->next_dead;
+      dev->dead_pages -= (uint32_t)(bo->base.size / D3D_PAGE_SIZE);
+      d3d_bo_release_pages(bo);
+      pan_kmod_dev_free(&dev->base, bo);
+   }
+}
+
+/* Leaves a freed BO to the queued jobs that use it. Waits only when such BOs hold too much memory. */
+static void
+d3d_bo_bury(struct d3d_kmod_dev *dev, struct d3d_kmod_bo *bo)
+{
+   assert(!bo->arena->dedicated);
+
+   simple_mtx_lock(&dev->lock);
+   bo->next_dead = dev->dead;
+   dev->dead = bo;
+   dev->dead_pages += (uint32_t)(bo->base.size / D3D_PAGE_SIZE);
+   d3d_reap_dead(dev, dev->retired);
+
+   while (dev->dead_pages > D3D_DEAD_PAGES_MAX) {
+      uint64_t oldest = dev->dead->last_seq;
+
+      for (struct d3d_kmod_bo *it = dev->dead; it; it = it->next_dead)
+         oldest = MIN2(oldest, it->last_seq);
+      simple_mtx_unlock(&dev->lock);
+      (void)pan_d3dkmt_kmod_wait_seq(&dev->base, oldest, INT64_MAX);
+      simple_mtx_lock(&dev->lock);
+      d3d_reap_dead(dev, oldest);
+   }
+   simple_mtx_unlock(&dev->lock);
+}
+
+static inline bool
+d3d_share_window_mine(const struct d3d_kmod_dev *dev)
+{
+   return !dev->runtime && d3d_pending_wants_create(&dev->pending) && dev->share_thread == GetCurrentThreadId();
+}
 
 static struct d3d_arena *
-d3d_arena_create(struct d3d_kmod_dev *dev, uint64_t size, bool exec, bool dedicated, bool shared)
+d3d_arena_create(struct d3d_kmod_dev *dev, uint64_t size, bool exec, bool cached, bool dedicated, bool shared)
 {
    const struct d3d_pending *pending = &dev->pending;
    bool runtime_resource = dev->runtime && d3d_pending_wants_create(pending);
+   bool dwm_share = d3d_share_window_mine(dev);
 
    struct d3d_arena *arena = calloc(1, sizeof(*arena));
    if (!arena)
@@ -127,10 +208,17 @@ d3d_arena_create(struct d3d_kmod_dev *dev, uint64_t size, bool exec, bool dedica
                                                 &arena->bo)))
          goto fail_va;
       d3d_pending_consume(&dev->pending);
+   } else if (dwm_share) {
+      if (!pending->blob_size ||
+          !MALIKMT_OK(malikmt_bo_create_dwm_shared(dev->kmt, (uint32_t)size, pending->width, pending->height,
+                                                   pending->blob, pending->blob_size, &arena->bo, &arena->share)))
+         goto fail_va;
+      d3d_pending_consume(&dev->pending);
    } else if (shared && !dev->runtime) {
       if (!MALIKMT_OK(malikmt_bo_create_shared(dev->kmt, (uint32_t)size, &arena->bo, &arena->share)))
          goto fail_va;
-   } else if (!MALIKMT_OK(malikmt_bo_create(dev->kmt, (uint32_t)size, &arena->bo))) {
+   } else if (!MALIKMT_OK(cached ? malikmt_bo_create(dev->kmt, (uint32_t)size, &arena->bo)
+                                 : malikmt_bo_create_uncached(dev->kmt, (uint32_t)size, &arena->bo))) {
       goto fail_va;
    }
 
@@ -141,6 +229,7 @@ d3d_arena_create(struct d3d_kmod_dev *dev, uint64_t size, bool exec, bool dedica
    }
 
    arena->exec = exec;
+   arena->cached = cached;
    arena->dedicated = dedicated;
    arena->refs = 1;
    arena->next = dev->arenas;
@@ -210,6 +299,7 @@ d3d_kmod_bo_alloc(struct pan_kmod_dev *pdev, struct pan_kmod_vm *exclusive_vm, u
 {
    struct d3d_kmod_dev *dev = to_d3d_dev(pdev);
    bool exec = !!(flags & PAN_KMOD_BO_FLAG_EXECUTABLE);
+   bool cached = !!(flags & PAN_KMOD_BO_FLAG_WB_MMAP);
    uint64_t aligned = d3d_align_up(size, D3D_PAGE_SIZE);
    uint32_t pages = (uint32_t)(aligned / D3D_PAGE_SIZE);
    struct d3d_arena *arena = NULL;
@@ -223,25 +313,27 @@ d3d_kmod_bo_alloc(struct pan_kmod_dev *pdev, struct pan_kmod_vm *exclusive_vm, u
       return NULL;
 
    simple_mtx_lock(&dev->lock);
+   d3d_reap_dead(dev, dev->retired);
 
    /* No exclusive VM means the BO may be exported, which needs an allocation of its own. */
    bool shareable = !exclusive_vm;
 
-   bool pending_resource = dev->runtime && d3d_pending_wants_create(&dev->pending);
+   bool pending_resource = (dev->runtime && d3d_pending_wants_create(&dev->pending)) || d3d_share_window_mine(dev);
 
    if (aligned < D3D_DEDICATED_MIN && !shareable && !pending_resource) {
       for (struct d3d_arena *it = dev->arenas; it; it = it->next) {
-         if (!it->dedicated && it->exec == exec && d3d_page_find_run(it->page_used, it->pages, it->used, pages, &first)) {
+         if (!it->dedicated && it->exec == exec && it->cached == cached &&
+             d3d_page_find_run(it->page_used, it->pages, it->used, pages, &first)) {
             arena = it;
             break;
          }
       }
       if (!arena) {
-         arena = d3d_arena_create(dev, D3D_ARENA_SIZE, exec, false, false);
+         arena = d3d_arena_create(dev, D3D_ARENA_SIZE, exec, cached, false, false);
          first = 0;
       }
    } else {
-      arena = d3d_arena_create(dev, aligned, exec, true, shareable);
+      arena = d3d_arena_create(dev, aligned, exec, cached, true, shareable);
       first = 0;
    }
 
@@ -268,26 +360,20 @@ d3d_kmod_bo_free(struct pan_kmod_bo *pbo)
    struct d3d_kmod_dev *dev = to_d3d_dev(pbo->dev);
    struct d3d_kmod_bo *bo = to_d3d_bo(pbo);
    struct d3d_arena *arena = bo->arena;
-   uint32_t pages = (uint32_t)(pbo->size / D3D_PAGE_SIZE);
 
    pan_kmod_bo_cleanup(pbo);
 
-   simple_mtx_lock(&dev->lock);
-   bool gpu_idle = dev->retired == dev->submitted;
-   simple_mtx_unlock(&dev->lock);
-   if (!gpu_idle)
-      (void)pan_d3dkmt_kmod_wait_idle(pbo->dev);
+   if (!arena->dedicated) {
+      d3d_bo_bury(dev, bo);
+      return;
+   }
+
+   (void)d3d_kmod_bo_wait(pbo, INT64_MAX, false);
 
    simple_mtx_lock(&dev->lock);
-   assert(arena->used >= pages);
-   assert(bo->first_page + pages <= arena->pages);
-   memset(arena->page_used + bo->first_page, 0, pages);
-   arena->used -= pages;
-
-   if (arena->dedicated) {
-      assert(arena->refs > 0);
-      if (--arena->refs > 0)
-         goto done;
+   d3d_bo_release_pages(bo);
+   assert(arena->refs > 0);
+   if (--arena->refs == 0) {
       for (struct d3d_arena **link = &dev->arenas; *link; link = &(*link)->next) {
          if (*link == arena) {
             *link = arena->next;
@@ -296,7 +382,6 @@ d3d_kmod_bo_free(struct pan_kmod_bo *pbo)
       }
       d3d_arena_destroy(dev, arena);
    }
-done:
    simple_mtx_unlock(&dev->lock);
 
    pan_kmod_dev_free(pbo->dev, bo);
@@ -396,6 +481,25 @@ pan_d3dkmt_kmod_wait_idle(struct pan_kmod_dev *pdev)
 }
 
 /* Completion is in submission order, so waiting on a slot also covers every earlier sequence. */
+/* Requests a 1 ms system timer for the life of the process so that short sleeps are short. */
+static void
+d3d_request_timer_resolution(void)
+{
+   typedef LONG(NTAPI * set_res_fn)(ULONG, BOOLEAN, PULONG);
+   static bool done;
+   HMODULE ntdll;
+   set_res_fn set_res;
+   ULONG actual;
+
+   if (done)
+      return;
+   done = true;
+   ntdll = GetModuleHandleA("ntdll.dll");
+   set_res = ntdll ? (set_res_fn)(void *)GetProcAddress(ntdll, "NtSetTimerResolution") : NULL;
+   if (set_res)
+      (void)set_res(10000, TRUE, &actual); /* 100 ns units: 1 ms */
+}
+
 int
 pan_d3dkmt_kmod_wait_seq(struct pan_kmod_dev *pdev, uint64_t seq, int64_t timeout_ns)
 {
@@ -409,14 +513,29 @@ pan_d3dkmt_kmod_wait_seq(struct pan_kmod_dev *pdev, uint64_t seq, int64_t timeou
    if (done)
       return 0;
 
+   /*
+    * Timed waits poll the fence without blocking: the non-blocking probe is the one known to report completion
+    * correctly. Windows sleeps in whole timer ticks (15.6 ms by default, even for Sleep(1)), so a sleeping poll adds up to
+    * a tick of latency to every frame: the first part of a wait yields the processor instead, and only a long wait
+    * sleeps, at the 1 ms timer resolution requested at device creation. The deadline saturates so an effectively
+    * infinite timeout cannot overflow.
+    */
    if (timeout_ns > 0) {
-      int64_t deadline = os_time_get_nano() + timeout_ns;
+      int64_t now = os_time_get_nano();
+      int64_t deadline = timeout_ns > INT64_MAX - now ? INT64_MAX : now + timeout_ns;
+      int64_t spin_until = now + 3000000; /* 3 ms of yielding */
 
       for (;;) {
          status = malikmt_bo_wait(dev->kmt, &dev->fences[seq % D3D_FENCE_SLOTS], false);
-         if (status != MALIKMT_STATUS_BUSY || os_time_get_nano() >= deadline)
+         if (status != MALIKMT_STATUS_BUSY)
             break;
-         os_time_sleep(200);
+         now = os_time_get_nano();
+         if (now >= deadline)
+            break;
+         if (now < spin_until)
+            SwitchToThread();
+         else
+            Sleep(1);
       }
    } else {
       status = malikmt_bo_wait(dev->kmt, &dev->fences[seq % D3D_FENCE_SLOTS], timeout_ns != 0);
@@ -437,18 +556,13 @@ static bool
 d3d_kmod_bo_wait(struct pan_kmod_bo *bo, int64_t timeout_ns, UNUSED bool for_read_only_access)
 {
    struct d3d_kmod_dev *dev = to_d3d_dev(bo->dev);
-   bool idle;
+   uint64_t seq;
 
    simple_mtx_lock(&dev->lock);
-   idle = dev->retired == dev->submitted;
+   seq = *d3d_bo_last_seq(to_d3d_bo(bo));
    simple_mtx_unlock(&dev->lock);
 
-   if (idle)
-      return true;
-   if (timeout_ns == 0)
-      return false;
-
-   return pan_d3dkmt_kmod_wait_idle(bo->dev) == 0;
+   return pan_d3dkmt_kmod_wait_seq(bo->dev, seq, timeout_ns) == 0;
 }
 
 static struct pan_kmod_vm *
@@ -500,10 +614,28 @@ d3d_kmod_vm_query_state(UNUSED struct pan_kmod_vm *vm)
    return PAN_KMOD_VM_USABLE;
 }
 
+/*
+ * The job manager's WRITE_VALUE(SYSTEM_TIMESTAMP) job writes the SoC system counter. On this platform that is the same
+ * counter the NT kernel exposes as the performance counter, so the CPU-side timestamp and the tick rate come from it.
+ */
+static uint64_t
+d3d_timestamp_frequency(void)
+{
+   LARGE_INTEGER freq;
+
+   if (!QueryPerformanceFrequency(&freq) || freq.QuadPart <= 0)
+      return 24000000; /* Amlogic system counter */
+   return (uint64_t)freq.QuadPart;
+}
+
 static uint64_t
 d3d_kmod_query_timestamp(UNUSED const struct pan_kmod_dev *dev)
 {
-   return 0;
+   LARGE_INTEGER now;
+
+   if (!QueryPerformanceCounter(&now))
+      return 0;
+   return (uint64_t)now.QuadPart;
 }
 
 static void
@@ -517,6 +649,22 @@ pan_d3dkmt_kmod_bo_cpu(struct pan_kmod_bo *pbo)
    struct d3d_kmod_bo *bo = to_d3d_bo(pbo);
 
    return (uint8_t *)bo->arena->bo.CpuVa + (uint64_t)bo->first_page * D3D_PAGE_SIZE;
+}
+
+/*
+ * Pages the GPU can reference in an arena: up to the last page a BO occupies. Sub-allocation is first-fit, so a mostly empty
+ * 8 MiB arena has a short extent, and the kernel pays for every page it maps and cleans on every job.
+ */
+static uint64_t
+d3d_arena_extent(const struct d3d_arena *arena)
+{
+   uint32_t pages = arena->pages;
+
+   if (arena->dedicated)
+      return (uint64_t)pages * D3D_PAGE_SIZE;
+   while (pages && !arena->page_used[pages - 1])
+      pages--;
+   return (uint64_t)MAX2(pages, 1u) * D3D_PAGE_SIZE;
 }
 
 int
@@ -553,7 +701,7 @@ pan_d3dkmt_kmod_submit(struct pan_kmod_dev *pdev, uint64_t job_chain, const uint
       maps[map_count].Flags = MALIKMT_MAP_READ | MALIKMT_MAP_WRITE | (arena->exec ? MALIKMT_MAP_EXECUTE : 0);
       maps[map_count].GpuVa = arena->va;
       maps[map_count].Offset = 0;
-      maps[map_count].Size = (uint64_t)arena->pages * D3D_PAGE_SIZE;
+      maps[map_count].Size = d3d_arena_extent(arena);
       map_count++;
    }
 
@@ -564,6 +712,11 @@ pan_d3dkmt_kmod_submit(struct pan_kmod_dev *pdev, uint64_t job_chain, const uint
                            job_chain, maps, map_count, &dev->fences[seq % D3D_FENCE_SLOTS]);
    if (MALIKMT_OK(status)) {
       dev->submitted = seq;
+      for (uint32_t i = 0; i < bo_count; i++) {
+         struct pan_kmod_bo **slot = util_sparse_array_get(&pdev->handle_to_bo.array, bo_handles[i]);
+
+         *d3d_bo_last_seq(to_d3d_bo(*slot)) = seq;
+      }
       if (seq_out)
          *seq_out = seq;
    }
@@ -577,6 +730,8 @@ d3d_kmod_dev_destroy(struct pan_kmod_dev *pdev)
    struct d3d_kmod_dev *dev = to_d3d_dev(pdev);
 
    (void)pan_d3dkmt_kmod_wait_idle(pdev);
+   d3d_reap_dead(dev, UINT64_MAX);
+   assert(dev->dead_pages == 0);
 
    for (unsigned i = 0; i < D3D_FENCE_SLOTS; i++) {
       if (dev->fences[i].hAllocation)
@@ -819,9 +974,15 @@ d3d_kmod_query_props(struct pan_kmod_dev_props *props, const MALIKMT_INFO *info)
    /* TODO: THREAD_TLS_ALLOC is not exposed by the miniport yet; one TLS instance per thread is the safe upper bound. */
    props->max_tls_instance_per_core = props->max_threads_per_core;
 
-   /* TODO: GPU timestamp queries need the timestamp registers and a clock rate from the miniport. */
-   props->gpu_can_query_timestamp = false;
-   props->timestamp_cycles_to_ns_factor = 1.0;
+   /*
+    * Timestamp and time-elapsed queries use a GPU WRITE_VALUE job, which needs no miniport support. They also make
+    * ARB_timer_query available, which Mesa requires for OpenGL 3.3. The buffers are CPU cached and not device coherent,
+    * so the realtime shader clock stays off.
+    */
+   props->gpu_can_query_timestamp = true;
+   props->timestamp_device_coherent = false;
+   props->timestamp_frequency = d3d_timestamp_frequency();
+   props->timestamp_cycles_to_ns_factor = 1000000000.0 / (double)props->timestamp_frequency;
    props->allowed_group_priorities_mask = PAN_KMOD_GROUP_ALLOW_PRIORITY_MEDIUM;
    props->supported_bo_flags = PAN_KMOD_BO_FLAG_EXECUTABLE | PAN_KMOD_BO_FLAG_NO_MMAP;
    props->is_io_coherent = false;
@@ -868,6 +1029,7 @@ d3d_kmod_dev_create(const struct pan_kmod_allocator *allocator, MALIKMT_DEVICE *
    malikmt_info(kmt, &info);
    dev->kmt = kmt;
    dev->runtime = runtime;
+   d3d_request_timer_resolution();
    pan_kmod_dev_init(&dev->base, -1, 0, &drv_info, &d3d_kmod_ops, allocator);
    simple_mtx_init(&dev->lock, mtx_plain);
 
@@ -992,6 +1154,48 @@ pan_d3dkmt_kmod_runtime_end(struct pan_kmod_dev *pdev)
    consumed = d3d_pending_end(&dev->pending);
    simple_mtx_unlock(&dev->lock);
    return consumed;
+}
+
+/*
+ * Non-runtime mode: the next BO allocated between begin and end becomes a shared resource a compositor on another adapter can
+ * open by its global share. The blob is the resource-level data the owning D3D10 UMD reads back in OpenResource.
+ */
+bool
+pan_d3dkmt_kmod_share_begin(struct pan_kmod_dev *pdev, uint32_t width, uint32_t height, const void *blob,
+                            uint32_t blob_size)
+{
+   struct d3d_kmod_dev *dev = to_d3d_dev(pdev);
+   struct d3d_pending desc = {0};
+   bool ok;
+
+   if (dev->runtime)
+      return false;
+   desc.width = width;
+   desc.height = height;
+   simple_mtx_lock(&dev->lock);
+   bool began = d3d_pending_begin_create(&dev->pending, (void *)(uintptr_t)1, &desc);
+
+   ok = began && d3d_pending_set_blob(&dev->pending, blob, blob_size);
+   if (began && !ok)
+      d3d_pending_end(&dev->pending);
+   if (ok)
+      dev->share_thread = GetCurrentThreadId();
+   simple_mtx_unlock(&dev->lock);
+   return ok;
+}
+
+uint32_t
+pan_d3dkmt_kmod_bo_global_share(struct pan_kmod_bo *pbo)
+{
+   struct d3d_arena *arena = to_d3d_bo(pbo)->arena;
+
+   return arena->dedicated ? arena->share : 0;
+}
+
+bool
+pan_d3dkmt_kmod_adapter_luid(struct pan_kmod_dev *pdev, uint32_t *low, int32_t *high)
+{
+   return malikmt_adapter_luid(to_d3d_dev(pdev)->kmt, low, high) != 0;
 }
 
 uint32_t
