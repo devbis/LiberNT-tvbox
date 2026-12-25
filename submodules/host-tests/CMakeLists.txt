@@ -80,6 +80,7 @@ option(HOST_TEST_MSAFD "Build native socket provider tests" ON)
 option(HOST_TEST_SFFDISK "Build native SD storage driver tests" ON)
 option(HOST_TEST_CYW43455 "Build native CYW43xx Wi-Fi driver tests" ON)
 option(HOST_TEST_MESONIR "Build native Amlogic infrared receiver tests" ON)
+option(HOST_TEST_MALI_G31 "Build native Mali-G31 driver tests" ON)
 option(HOST_TEST_MESONDDRTHERMAL "Build native Amlogic memory temperature sensor tests" ON)
 option(HOST_TEST_SDBUS "Build the SD bus driver host tests" ON)
 option(HOST_TEST_SDPORT "Build the SD port driver host tests" ON)
@@ -270,6 +271,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_MESONIR)
     add_subdirectory(mesonir)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_MALI_G31)
+    add_subdirectory(mali-g31)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_MESONDDRTHERMAL)

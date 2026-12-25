@@ -188,6 +188,7 @@ On the Vontar X3, `d3d10probe` clears a 64x64 RGBA8 render target through `malid
 - The S905X3 needs the Amlogic power override (`GPU_PWR_KEY` unlock, then `GPU_PWR_OVERRIDE1 = 0x200fff`) after the soft reset; without it the L2 flush and the address-space commands never complete.
 - CPU caches are cleaned over the mapped regions before a job starts.
 - Ring entries start strictly in order, because the fragment job consumes the tiler output (`mali_sched.h`, `tests/host/sched_test.c`).
+- `SoftGpuPlatformResetFromTimeout` empties the ring and soft-resets the GPU before dxgkrnl reuses the jobs' memory. dxgkrnl gives up on a job after 2 s, the driver's own watchdog only after 5 s (`submodules/host-tests/mali-g31/t_timeout_reset.c`).
 - All slots use address space 0.
 - The UMD waits for the GPU to be idle before returning BO pages to the arena, and `bo_map_lock` of the panfrost device is initialised.
 

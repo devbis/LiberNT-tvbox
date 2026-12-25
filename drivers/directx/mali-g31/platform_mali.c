@@ -172,15 +172,15 @@ MaliNotify(_Inout_ PSOFTGPU_DEVICE Device, _In_ ULONG Fence, _In_ NTSTATUS Statu
     return NT_SUCCESS(Status) && Published;
 }
 
-static VOID NTAPI
-MaliResetWorker(_In_ PVOID Parameter)
+static NTSTATUS
+MaliRunReset(_Inout_ PSOFTGPU_DEVICE Device)
 {
-    PSOFTGPU_DEVICE Device = Parameter;
     PMALI_CONTEXT Context = Device->PlatformContext;
     NTSTATUS Status;
     KIRQL OldIrql;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Context->ResetPending);
     Status = MaliHwReset(&Context->Hw);
     if (!NT_SUCCESS(Status))
         DPRINT1("MALI-G31: reset failed 0x%08lx\n", Status);
@@ -190,10 +190,17 @@ MaliResetWorker(_In_ PVOID Parameter)
     MaliPerfOnReset(&Context->Perf.State);
     KeSetEvent(&Context->Perf.Done, IO_NO_INCREMENT, FALSE);
     Context->ResetPending = FALSE;
-    KeReleaseSpinLock(&Device->FenceLock, OldIrql);
     KeSetEvent(&Context->ResetIdle, IO_NO_INCREMENT, FALSE);
+    KeReleaseSpinLock(&Device->FenceLock, OldIrql);
     if (Device->DxgkInterface.DxgkCbQueueDpc != NULL)
         Device->DxgkInterface.DxgkCbQueueDpc(Device->DxgkInterface.DeviceHandle);
+    return Status;
+}
+
+static VOID NTAPI
+MaliResetWorker(_In_ PVOID Parameter)
+{
+    (VOID)MaliRunReset(Parameter);
 }
 
 static VOID
@@ -1264,6 +1271,38 @@ SoftGpuPlatformSubmitCommand(
     Device->Engines[SOFTGPU_NODE_3D].CurrentFence = SubmitCommand->SubmissionFenceId;
     MaliProcessLocked(Device);
     return STATUS_SUCCESS;
+}
+
+NTSTATUS
+SoftGpuPlatformResetFromTimeout(
+    _Inout_ PSOFTGPU_DEVICE Device)
+{
+    PMALI_CONTEXT Context = Device->PlatformContext;
+    ULONG Dropped;
+    KIRQL OldIrql;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (Context == NULL || !Context->HwReady)
+        return STATUS_SUCCESS;
+
+    for (;;)
+    {
+        KeWaitForSingleObject(&Context->ResetIdle, Executive, KernelMode, FALSE, NULL);
+        KeAcquireSpinLock(&Device->FenceLock, &OldIrql);
+        if (!Context->ResetPending)
+            break;
+        KeReleaseSpinLock(&Device->FenceLock, OldIrql);
+    }
+    Context->ResetPending = TRUE;
+    KeClearEvent(&Context->ResetIdle);
+    Dropped = Context->Tail - Context->Head;
+    ASSERT(Dropped <= MALI_RING_SIZE);
+    Context->Head = Context->Tail;
+    RtlZeroMemory(Context->SlotEntry, sizeof(Context->SlotEntry));
+    KeReleaseSpinLock(&Device->FenceLock, OldIrql);
+
+    DPRINT1("MALI-G31: timeout reset drops %lu job(s)\n", Dropped);
+    return MaliRunReset(Device);
 }
 
 BOOLEAN

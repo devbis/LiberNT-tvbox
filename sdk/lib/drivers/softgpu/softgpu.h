@@ -655,6 +655,12 @@ SoftGpuPlatformDpcRoutine(
     _Inout_ PSOFTGPU_DEVICE Device);
 #endif
 
+#if defined(SOFTGPU_PLATFORM_RESET_FROM_TIMEOUT)
+NTSTATUS
+SoftGpuPlatformResetFromTimeout(
+    _Inout_ PSOFTGPU_DEVICE Device);
+#endif
+
 BOOLEAN
 SoftGpuDecodeLoaderGop(
     _In_ const SOFTGPU_LOADER_FRAMEBUFFER *FrameBuffer,

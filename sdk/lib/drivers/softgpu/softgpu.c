@@ -3480,6 +3480,9 @@ SoftGpuDdiResetFromTimeout(
     PLIST_ENTRY ProcessEntry;
     KIRQL OldIrql;
     ULONG NodeOrdinal;
+#if defined(SOFTGPU_PLATFORM_RESET_FROM_TIMEOUT)
+    NTSTATUS Status;
+#endif
 
     PAGED_CODE();
 
@@ -3495,6 +3498,12 @@ SoftGpuDdiResetFromTimeout(
     }
     KeReleaseSpinLock(&Device->FenceLock, OldIrql);
     KeFlushQueuedDpcs();
+
+#if defined(SOFTGPU_PLATFORM_RESET_FROM_TIMEOUT)
+    Status = SoftGpuPlatformResetFromTimeout(Device);
+    if (!NT_SUCCESS(Status))
+        return Status;
+#endif
 
     KeAcquireSpinLock(&Device->FenceLock, &OldIrql);
     for (NodeOrdinal = 0; NodeOrdinal < SOFTGPU_ENGINE_COUNT; NodeOrdinal++)
