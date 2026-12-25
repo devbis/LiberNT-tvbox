@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Mali-G31 WDDM miniport
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Kernel-built AArch64 4K page table used for one Mali job submission
+ * PURPOSE:     Kernel-built AArch64 4K page table of one Mali job slot
  * COPYRIGHT:   Copyright 2026 LiberNT contributors
  */
 
@@ -21,6 +21,8 @@ typedef struct _MALI_PGT
     PHYSICAL_ADDRESS BasePhys;
     ULONG Capacity;
     ULONG Used;
+    /* Tables written since the last MaliPgtSync, one bit each */
+    ULONG Dirty[MALI_PGT_POOL_PAGES / 32];
 } MALI_PGT, *PMALI_PGT;
 
 NTSTATUS
@@ -34,7 +36,7 @@ MaliPgtDestroy(
 
 VOID
 MaliPgtSync(
-    _In_ const MALI_PGT *Pgt);
+    _Inout_ PMALI_PGT Pgt);
 
 NTSTATUS
 MaliPgtReset(
@@ -47,6 +49,13 @@ MaliPgtMap(
     _In_ ULONGLONG Physical,
     _In_ ULONGLONG Size,
     _In_ ULONG Flags);
+
+/* Every page of the range must be mapped. */
+VOID
+MaliPgtUnmap(
+    _Inout_ PMALI_PGT Pgt,
+    _In_ ULONGLONG GpuVa,
+    _In_ ULONGLONG Size);
 
 ULONGLONG
 MaliPgtRootPhysical(

@@ -10,6 +10,7 @@
 #include "mali_hw.h"
 #include "mali_sched.h"
 #include "mali_pgt.h"
+#include "mali_jobmap.h"
 #include "mali_gov.h"
 #include "mali_perf.h"
 #include "mali_cache.h"
@@ -63,6 +64,7 @@ typedef struct _MALI_CONTEXT
 {
     MALI_HW Hw;
     MALI_PGT Pgt[MALI_JOB_SLOT_COUNT];
+    MALI_JOBMAP JobMap[MALI_JOB_SLOT_COUNT];
     MALI_PERF Perf;
     PMALI_RING_ENTRY SlotEntry[MALI_JOB_SLOT_COUNT];
     PSOFTGPU_DEVICE Device;
@@ -232,10 +234,9 @@ typedef struct _MALI_MAP_WALK
     PMALI_PGT Pgt;
     ULONGLONG GpuVa;
     ULONG Flags;
-    BOOLEAN Clean;
 } MALI_MAP_WALK;
 
-/* Maps the pages of one aperture range into the job's page table, one contiguous run at a time. */
+/* Maps the pages of one aperture range into the slot's page table, one contiguous run at a time. */
 static NTSTATUS
 MaliMapAperturePages(
     _In_ PVOID Context,
@@ -247,97 +248,41 @@ MaliMapAperturePages(
     MALI_MAP_WALK *Walk = Context;
     ULONG First = 0;
 
+    UNREFERENCED_PARAMETER(SystemVa);
     while (First < Count)
     {
         ULONG Last = First + 1;
         NTSTATUS Status;
-        SIZE_T Bytes;
 
         while (Last < Count && Pfns[Last] == Pfns[Last - 1] + 1)
             ++Last;
-        Bytes = (SIZE_T)(Last - First) << PAGE_SHIFT;
         Status = MaliPgtMap(Walk->Pgt, Walk->GpuVa + Offset + ((ULONGLONG)First << PAGE_SHIFT),
-                            (ULONGLONG)Pfns[First] << PAGE_SHIFT, Bytes, Walk->Flags);
+                            (ULONGLONG)Pfns[First] << PAGE_SHIFT, (ULONGLONG)(Last - First) << PAGE_SHIFT, Walk->Flags);
         if (!NT_SUCCESS(Status))
             return Status;
-        if (Walk->Clean && MaliCpuCaches(SystemVa))
-        {
-            PUCHAR Va = SystemVa + ((SIZE_T)First << PAGE_SHIFT);
-            SIZE_T Off;
-
-            for (Off = 0; Off < Bytes; Off += 64)
-                __asm__ volatile("dc civac, %0" : : "r"(Va + Off) : "memory");
-        }
         First = Last;
     }
     return STATUS_SUCCESS;
 }
 
-#define MALI_JOB_LOG_LIMIT 16
-static ULONG MaliJobLogCount;
-
-static NTSTATUS
-MaliStartEntry(_Inout_ PMALI_CONTEXT Context, _In_ const MALI_DMA_PACKET *Packet)
+static ULONGLONG
+MaliStampMapping(_In_ PVOID Context, _In_ const MALI_DMA_MAPPING *Mapping)
 {
-    PMALI_PGT Pgt = &Context->Pgt[Packet->JobSlot];
-    NTSTATUS Status;
-    ULONG Index;
-    LARGE_INTEGER Freq;
-    LONGLONG TMap, TClean, TStart;
-
-    ASSERT(Packet->JobSlot < MALI_JOB_SLOT_COUNT);
-    ASSERT(Context->SlotEntry[Packet->JobSlot] == NULL);
-    Status = MaliHwPowerOn(&Context->Hw);
-    if (!NT_SUCCESS(Status))
-        return Status;
-    Context->IdleTicks = 0;
-    TMap = KeQueryPerformanceCounter(&Freq).QuadPart;
-    Status = MaliPgtReset(Pgt);
-    if (!NT_SUCCESS(Status))
-        return Status;
-    for (Index = 0; Index < Packet->MappingCount; ++Index)
-    {
-        const MALI_DMA_MAPPING *Mapping = &Packet->Mappings[Index];
-        MALI_MAP_WALK Walk = {Pgt, Mapping->GpuVa, Mapping->Flags, Mapping->Size <= MALI_CLEAN_LIMIT};
-
-        /* Mapping->Physical is a segment (aperture) address; its pages are scattered in system memory. */
-        Status = SoftGpuApertureEnumeratePages(Context->Device, Mapping->Physical, Mapping->Size, MaliMapAperturePages, &Walk);
-        if (!NT_SUCCESS(Status))
-        {
-            DPRINT1("MALI-G31: job mapping %lu at 0x%I64x size 0x%I64x failed 0x%08lx\n", Index, Mapping->Physical,
-                    Mapping->Size, Status);
-            return Status;
-        }
-    }
-    __asm__ volatile("dsb sy" : : : "memory");
-    KeMemoryBarrier();
-    MaliPgtSync(Pgt);
-    TClean = KeQueryPerformanceCounter(&Freq).QuadPart;
-    Status = MaliHwAsProgram(&Context->Hw, Packet->JobSlot, MaliPgtRootPhysical(Pgt));
-    if (!NT_SUCCESS(Status))
-        return Status;
-    TStart = KeQueryPerformanceCounter(&Freq).QuadPart;
-    if (MaliJobLogCount < MALI_JOB_LOG_LIMIT)
-        DPRINT1("MALI-G31: start phases: map %lu us, clean %lu us\n", (ULONG)((TClean - TMap) * 1000000 / Freq.QuadPart),
-                (ULONG)((TStart - TClean) * 1000000 / Freq.QuadPart));
-    return MaliHwStartJob(&Context->Hw, Packet->JobSlot, Packet->JobSlot, Packet->JobChain);
-}
-
-static BOOLEAN
-MaliAnyRunning(_In_ const MALI_CONTEXT *Context)
-{
-    ULONG Slot;
-
-    for (Slot = 0; Slot < MALI_JOB_SLOT_COUNT; ++Slot)
-    {
-        if (Context->SlotEntry[Slot] != NULL)
-            return TRUE;
-    }
-    return FALSE;
+    return SoftGpuApertureQueryStamp(Context, Mapping->Physical, Mapping->Size);
 }
 
 static NTSTATUS
-MaliInvalidatePages(
+MaliWriteMapping(_In_ PVOID Context, _Inout_ PMALI_PGT Pgt, _In_ const MALI_DMA_MAPPING *Mapping)
+{
+    MALI_MAP_WALK Walk = {Pgt, Mapping->GpuVa, Mapping->Flags};
+
+    /* Mapping->Physical is a segment (aperture) address; its pages are scattered in system memory. */
+    return SoftGpuApertureEnumeratePages(Context, Mapping->Physical, Mapping->Size, MaliMapAperturePages, &Walk);
+}
+
+/* A segment range has one CPU mapping with one memory type. */
+static NTSTATUS
+MaliCleanPages(
     _In_ PVOID Context,
     _In_ ULONGLONG Offset,
     _In_ PUCHAR SystemVa,
@@ -357,6 +302,68 @@ MaliInvalidatePages(
     return STATUS_SUCCESS;
 }
 
+#define MALI_JOB_LOG_LIMIT 16
+static ULONG MaliJobLogCount;
+
+static NTSTATUS
+MaliStartEntry(_Inout_ PMALI_CONTEXT Context, _In_ const MALI_DMA_PACKET *Packet)
+{
+    PMALI_PGT Pgt = &Context->Pgt[Packet->JobSlot];
+    NTSTATUS Status;
+    ULONG Index;
+    ULONG Mapped;
+    LARGE_INTEGER Freq;
+    LONGLONG TMap, TClean, TStart;
+
+    ASSERT(Packet->JobSlot < MALI_JOB_SLOT_COUNT);
+    ASSERT(Context->SlotEntry[Packet->JobSlot] == NULL);
+    Status = MaliHwPowerOn(&Context->Hw);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Context->IdleTicks = 0;
+    TMap = KeQueryPerformanceCounter(&Freq).QuadPart;
+    Status = MaliJobMapUpdate(&Context->JobMap[Packet->JobSlot], Pgt, Packet->Mappings, Packet->MappingCount, MaliStampMapping,
+                              MaliWriteMapping, Context->Device, &Mapped);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("MALI-G31: job mapping failed 0x%08lx after %lu of %lu\n", Status, Mapped, Packet->MappingCount);
+        return Status;
+    }
+    TClean = KeQueryPerformanceCounter(&Freq).QuadPart;
+    for (Index = 0; Index < Packet->MappingCount; ++Index)
+    {
+        const MALI_DMA_MAPPING *Mapping = &Packet->Mappings[Index];
+
+        if (Mapping->Size > MALI_CLEAN_LIMIT)
+            continue;
+        Status = SoftGpuApertureEnumeratePages(Context->Device, Mapping->Physical, Mapping->Size, MaliCleanPages, NULL);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+    MaliPgtSync(Pgt);
+    Status = MaliHwAsProgram(&Context->Hw, Packet->JobSlot, MaliPgtRootPhysical(Pgt));
+    if (!NT_SUCCESS(Status))
+        return Status;
+    TStart = KeQueryPerformanceCounter(&Freq).QuadPart;
+    if (MaliJobLogCount < MALI_JOB_LOG_LIMIT)
+        DPRINT1("MALI-G31: start phases: map %lu us (%lu of %lu), clean %lu us\n", (ULONG)((TClean - TMap) * 1000000 / Freq.QuadPart), Mapped, Packet->MappingCount,
+                (ULONG)((TStart - TClean) * 1000000 / Freq.QuadPart));
+    return MaliHwStartJob(&Context->Hw, Packet->JobSlot, Packet->JobSlot, Packet->JobChain);
+}
+
+static BOOLEAN
+MaliAnyRunning(_In_ const MALI_CONTEXT *Context)
+{
+    ULONG Slot;
+
+    for (Slot = 0; Slot < MALI_JOB_SLOT_COUNT; ++Slot)
+    {
+        if (Context->SlotEntry[Slot] != NULL)
+            return TRUE;
+    }
+    return FALSE;
+}
+
 /* The GPU wrote behind the CPU caches: drop whatever the CPU fetched from the buffers the job writes. */
 static VOID
 MaliInvalidateWritten(_In_ PMALI_CONTEXT Context, _In_ const MALI_DMA_PACKET *Packet)
@@ -368,7 +375,7 @@ MaliInvalidateWritten(_In_ PMALI_CONTEXT Context, _In_ const MALI_DMA_PACKET *Pa
         const MALI_DMA_MAPPING *Mapping = &Packet->Mappings[Index];
 
         if ((Mapping->Flags & MALI_MAP_WRITE) && Mapping->Size <= MALI_CLEAN_LIMIT)
-            (VOID)SoftGpuApertureEnumeratePages(Context->Device, Mapping->Physical, Mapping->Size, MaliInvalidatePages, NULL);
+            (VOID)SoftGpuApertureEnumeratePages(Context->Device, Mapping->Physical, Mapping->Size, MaliCleanPages, NULL);
     }
     __asm__ volatile("dsb sy" : : : "memory");
 }

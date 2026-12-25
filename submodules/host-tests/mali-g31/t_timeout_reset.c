@@ -9,6 +9,7 @@
 #include "mali_hw.h"
 #include "mali_sched.h"
 #include "mali_pgt.h"
+#include "mali_jobmap.h"
 #include "mali_perf.h"
 #include <hostrt.h>
 

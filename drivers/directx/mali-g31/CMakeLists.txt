@@ -16,6 +16,7 @@ add_softgpu_engine(mali_g31_softgpu DEFINITIONS
 
 list(APPEND SOURCE
     mali_hw.c
+    mali_jobmap.c
     mali_pgt.c
     platform_mali.c)
 

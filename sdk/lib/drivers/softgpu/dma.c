@@ -171,6 +171,33 @@ SoftGpuApertureEnumeratePages(
     return Status;
 }
 
+/* Names the pages behind an address range until another mapping command replaces them; 0 if no single mapping covers it. */
+ULONGLONG
+SoftGpuApertureQueryStamp(
+    _In_ PSOFTGPU_DEVICE Device,
+    _In_ ULONGLONG Address,
+    _In_ ULONGLONG Size)
+{
+    ULONGLONG Stamp = 0;
+    PLIST_ENTRY Entry;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&Device->ApertureLock, &OldIrql);
+    for (Entry = Device->ApertureRanges.Flink; Entry != &Device->ApertureRanges; Entry = Entry->Flink)
+    {
+        PSOFTGPU_APERTURE_RANGE Range = CONTAINING_RECORD(Entry, SOFTGPU_APERTURE_RANGE, Link);
+
+        if (Address >= Range->Address && Address - Range->Address < Range->Size)
+        {
+            if (Size <= Range->Size - (Address - Range->Address))
+                Stamp = Range->Stamp;
+            break;
+        }
+    }
+    KeReleaseSpinLock(&Device->ApertureLock, OldIrql);
+    return Stamp;
+}
+
 static VOID
 SoftGpuReleaseSegmentView(
     _In_ PSOFTGPU_SEGMENT_VIEW View)
@@ -2428,6 +2455,7 @@ SoftGpuMapAperture(
             InsertTailList(&Replaced, &Other->Link);
         }
     }
+    Range->Stamp = ++Device->ApertureStamp;
     InsertTailList(&Device->ApertureRanges, &Range->Link);
     KeReleaseSpinLock(&Device->ApertureLock, OldIrql);
 

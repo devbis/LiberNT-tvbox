@@ -35,10 +35,17 @@ CountPages(PVOID Context, ULONGLONG Offset, PUCHAR SystemVa, const ULONG_PTR *Pf
     return STATUS_SUCCESS;
 }
 
+static ULONGLONG
+Stamp(ULONG FirstPage, ULONG Pages)
+{
+    return SoftGpuApertureQueryStamp(&Device, SOFTGPU_APERTURE_BASE + FirstPage * PAGE_SIZE, Pages * PAGE_SIZE);
+}
+
 int
 main(void)
 {
     ULONG Index, Page, Count = 0;
+    ULONGLONG First;
 
     Device.Magic = SOFTGPU_DEVICE_MAGIC;
     Device.RenderOnly = TRUE;
@@ -74,5 +81,15 @@ main(void)
     HOST_CHECK_MSG(HostPoolAllocations - HostPoolFrees == 2, "%u mappings are left, not 2", HostPoolAllocations - HostPoolFrees);
     SoftGpuReleaseApertureRanges(&Device);
     HOST_CHECK(HostPoolAllocations == HostPoolFrees);
+
+    HOST_CHECK(Stamp(32, PAGES) == 0);
+    HOST_CHECK(Map(0, 32) == STATUS_SUCCESS && Map(1, 32 + PAGES) == STATUS_SUCCESS);
+    First = Stamp(32, PAGES);
+    HOST_CHECK(First != 0 && Stamp(33, PAGES - 1) == First);
+    HOST_CHECK(Stamp(32 + PAGES, PAGES) != 0 && Stamp(32 + PAGES, PAGES) != First);
+    HOST_CHECK_MSG(Stamp(32, PAGES + 1) == 0, "one stamp names the pages of two mappings");
+    HOST_CHECK(Map(0, 32) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Stamp(32, PAGES) != 0 && Stamp(32, PAGES) != First, "new pages have the stamp of the old ones");
+    SoftGpuReleaseApertureRanges(&Device);
     return HOST_CHECK_DONE();
 }
