@@ -2345,13 +2345,37 @@ SoftGpuDdiRender(
  * =========================================================================
  */
 
+static VOID
+SoftGpuDropApertureRange(
+    _In_ PSOFTGPU_APERTURE_RANGE Range)
+{
+    LONG References = InterlockedDecrement(&Range->References);
+
+    ASSERT(References >= 0);
+    if (References == 0)
+        KeSetEvent(&Range->ZeroEvent, IO_NO_INCREMENT, FALSE);
+}
+
+static VOID
+SoftGpuFreeApertureRange(
+    _In_ PSOFTGPU_APERTURE_RANGE Range)
+{
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    SoftGpuDropApertureRange(Range);
+    (VOID)KeWaitForSingleObject(&Range->ZeroEvent, Executive, KernelMode, FALSE, NULL);
+    ASSERT(Range->References == 0);
+    ExFreePoolWithTag(Range, SOFTGPU_POOL_TAG);
+}
+
 static NTSTATUS
 SoftGpuMapAperture(
     _Inout_ PSOFTGPU_DEVICE Device,
     _In_ CONST DXGK_BUILDPAGINGBUFFER_MAP_APERTURE *Map)
 {
     PSOFTGPU_APERTURE_RANGE Range;
+    LIST_ENTRY Replaced;
     PLIST_ENTRY Entry;
+    PLIST_ENTRY Next;
     ULONGLONG Address;
     SIZE_T Size;
     SIZE_T SourceOffset = (SIZE_T)Map->MdlOffset << PAGE_SHIFT;
@@ -2391,44 +2415,31 @@ SoftGpuMapAperture(
     Range->References = 1;
     KeInitializeEvent(&Range->ZeroEvent, NotificationEvent, FALSE);
 
+    InitializeListHead(&Replaced);
     KeAcquireSpinLock(&Device->ApertureLock, &OldIrql);
-    for (Entry = Device->ApertureRanges.Flink; Entry != &Device->ApertureRanges; Entry = Entry->Flink)
+    for (Entry = Device->ApertureRanges.Flink; Entry != &Device->ApertureRanges; Entry = Next)
     {
         PSOFTGPU_APERTURE_RANGE Other = CONTAINING_RECORD(Entry, SOFTGPU_APERTURE_RANGE, Link);
 
+        Next = Entry->Flink;
         if (Address < Other->Address + Other->Size && Other->Address < Address + Size)
         {
-            KeReleaseSpinLock(&Device->ApertureLock, OldIrql);
-            ASSERTMSG("aperture pages mapped twice", FALSE);
-            ExFreePoolWithTag(Range, SOFTGPU_POOL_TAG);
-            return STATUS_CONFLICTING_ADDRESSES;
+            RemoveEntryList(&Other->Link);
+            InsertTailList(&Replaced, &Other->Link);
         }
     }
     InsertTailList(&Device->ApertureRanges, &Range->Link);
     KeReleaseSpinLock(&Device->ApertureLock, OldIrql);
+
+    while (!IsListEmpty(&Replaced))
+    {
+        PSOFTGPU_APERTURE_RANGE Other = CONTAINING_RECORD(RemoveHeadList(&Replaced), SOFTGPU_APERTURE_RANGE, Link);
+
+        DPRINT1("SOFTGPU: aperture 0x%I64x size 0x%Ix replaces a mapping at 0x%I64x size 0x%Ix\n", Address, Size,
+                Other->Address, Other->Size);
+        SoftGpuFreeApertureRange(Other);
+    }
     return STATUS_SUCCESS;
-}
-
-static VOID
-SoftGpuDropApertureRange(
-    _In_ PSOFTGPU_APERTURE_RANGE Range)
-{
-    LONG References = InterlockedDecrement(&Range->References);
-
-    ASSERT(References >= 0);
-    if (References == 0)
-        KeSetEvent(&Range->ZeroEvent, IO_NO_INCREMENT, FALSE);
-}
-
-static VOID
-SoftGpuFreeApertureRange(
-    _In_ PSOFTGPU_APERTURE_RANGE Range)
-{
-    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
-    SoftGpuDropApertureRange(Range);
-    (VOID)KeWaitForSingleObject(&Range->ZeroEvent, Executive, KernelMode, FALSE, NULL);
-    ASSERT(Range->References == 0);
-    ExFreePoolWithTag(Range, SOFTGPU_POOL_TAG);
 }
 
 static NTSTATUS
