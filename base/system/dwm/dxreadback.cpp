@@ -13,6 +13,7 @@
 
 #include "dxsurface.h"
 #include "dxformat.h"
+#include "gpuretry.h"
 
 #define DWM_READBACK_MAX_DEVICES 8
 #define DWM_READBACK_MAX_DIMENSION 16384u
@@ -25,6 +26,9 @@ struct ReadbackDevice
 {
     LUID Luid;
     BOOL Used;
+    BOOL Lost;
+    DWORD LastAttempt;
+    ULONG Failures;
     ID3D11Device *Device;
     ID3D11DeviceContext *Context;
 };
@@ -103,6 +107,49 @@ CreateReadbackDevice(ReadbackDevice *Slot)
     ReleaseObject(Factory);
 }
 
+static void
+ResetReadbackSurface(ReadbackSurface *Surface)
+{
+    ReleaseObject(Surface->Staging);
+    ReleaseObject(Surface->Opened);
+    if (Surface->Pixels != NULL)
+        HeapFree(GetProcessHeap(), 0, Surface->Pixels);
+    memset(Surface, 0, sizeof(*Surface));
+}
+
+static BOOL
+DropRemovedReadbackDevice(ReadbackDevice *Slot)
+{
+    if (SUCCEEDED(Slot->Device->GetDeviceRemovedReason()))
+        return FALSE;
+    for (ULONG Index = 0; Index < DWM_MAX_WINDOWS; ++Index)
+    {
+        if (g_ReadbackSurfaces[Index].Owner == Slot)
+            ResetReadbackSurface(&g_ReadbackSurfaces[Index]);
+    }
+    ReleaseObject(Slot->Context);
+    ReleaseObject(Slot->Device);
+    Slot->Lost = TRUE;
+    Slot->Failures = 0;
+    return TRUE;
+}
+
+static void
+RecreateReadbackDevice(ReadbackDevice *Slot)
+{
+    if (Slot->Failures != 0 && !DwmGpuRetryDue(GetTickCount(), Slot->LastAttempt, Slot->Failures))
+        return;
+    CreateReadbackDevice(Slot);
+    if (Slot->Device != NULL)
+    {
+        Slot->Lost = FALSE;
+        return;
+    }
+    Slot->LastAttempt = GetTickCount();
+    if (Slot->Failures < DWM_GPU_RETRY_MAX_DOUBLINGS)
+        ++Slot->Failures;
+}
+
 static ReadbackDevice *
 GetReadbackDevice(const LUID &Luid)
 {
@@ -113,7 +160,13 @@ GetReadbackDevice(const LUID &Luid)
         ReadbackDevice *Slot = &g_ReadbackDevices[Index];
 
         if (Slot->Used && SameLuid(Slot->Luid, Luid))
+        {
+            if (Slot->Device != NULL)
+                DropRemovedReadbackDevice(Slot);
+            if (Slot->Lost)
+                RecreateReadbackDevice(Slot);
             return Slot->Device != NULL ? Slot : NULL;
+        }
         if (!Slot->Used && Free == NULL)
             Free = Slot;
     }
@@ -123,16 +176,6 @@ GetReadbackDevice(const LUID &Luid)
     Free->Luid = Luid;
     CreateReadbackDevice(Free);
     return Free->Device != NULL ? Free : NULL;
-}
-
-static void
-ResetReadbackSurface(ReadbackSurface *Surface)
-{
-    ReleaseObject(Surface->Staging);
-    ReleaseObject(Surface->Opened);
-    if (Surface->Pixels != NULL)
-        HeapFree(GetProcessHeap(), 0, Surface->Pixels);
-    memset(Surface, 0, sizeof(*Surface));
 }
 
 static BOOL
@@ -243,7 +286,9 @@ DwmDxReadbackSurface(const DWM_WIN *Window, ULONG *Pitch)
         return NULL;
     if (Surface->UpdateId != Window->DxUpdateId)
     {
-        if (!CopyReadbackSurface(Surface))
+        BOOL Copied = CopyReadbackSurface(Surface);
+
+        if (DropRemovedReadbackDevice(Surface->Owner) || !Copied)
             return NULL;
         Surface->UpdateId = Window->DxUpdateId;
     }
@@ -272,5 +317,6 @@ DwmDxReadbackCleanup(void)
         ReleaseObject(g_ReadbackDevices[Index].Context);
         ReleaseObject(g_ReadbackDevices[Index].Device);
         g_ReadbackDevices[Index].Used = FALSE;
+        g_ReadbackDevices[Index].Lost = FALSE;
     }
 }
