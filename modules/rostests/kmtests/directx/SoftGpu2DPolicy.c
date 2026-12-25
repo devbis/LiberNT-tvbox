@@ -338,6 +338,12 @@ START_TEST(SoftGpu2DPolicy)
     ok_eq_ulong(Destination[10], Source[8]);
     ok_eq_ulong(Destination[3], 0xeeeeeeee);
     ok_eq_ulong(Destination[11], 0xeeeeeeee);
+
+    /* Only a render-only buffer that asks for it loses the CPU cache. */
+    ok_eq_bool(SoftGpu2dAllocationWantsCachedPages(TRUE, D3DDDIFMT_A8R8G8B8), TRUE);
+    ok_eq_bool(SoftGpu2dAllocationWantsCachedPages(TRUE, D3DDDIFMT_PICTUREPARAMSDATA), TRUE);
+    ok_eq_bool(SoftGpu2dAllocationWantsCachedPages(TRUE, SOFTGPU_D3DDDIFMT_UNCACHED_BUFFER), FALSE);
+    ok_eq_bool(SoftGpu2dAllocationWantsCachedPages(FALSE, D3DDDIFMT_A8R8G8B8), FALSE);
 }
 
 /* EOF */

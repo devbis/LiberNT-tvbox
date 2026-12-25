@@ -77,6 +77,8 @@ void malikmt_close(MALIKMT_DEVICE *Device);
 void malikmt_info(const MALIKMT_DEVICE *Device, MALIKMT_INFO *InfoOut);
 
 MALIKMT_STATUS malikmt_bo_create(MALIKMT_DEVICE *Device, uint32_t Size, MALIKMT_BO *Bo);
+/* The CPU view is write combined: slow to read, and the miniport does not clean caches for it around jobs. */
+MALIKMT_STATUS malikmt_bo_create_uncached(MALIKMT_DEVICE *Device, uint32_t Size, MALIKMT_BO *Bo);
 /* A shared BO is a resource of its own; Share names it to other processes for malikmt_bo_open_shared(). */
 MALIKMT_STATUS malikmt_bo_create_shared(MALIKMT_DEVICE *Device, uint32_t Size, MALIKMT_BO *Bo, uint32_t *Share);
 MALIKMT_STATUS malikmt_bo_open_shared(MALIKMT_DEVICE *Device, uint32_t Share, MALIKMT_BO *Bo);

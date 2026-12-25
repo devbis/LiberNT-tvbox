@@ -32,6 +32,9 @@
 
 #define SOFTGPU_D3DDDIFMT_NV12 ((D3DDDIFORMAT)0x3231564eUL)
 
+/* A linear buffer whose CPU view a render-only miniport may leave write combined; older miniports take it as any DXVA buffer */
+#define SOFTGPU_D3DDDIFMT_UNCACHED_BUFFER D3DDDIFMT_DXVA_RESERVED31
+
 #define SOFTGPU_ALLOCATION_PRIVATE_MAGIC     0x41504753UL /* 'SGPA' */
 #define SOFTGPU_ALLOCATION_PRIVATE_VERSION_1 1UL
 #define SOFTGPU_ALLOCATION_PRIVATE_VERSION_2 2UL
