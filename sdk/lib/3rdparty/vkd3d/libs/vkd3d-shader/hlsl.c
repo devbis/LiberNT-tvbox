@@ -5484,7 +5484,7 @@ int hlsl_parse(const struct vkd3d_shader_compile_info *compile_info,
     hlsl_ctx_cleanup(&ctx);
     if (ret < 0)
         vsir_program_cleanup(program);
-    else
+    else if (TRACE_ON())
         vsir_program_trace(program);
 
     return ret;

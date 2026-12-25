@@ -9393,18 +9393,88 @@ static struct hlsl_ir_node *fold_conditional_identities(struct hlsl_ctx *ctx,
     return NULL;
 }
 
-static bool simplify_exprs(struct hlsl_ctx *ctx, struct hlsl_block *block)
+enum folding_pass
+{
+    FOLDING_PASS_CONSTANT_EXPRS,
+    FOLDING_PASS_BINARY_EXPRS,
+    FOLDING_PASS_UNARY_IDENTITIES,
+    FOLDING_PASS_CONDITIONAL_IDENTITIES,
+    FOLDING_PASS_CONSTANT_IDENTITIES,
+    FOLDING_PASS_CONSTANT_SWIZZLES,
+    FOLDING_PASS_COPY_PROPAGATION,
+    FOLDING_PASS_SWIZZLE_CHAINS,
+    FOLDING_PASS_TRIVIAL_SWIZZLES,
+    FOLDING_PASS_TRIVIAL_BRANCHES,
+    FOLDING_PASS_COUNT,
+};
+
+struct folding_state
+{
+    /* Passes that made no progress since the block last changed. */
+    unsigned int idle;
+};
+
+static bool run_folding_pass(struct hlsl_ctx *ctx, struct hlsl_block *block,
+        struct folding_state *state, enum folding_pass pass)
+{
+    bool progress = false;
+
+    if (state->idle & (1u << pass))
+        return false;
+
+    switch (pass)
+    {
+        case FOLDING_PASS_CONSTANT_EXPRS:
+            progress = replace_ir(ctx, hlsl_fold_constant_exprs, block);
+            break;
+        case FOLDING_PASS_BINARY_EXPRS:
+            progress = replace_ir(ctx, hlsl_fold_binary_exprs, block);
+            break;
+        case FOLDING_PASS_UNARY_IDENTITIES:
+            progress = replace_ir(ctx, fold_unary_identities, block);
+            break;
+        case FOLDING_PASS_CONDITIONAL_IDENTITIES:
+            progress = replace_ir(ctx, fold_conditional_identities, block);
+            break;
+        case FOLDING_PASS_CONSTANT_IDENTITIES:
+            progress = replace_ir(ctx, hlsl_fold_constant_identities, block);
+            break;
+        case FOLDING_PASS_CONSTANT_SWIZZLES:
+            progress = replace_ir(ctx, hlsl_fold_constant_swizzles, block);
+            break;
+        case FOLDING_PASS_COPY_PROPAGATION:
+            progress = hlsl_copy_propagation_execute(ctx, block);
+            break;
+        case FOLDING_PASS_SWIZZLE_CHAINS:
+            progress = replace_ir(ctx, fold_swizzle_chains, block);
+            break;
+        case FOLDING_PASS_TRIVIAL_SWIZZLES:
+            progress = replace_ir(ctx, fold_trivial_swizzles, block);
+            break;
+        case FOLDING_PASS_TRIVIAL_BRANCHES:
+            progress = hlsl_transform_ir(ctx, remove_trivial_conditional_branches, block, NULL);
+            break;
+        case FOLDING_PASS_COUNT:
+            vkd3d_unreachable();
+    }
+
+    if (progress)
+        state->idle = 0;
+    else
+        state->idle |= 1u << pass;
+
+    return progress;
+}
+
+static bool simplify_exprs_with_state(struct hlsl_ctx *ctx, struct hlsl_block *block, struct folding_state *state)
 {
     bool progress, any_progress = false;
 
     do
     {
-        progress = replace_ir(ctx, hlsl_fold_constant_exprs, block);
-        progress |= replace_ir(ctx, hlsl_fold_binary_exprs, block);
-        progress |= replace_ir(ctx, fold_unary_identities, block);
-        progress |= replace_ir(ctx, fold_conditional_identities, block);
-        progress |= replace_ir(ctx, hlsl_fold_constant_identities, block);
-        progress |= replace_ir(ctx, hlsl_fold_constant_swizzles, block);
+        progress = false;
+        for (unsigned int pass = FOLDING_PASS_CONSTANT_EXPRS; pass <= FOLDING_PASS_CONSTANT_SWIZZLES; ++pass)
+            progress |= run_folding_pass(ctx, block, state, pass);
 
         any_progress |= progress;
     } while (progress);
@@ -9412,18 +9482,24 @@ static bool simplify_exprs(struct hlsl_ctx *ctx, struct hlsl_block *block)
     return any_progress;
 }
 
+static bool simplify_exprs(struct hlsl_ctx *ctx, struct hlsl_block *block)
+{
+    struct folding_state state = {0};
+
+    return simplify_exprs_with_state(ctx, block, &state);
+}
+
 static bool hlsl_run_folding_passes(struct hlsl_ctx *ctx, struct hlsl_block *body)
 {
+    struct folding_state state = {0};
     bool progress, any_progress;
 
     any_progress = replace_ir(ctx, fold_redundant_casts, body);
     do
     {
-        progress = simplify_exprs(ctx, body);
-        progress |= hlsl_copy_propagation_execute(ctx, body);
-        progress |= replace_ir(ctx, fold_swizzle_chains, body);
-        progress |= replace_ir(ctx, fold_trivial_swizzles, body);
-        progress |= hlsl_transform_ir(ctx, remove_trivial_conditional_branches, body, NULL);
+        progress = simplify_exprs_with_state(ctx, body, &state);
+        for (unsigned int pass = FOLDING_PASS_COPY_PROPAGATION; pass <= FOLDING_PASS_TRIVIAL_BRANCHES; ++pass)
+            progress |= run_folding_pass(ctx, body, &state, pass);
 
         any_progress |= progress;
     } while (progress);
@@ -15303,6 +15379,48 @@ static void loop_unrolling_simplify(struct hlsl_ctx *ctx, struct hlsl_block *blo
     *index = current_index;
 }
 
+struct copy_propagation_merge_context
+{
+    struct hlsl_ctx *ctx;
+    struct rb_tree *parent;
+};
+
+static void copy_propagation_var_def_merge(struct rb_entry *entry, void *context)
+{
+    struct copy_propagation_var_def *var_def = RB_ENTRY_VALUE(entry, struct copy_propagation_var_def, entry);
+    struct copy_propagation_merge_context *merge = context;
+    struct copy_propagation_var_def *parent_def;
+    struct rb_entry *parent_entry;
+    unsigned int i, count;
+
+    if (!(parent_entry = rb_get(merge->parent, var_def->var)))
+    {
+        rb_put(merge->parent, var_def->var, &var_def->entry);
+        return;
+    }
+
+    parent_def = RB_ENTRY_VALUE(parent_entry, struct copy_propagation_var_def, entry);
+    count = hlsl_type_component_count(var_def->var->data_type);
+    for (i = 0; i < count; ++i)
+    {
+        const struct copy_propagation_component_trace *trace = &var_def->traces[i];
+
+        for (size_t j = 0; j < trace->record_count; ++j)
+            copy_propagation_trace_record_value(merge->ctx, &parent_def->traces[i], trace->records[j].node,
+                    trace->records[j].component, trace->records[j].timestamp);
+    }
+    copy_propagation_var_def_destroy(entry, NULL);
+}
+
+static void copy_propagation_merge_scope(struct hlsl_ctx *ctx, struct copy_propagation_state *state)
+{
+    struct copy_propagation_merge_context merge = {.ctx = ctx};
+
+    VKD3D_ASSERT(state->scope_count >= 2);
+    merge.parent = &state->scope_var_defs[state->scope_count - 2];
+    rb_destroy(&state->scope_var_defs[--state->scope_count], copy_propagation_var_def_merge, &merge);
+}
+
 static struct hlsl_ir_if *find_loop_conditional(struct hlsl_block *block)
 {
     struct hlsl_ir_node *instr;
@@ -15535,6 +15653,7 @@ static bool loop_unrolling_unroll_loop(struct hlsl_ctx *ctx, struct hlsl_block *
 
     for (i = 0; i < max_iterations; ++i)
     {
+        copy_propagation_merge_scope(ctx, &state);
         copy_propagation_push_scope(&state, ctx);
 
         if (!loop_unrolling_generate_const_bool_store(ctx, continued, false, &tmp_dst, &loop->node.loc))
@@ -15760,6 +15879,165 @@ static void resolve_continues(struct hlsl_ctx *ctx, struct hlsl_block *block, st
     }
 }
 
+static void count_var_reads(struct hlsl_block *block)
+{
+    struct hlsl_ir_switch_case *c;
+    struct hlsl_ir_node *instr;
+
+    LIST_FOR_EACH_ENTRY(instr, &block->instrs, struct hlsl_ir_node, entry)
+    {
+        switch (instr->type)
+        {
+            case HLSL_IR_LOAD:
+                ++hlsl_ir_load(instr)->src.var->last_read;
+                break;
+
+            case HLSL_IR_RESOURCE_LOAD:
+                ++hlsl_ir_resource_load(instr)->resource.var->last_read;
+                if (hlsl_ir_resource_load(instr)->sampler.var)
+                    ++hlsl_ir_resource_load(instr)->sampler.var->last_read;
+                break;
+
+            case HLSL_IR_RESOURCE_STORE:
+                ++hlsl_ir_resource_store(instr)->resource.var->last_read;
+                break;
+
+            case HLSL_IR_INTERLOCKED:
+                ++hlsl_ir_interlocked(instr)->dst.var->last_read;
+                break;
+
+            case HLSL_IR_IF:
+                count_var_reads(&hlsl_ir_if(instr)->then_block);
+                count_var_reads(&hlsl_ir_if(instr)->else_block);
+                break;
+
+            case HLSL_IR_LOOP:
+                count_var_reads(&hlsl_ir_loop(instr)->body);
+                count_var_reads(&hlsl_ir_loop(instr)->iter);
+                break;
+
+            case HLSL_IR_SWITCH:
+                LIST_FOR_EACH_ENTRY(c, &hlsl_ir_switch(instr)->cases, struct hlsl_ir_switch_case, entry)
+                    count_var_reads(&c->body);
+                break;
+
+            default:
+                break;
+        }
+    }
+}
+
+static bool deref_is_known_valid(struct hlsl_ctx *ctx, const struct hlsl_deref *deref)
+{
+    struct hlsl_type *type = deref->var->data_type;
+
+    for (unsigned int i = 0; i < deref->path_len; ++i)
+    {
+        struct hlsl_ir_node *node = deref->path[i].node;
+
+        if (node->type != HLSL_IR_CONSTANT
+                || hlsl_ir_constant(node)->value.u[0].u >= hlsl_type_element_count(type))
+            return false;
+        type = hlsl_get_element_type_from_path_index(ctx, type, node);
+    }
+
+    return true;
+}
+
+static bool expr_folding_can_fail(const struct hlsl_ir_expr *expr)
+{
+    switch (expr->op)
+    {
+        case HLSL_OP1_LOG2:
+        case HLSL_OP1_RCP:
+        case HLSL_OP1_RSQ:
+        case HLSL_OP1_SQRT:
+        case HLSL_OP2_DIV:
+        case HLSL_OP2_MOD:
+            return true;
+
+        default:
+            return false;
+    }
+}
+
+static bool instr_is_unused(struct hlsl_ctx *ctx, struct hlsl_ir_node *instr)
+{
+    const struct hlsl_ir_store *store;
+
+    switch (instr->type)
+    {
+        case HLSL_IR_CONSTANT:
+        case HLSL_IR_SWIZZLE:
+            return list_empty(&instr->uses);
+
+        case HLSL_IR_EXPR:
+            return list_empty(&instr->uses) && !expr_folding_can_fail(hlsl_ir_expr(instr));
+
+        case HLSL_IR_LOAD:
+            return list_empty(&instr->uses) && deref_is_known_valid(ctx, &hlsl_ir_load(instr)->src);
+
+        case HLSL_IR_STORE:
+            store = hlsl_ir_store(instr);
+            return !store->lhs.var->last_read && !store->lhs.var->is_output_semantic
+                    && !store->lhs.var->is_uniform && !store->lhs.var->is_tgsm
+                    && deref_is_known_valid(ctx, &store->lhs);
+
+        default:
+            return false;
+    }
+}
+
+static bool remove_unused_instrs_from_block(struct hlsl_ctx *ctx, struct hlsl_block *block)
+{
+    struct hlsl_ir_node *instr, *prev;
+    struct hlsl_ir_switch_case *c;
+    bool progress = false;
+
+    LIST_FOR_EACH_ENTRY_SAFE_REV(instr, prev, &block->instrs, struct hlsl_ir_node, entry)
+    {
+        if (instr->type == HLSL_IR_LOOP)
+        {
+            progress |= remove_unused_instrs_from_block(ctx, &hlsl_ir_loop(instr)->iter);
+            progress |= remove_unused_instrs_from_block(ctx, &hlsl_ir_loop(instr)->body);
+        }
+        else if (instr->type == HLSL_IR_SWITCH)
+        {
+            LIST_FOR_EACH_ENTRY(c, &hlsl_ir_switch(instr)->cases, struct hlsl_ir_switch_case, entry)
+                progress |= remove_unused_instrs_from_block(ctx, &c->body);
+        }
+        else if (instr_is_unused(ctx, instr))
+        {
+            if (instr->type == HLSL_IR_LOAD)
+                --hlsl_ir_load(instr)->src.var->last_read;
+            list_remove(&instr->entry);
+            hlsl_free_instr(instr);
+            progress = true;
+        }
+    }
+
+    return progress;
+}
+
+/* Skips "if" blocks, because flatten_conditional_branches() decides by their size. */
+static void remove_unused_instrs(struct hlsl_ctx *ctx, struct hlsl_block *block)
+{
+    struct hlsl_scope *scope;
+    struct hlsl_ir_var *var;
+
+    if (ctx->result)
+        return;
+
+    LIST_FOR_EACH_ENTRY(scope, &ctx->scopes, struct hlsl_scope, entry)
+    {
+        LIST_FOR_EACH_ENTRY(var, &scope->vars, struct hlsl_ir_var, scope_entry)
+            var->last_read = 0;
+    }
+
+    count_var_reads(block);
+    while (remove_unused_instrs_from_block(ctx, block));
+}
+
 static void loop_unrolling_execute(struct hlsl_ctx *ctx, struct hlsl_block *block)
 {
     /* These are required by copy propagation, which in turn is required for
@@ -15767,10 +16045,12 @@ static void loop_unrolling_execute(struct hlsl_ctx *ctx, struct hlsl_block *bloc
     split_copies(ctx, block);
     for (;;)
     {
+        remove_unused_instrs(ctx, block);
         hlsl_run_folding_passes(ctx, block);
         if (!hlsl_transform_ir_once(ctx, unroll_loops, block, block))
             break;
     }
+    remove_unused_instrs(ctx, block);
     if (hlsl_version_has_sm1_loop_support(ctx))
         hlsl_transform_ir(ctx, identify_loop_limiters, block, block);
     resolve_continues(ctx, block, NULL);
