@@ -24,6 +24,7 @@ extern void func_device_flags(void);
 extern void func_draw_auto(void);
 extern void func_draw_cost(void);
 extern void func_dual_source(void);
+extern void func_pixel_position(void);
 extern void func_enum_devices(void);
 extern void func_exit_busy(void);
 extern void func_hal_render(void);
@@ -130,6 +131,7 @@ const struct test winetest_testlist[] =
     { "draw_auto", func_draw_auto },
     { "draw_cost", func_draw_cost },
     { "dual_source", func_dual_source },
+    { "pixel_position", func_pixel_position },
     { "enum_devices", func_enum_devices },
     { "exit_busy", func_exit_busy },
     { "hal_render", func_hal_render },
