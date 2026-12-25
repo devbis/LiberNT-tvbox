@@ -3531,6 +3531,8 @@ SoftGpuDdiResetFromTimeout(
     }
     KeReleaseSpinLock(&Device->FenceLock, OldIrql);
 
+    SoftGpuReleaseApertureRanges(Device);
+
     DPRINT1("SOFTGPU: ResetFromTimeout dropped queued work on adapter %p\n", Device);
     return STATUS_SUCCESS;
 }
