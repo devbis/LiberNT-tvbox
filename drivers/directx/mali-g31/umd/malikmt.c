@@ -652,6 +652,7 @@ MaliKmtRuntimeAllocate(
     _In_opt_ HANDLE RuntimeResource,
     _In_opt_ const MALIKMT_SURFACE *Surface,
     _In_ uint32_t Size,
+    _In_ BOOL Uncached,
     _In_opt_ const void *ResourceData,
     _In_ uint32_t ResourceDataSize,
     _Out_ MALIKMT_BO *Bo)
@@ -674,6 +675,8 @@ MaliKmtRuntimeAllocate(
     }
     RtlZeroMemory(Bo, sizeof(*Bo));
     MaliKmtFillPrivate(&Private, Size, Surface);
+    if (Uncached)
+        Private.Format = SOFTGPU_D3DDDIFMT_UNCACHED_BUFFER;
     RtlZeroMemory(&Info, sizeof(Info));
     RtlZeroMemory(&Allocate, sizeof(Allocate));
     Info.pPrivateDriverData = &Private;
@@ -714,6 +717,7 @@ MaliKmtBoCreate(
     _In_ MALIKMT_DEVICE *Device,
     _In_ uint32_t Size,
     _In_ BOOL Shared,
+    _In_ BOOL Uncached,
     _Out_ MALIKMT_BO *Bo,
     _Out_opt_ uint32_t *Share)
 {
@@ -730,6 +734,8 @@ MaliKmtBoCreate(
     RtlZeroMemory(Bo, sizeof(*Bo));
 
     MaliKmtFillPrivate(&Private, Size, NULL);
+    if (Uncached)
+        Private.Format = SOFTGPU_D3DDDIFMT_UNCACHED_BUFFER;
 
     RtlZeroMemory(&Create, sizeof(Create));
     RtlZeroMemory(&Info, sizeof(Info));
@@ -739,7 +745,7 @@ MaliKmtBoCreate(
     Create.NumAllocations = 1;
     Create.pAllocationInfo = &Info;
     if (Device->Runtime)
-        return MaliKmtRuntimeAllocate(Device, NULL, NULL, Size, NULL, 0, Bo);
+        return MaliKmtRuntimeAllocate(Device, NULL, NULL, Size, Uncached, NULL, 0, Bo);
     if (Shared)
     {
         Runtime.Magic = MALI_SHARE_MAGIC;
@@ -778,13 +784,19 @@ MaliKmtBoCreate(
 MALIKMT_STATUS
 malikmt_bo_create(MALIKMT_DEVICE *Device, uint32_t Size, MALIKMT_BO *Bo)
 {
-    return MaliKmtBoCreate(Device, Size, FALSE, Bo, NULL);
+    return MaliKmtBoCreate(Device, Size, FALSE, FALSE, Bo, NULL);
+}
+
+MALIKMT_STATUS
+malikmt_bo_create_uncached(MALIKMT_DEVICE *Device, uint32_t Size, MALIKMT_BO *Bo)
+{
+    return MaliKmtBoCreate(Device, Size, FALSE, TRUE, Bo, NULL);
 }
 
 MALIKMT_STATUS
 malikmt_bo_create_shared(MALIKMT_DEVICE *Device, uint32_t Size, MALIKMT_BO *Bo, uint32_t *Share)
 {
-    return MaliKmtBoCreate(Device, Size, TRUE, Bo, Share);
+    return MaliKmtBoCreate(Device, Size, TRUE, FALSE, Bo, Share);
 }
 
 /* Runtime-private descriptor DWM reads from a shared allocation (DWM_DX_SHARED_SURFACE_INFO). */
@@ -1021,7 +1033,7 @@ malikmt_bo_create_runtime(
 {
     if (Device == NULL || Bo == NULL || !Device->Runtime || RuntimeResource == NULL)
         return STATUS_INVALID_PARAMETER;
-    return MaliKmtRuntimeAllocate(Device, RuntimeResource, Surface, Size, ResourceData, ResourceDataSize, Bo);
+    return MaliKmtRuntimeAllocate(Device, RuntimeResource, Surface, Size, FALSE, ResourceData, ResourceDataSize, Bo);
 }
 
 void *

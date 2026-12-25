@@ -12,6 +12,7 @@
 #include "mali_pgt.h"
 #include "mali_gov.h"
 #include "mali_perf.h"
+#include "mali_cache.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -214,6 +215,18 @@ MaliRequestResetLocked(_Inout_ PMALI_CONTEXT Context)
     ExQueueWorkItem(&Context->ResetItem, DelayedWorkQueue);
 }
 
+/* An interrupt handler may translate an address too, and there is one PAR_EL1 for each processor. */
+static BOOLEAN
+MaliCpuCaches(_In_ PVOID Va)
+{
+    ULONGLONG Daif, Par;
+
+    __asm__ volatile("mrs %0, daif\n\tmsr daifset, #2\n\tat s1e1r, %2\n\tisb\n\tmrs %1, par_el1\n\tmsr daif, %0"
+                     : "=&r"(Daif), "=&r"(Par) : "r"(Va) : "memory");
+    ASSERT((Par & MALI_PAR_FAULT) == 0);
+    return mali_par_is_cached(Par);
+}
+
 typedef struct _MALI_MAP_WALK
 {
     PMALI_PGT Pgt;
@@ -247,7 +260,7 @@ MaliMapAperturePages(
                             (ULONGLONG)Pfns[First] << PAGE_SHIFT, Bytes, Walk->Flags);
         if (!NT_SUCCESS(Status))
             return Status;
-        if (Walk->Clean)
+        if (Walk->Clean && MaliCpuCaches(SystemVa))
         {
             PUCHAR Va = SystemVa + ((SIZE_T)First << PAGE_SHIFT);
             SIZE_T Off;
@@ -337,6 +350,8 @@ MaliInvalidatePages(
     UNREFERENCED_PARAMETER(Context);
     UNREFERENCED_PARAMETER(Offset);
     UNREFERENCED_PARAMETER(Pfns);
+    if (!MaliCpuCaches(SystemVa))
+        return STATUS_SUCCESS;
     for (Off = 0; Off < Bytes; Off += 64)
         __asm__ volatile("dc civac, %0" : : "r"(SystemVa + Off) : "memory");
     return STATUS_SUCCESS;

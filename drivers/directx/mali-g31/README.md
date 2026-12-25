@@ -56,6 +56,7 @@ cc -std=c11 -Wall -Itests/host -I. -o /tmp/pgt_test tests/host/pgt_test.c mali_p
 cc -std=c11 -Wall -Wextra -o /tmp/va_test tests/host/va_test.c
 cc -std=c11 -Wall -Wextra -o /tmp/pending_test tests/host/pending_test.c
 cc -std=c11 -Wall -Wextra -I. -o /tmp/sched_test tests/host/sched_test.c
+cc -std=c11 -Wall -Wextra -I. -o /tmp/cache_test tests/host/cache_test.c
 ```
 
 `umd/pan_d3dkmt_{kmod.c,kmod.h,va.h,pending.h}` are mirrored in

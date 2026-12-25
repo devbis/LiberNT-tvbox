@@ -2908,8 +2908,8 @@ SoftGpuDdiCreateAllocation(
         pInfo->EvictionSegmentSet      = 0;     /* direct system transfer */
         pInfo->Flags.CpuVisible        = 1;
         pInfo->Flags.AccessedPhysically= 1;
-        /* A render-only GPU works on ordinary system pages; the CPU keeps them cached and the miniport cleans caches around jobs */
-        pInfo->Flags.Cached            = Device->RenderOnly ? 1 : 0;
+        /* A render-only GPU works on ordinary system pages; the miniport cleans the caches of the cached ones around jobs */
+        pInfo->Flags.Cached            = SoftGpu2dAllocationWantsCachedPages(Device->RenderOnly, Alloc->Format) ? 1 : 0;
         pInfo->hAllocation             = (HANDLE)Alloc;
         Alloc = NULL;
 

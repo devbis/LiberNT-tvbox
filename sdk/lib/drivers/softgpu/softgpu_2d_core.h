@@ -20,6 +20,14 @@ typedef enum _SOFTGPU_2D_PRESENT_POLICY
     SoftGpu2dPresentFill
 } SOFTGPU_2D_PRESENT_POLICY;
 
+FORCEINLINE BOOLEAN
+SoftGpu2dAllocationWantsCachedPages(
+    _In_ BOOLEAN RenderOnly,
+    _In_ D3DDDIFORMAT Format)
+{
+    return RenderOnly && Format != SOFTGPU_D3DDDIFMT_UNCACHED_BUFFER;
+}
+
 FORCEINLINE NTSTATUS
 SoftGpu2dComputeAllocationSlabSize(
     _In_ ULONG Width,
