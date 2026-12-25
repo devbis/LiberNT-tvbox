@@ -11,6 +11,7 @@ extern void func_MinimumPrecision(void);
 extern void func_ResourceArrays(void);
 extern void func_RootSignatures(void);
 extern void func_ShaderParts(void);
+extern void func_UnusedCode(void);
 
 const struct test winetest_testlist[] =
 {
@@ -24,6 +25,7 @@ const struct test winetest_testlist[] =
     { "ResourceArrays", func_ResourceArrays },
     { "RootSignatures", func_RootSignatures },
     { "ShaderParts", func_ShaderParts },
+    { "UnusedCode", func_UnusedCode },
 
     { 0, 0 }
 };
