@@ -473,6 +473,60 @@ static void test_cast_vectorization(void)
     release_test_context(&test_context);
 }
 
+static void test_call_results(void)
+{
+    static const float uniforms[8] = {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f};
+    struct test_context test_context;
+    ID3D10Blob *ps_code = NULL;
+    ID3D11Buffer *cb;
+    struct vec4 v;
+    unsigned int i;
+
+    static const char *const ps_source[] =
+    {
+        "uniform float4 a, b;\n"
+        "struct rect { float2 p0, p1; };\n"
+        "rect make(float4 v) { rect r = {v.xy, v.zw}; return r; }\n"
+        "float4 join(rect x, rect y) { return float4(x.p0, y.p1); }\n"
+        "float4 main() : SV_TARGET { return join(make(a), make(b)); }",
+
+        "uniform float4 a, b;\n"
+        "float2x2 make(float4 v) { return float2x2(v.xy, v.zw); }\n"
+        "float4 join(float2x2 x, float2x2 y) { return float4(x[0], y[1]); }\n"
+        "float4 main() : SV_TARGET { return join(make(a), make(b)); }",
+
+        "uniform float4 a, b;\n"
+        "struct list { float2 v[2]; };\n"
+        "list make(float4 v) { list r; r.v[0] = v.xy; r.v[1] = v.zw; return r; }\n"
+        "float4 join(list x, list y) { return float4(x.v[0], y.v[1]); }\n"
+        "float4 main() : SV_TARGET { return join(make(a), make(b)); }",
+    };
+
+    if (!init_test_context(&test_context))
+        return;
+
+    cb = create_buffer(test_context.device, D3D11_BIND_CONSTANT_BUFFER, sizeof(uniforms), uniforms);
+    ID3D11DeviceContext_PSSetConstantBuffers(test_context.immediate_context, 0, 1, &cb);
+
+    for (i = 0; i < ARRAY_SIZE(ps_source); ++i)
+    {
+        winetest_push_context("Test %u", i);
+
+        ps_code = compile_shader(ps_source[i], "ps_4_0");
+        draw_quad(&test_context, ps_code);
+
+        v = get_color_vec4(&test_context, 0, 0);
+        ok(compare_vec4(&v, 1.0f, 2.0f, 7.0f, 8.0f, 0),
+                "Got unexpected value {%.8e, %.8e, %.8e, %.8e}.\n", v.x, v.y, v.z, v.w);
+
+        ID3D10Blob_Release(ps_code);
+        winetest_pop_context();
+    }
+
+    ID3D11Buffer_Release(cb);
+    release_test_context(&test_context);
+}
+
 static void test_conditionals(void)
 {
     struct test_context test_context;
@@ -1300,6 +1354,7 @@ START_TEST(hlsl_d3d11)
     test_swizzle();
     test_math();
     test_cast_vectorization();
+    test_call_results();
     test_conditionals();
     test_trig();
     test_sampling();

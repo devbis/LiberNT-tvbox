@@ -4070,8 +4070,8 @@ static struct hlsl_ir_node *fold_redundant_casts(struct hlsl_ctx *ctx,
 
 /* Copy an element of a complex variable. Helper for
  * split_array_copies(), split_struct_copies() and
- * split_matrix_copies(). Inserts new instructions right before
- * "store". */
+ * split_matrix_copies(). The element is read where "load" is, since the
+ * source may be overwritten between "load" and "store". */
 static void split_copy(struct hlsl_ctx *ctx, struct hlsl_ir_store *store,
         struct hlsl_ir_load *load, const unsigned int idx, struct hlsl_type *type)
 {
@@ -4083,8 +4083,9 @@ static void split_copy(struct hlsl_ctx *ctx, struct hlsl_ir_store *store,
     c = hlsl_block_add_uint_constant(ctx, &block, idx, &store->node.loc);
     split_load = hlsl_block_add_load_index(ctx, &block, &load->src, c, &store->node.loc);
 
-    hlsl_block_add_store_index(ctx, &block, &store->lhs, c, split_load, 0, &store->node.loc);
+    list_move_before(&load->node.entry, &block.instrs);
 
+    hlsl_block_add_store_index(ctx, &block, &store->lhs, c, split_load, 0, &store->node.loc);
     list_move_before(&store->node.entry, &block.instrs);
 }
 
