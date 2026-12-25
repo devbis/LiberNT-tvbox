@@ -58,6 +58,7 @@ extern void func_on12_wrap(void);
 extern void func_plane_views(void);
 extern void func_predication(void);
 extern void func_shared_lifetime(void);
+extern void func_shared_mips(void);
 extern void func_so_rules(void);
 extern void func_so_stages(void);
 extern void func_state_objects(void);
@@ -76,6 +77,7 @@ extern void func_keyed_release(void);
 extern void func_video_decode(void);
 extern void func_video_process(void);
 extern void func_vertex_fetch(void);
+extern void func_vertex_attributes(void);
 extern void func_vertex_id(void);
 extern void func_view_formats(void);
 extern void func_view_rules(void);
@@ -161,6 +163,7 @@ const struct test winetest_testlist[] =
     { "plane_views", func_plane_views },
     { "predication", func_predication },
     { "shared_lifetime", func_shared_lifetime },
+    { "shared_mips", func_shared_mips },
     { "so_rules", func_so_rules },
     { "so_stages", func_so_stages },
     { "state_objects", func_state_objects },
@@ -179,6 +182,7 @@ const struct test winetest_testlist[] =
     { "video_decode", func_video_decode },
     { "video_process", func_video_process },
     { "vertex_fetch", func_vertex_fetch },
+    { "vertex_attributes", func_vertex_attributes },
     { "vertex_id", func_vertex_id },
     { "view_formats", func_view_formats },
     { "view_rules", func_view_rules },
