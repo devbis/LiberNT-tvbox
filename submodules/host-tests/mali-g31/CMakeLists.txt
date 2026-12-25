@@ -13,3 +13,10 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/mali_reset.h
 host_c_test(NAME mali-g31.timeout_reset SOURCE t_timeout_reset.c COMPONENT softgpu
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/mali_ring.h ${CMAKE_CURRENT_BINARY_DIR}/mali_reset.h
     INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/mali-g31)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/mali_perf_dump.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/mali-g31/platform_mali.c
+    BLOCKS "#define MALI_PERF_WAIT_100NS" "#define MALI_PERF_POLL_100NS"
+    FUNCTIONS MaliPerfDump MaliAnyRunning MaliFinishEntry MaliProcessCore)
+host_c_test(NAME mali-g31.perf_dump SOURCE t_perf_dump.c COMPONENT softgpu
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/mali_ring.h ${CMAKE_CURRENT_BINARY_DIR}/mali_perf_dump.h
+    INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/mali-g31)

@@ -128,6 +128,11 @@ VOID
 MaliHwPollRaw(
     _Inout_ PMALI_HW Hw);
 
+/* Returns whether an event is pending: dxgkrnl connects only the job interrupt line. */
+BOOLEAN
+MaliHwPollGpu(
+    _Inout_ PMALI_HW Hw);
+
 ULONG
 MaliHwTakeJobEvents(
     _Inout_ PMALI_HW Hw);
