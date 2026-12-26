@@ -91,9 +91,9 @@ foreach(Dir ${Build}/sdk/include/psdk ${Root}/sdk/include/psdk ${Root}/sdk/inclu
 endforeach()
 
 # A component's own include directories and definitions, without those every target of the build shares (the SDK,
-# its C library and exception support) and those the host cannot honour (the sanitizer, native SEH)
+# its C library and exception support) and those the host cannot honour (the sanitizer, native SEH, another architecture)
 set(HOSTWDK_SHARED_INCLUDES "/sdk/include(/(crt|ddk|ndk|psdk|xdk|vcruntime|winrt|dxsdk|libernt|libernt/libs|libernt/mc|reactos|reactos/libs|reactos/mc))?/?$|/sdk/lib/pseh/include/?$|/include/c[+][+](/|$)")
-set(HOSTWDK_UNSUPPORTED_DEFINES "^(KERNEL_UBSAN|USE_COMPILER_EXCEPTIONS|_USE_NATIVE_SEH|_SEH_ENABLE_TRACE|__x86_64__|_GLIBCXX_[A-Z_]*|_GCC_SAL_CHECK_RETURN|MINGW_HAS_SECURE_API|_CRT_SUPPRESS_RESTRICT|_NEW_DELETE_OPERATORS_|ZY[A-Z_]*)(=|$)")
+set(HOSTWDK_UNSUPPORTED_DEFINES "^(_?_?(M_)?(ARM|ARM64|arm__|arm64__|aarch64__)_?|KERNEL_UBSAN|USE_COMPILER_EXCEPTIONS|_USE_NATIVE_SEH|_SEH_ENABLE_TRACE|__x86_64__|_GLIBCXX_[A-Z_]*|_GCC_SAL_CHECK_RETURN|MINGW_HAS_SECURE_API|_CRT_SUPPRESS_RESTRICT|_NEW_DELETE_OPERATORS_|ZY[A-Z_]*)(=|$)")
 
 function(hostwdk_flags TARGET)
     set(After "")
@@ -101,6 +101,10 @@ function(hostwdk_flags TARGET)
         list(APPEND After "SHELL:-idirafter ${Dir}")
     endforeach()
     target_include_directories(${TARGET} BEFORE PRIVATE ${HOSTWDK_DIR}/include ${HOSTWDK_MIRROR})
+    if(APPLE)
+        target_include_directories(${TARGET} BEFORE PRIVATE ${HOSTWDK_DIR}/include/darwin)
+        target_compile_options(${TARGET} PRIVATE -Wno-deprecated-declarations)
+    endif()
     target_compile_definitions(${TARGET} PRIVATE __REACTOS__ _M_AMD64 _WIN64 _AMD64_ DBG=1 NTDDI_VERSION=${HOSTWDK_TARGET_NTDDI})
     # -O0: a guarded block returns through sigsetjmp, so every local its handler reads must live in memory
     target_compile_options(${TARGET} PRIVATE
@@ -152,7 +156,14 @@ function(host_c_test)
     endif()
     target_compile_definitions(${Target} PRIVATE ${T_DEFINES})
     target_compile_options(${Target} PRIVATE ${T_OPTIONS})
-    target_link_options(${Target} PRIVATE -no-pie -Wl,--unresolved-symbols=ignore-all)
+    if(APPLE)
+        # A small page zero leaves the address of the shared user data page free
+        target_link_options(${Target} PRIVATE -Wl,-no_pie -Wl,-undefined,dynamic_lookup -Wl,-pagezero_size,0x10000)
+        set_target_properties(${Target} PROPERTIES RULE_LAUNCH_LINK "/bin/sh ${HOSTWDK_DIR}/darwinlink.sh"
+            LINK_DEPENDS ${HOSTWDK_DIR}/darwinlink.sh)
+    else()
+        target_link_options(${Target} PRIVATE -no-pie -Wl,--unresolved-symbols=ignore-all)
+    endif()
     target_link_libraries(${Target} PRIVATE ${T_LIBS})
     add_test(NAME ${T_NAME} COMMAND ${Target})
     if(NOT T_TIMEOUT)

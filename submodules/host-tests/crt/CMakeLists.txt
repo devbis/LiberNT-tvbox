@@ -25,5 +25,6 @@ add_executable(ke_chkstk_arm64 t_chkstk.c ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/ar
 target_compile_options(ke_chkstk_arm64 PRIVATE $<$<COMPILE_LANGUAGE:C>:-Wall -Wextra>)
 target_link_libraries(ke_chkstk_arm64 PRIVATE Threads::Threads)
 add_test(NAME ke.chkstk_arm64 COMMAND ke_chkstk_arm64)
+set_target_properties(crt_chkstk_arm64 ke_chkstk_arm64 PROPERTIES OSX_ARCHITECTURES arm64)
 
 find_program(CRT_OBJDUMP NAMES llvm-objdump objdump)

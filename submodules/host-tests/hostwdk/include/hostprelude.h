@@ -7,6 +7,9 @@
 
 #ifndef _HOSTPRELUDE_H
 #define _HOSTPRELUDE_H
+#ifdef __APPLE__
+#include <hostdarwin.h>
+#endif
 #include <stddef.h>
 #include <stdint.h>
 #include <stdarg.h>

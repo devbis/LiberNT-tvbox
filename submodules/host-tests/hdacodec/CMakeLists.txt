@@ -10,6 +10,10 @@ enable_testing()
 if(NOT DEFINED REACTOS_HOST_SOURCE_ROOT)
     get_filename_component(REACTOS_HOST_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
 endif()
+if(APPLE)
+    # The FreeBSD layer defines names that the macOS headers have as well
+    add_compile_options(-Wno-macro-redefined)
+endif()
 set(HDAUDIO_DIR "${REACTOS_HOST_SOURCE_ROOT}/drivers/wdm/audio/drivers/hdaudio")
 
 set_source_files_properties("${HDAUDIO_DIR}/hdacodec.c" PROPERTIES

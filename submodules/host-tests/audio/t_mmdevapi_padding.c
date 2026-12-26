@@ -5,17 +5,17 @@
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
+#include <unistd.h>
 #include "dll/win32/mmdevapi/ksbackend.c"
 #include <hostcheck.h>
 #include <pthread.h>
-#include <semaphore.h>
 
 static struct reactos_stream stream;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static UINT32 slot_frames, seen;
 static pthread_t reader;
 static __thread BOOL is_reader;
-static sem_t reader_stopped;
+static int reader_stopped[2];
 
 /* The reader reports when it is about to wait for the lock, so the mover never goes on too early */
 void WINAPI EnterCriticalSection(CRITICAL_SECTION *section)
@@ -23,7 +23,7 @@ void WINAPI EnterCriticalSection(CRITICAL_SECTION *section)
     if (!pthread_mutex_trylock(&lock))
         return;
     if (is_reader)
-        sem_post(&reader_stopped);
+        HOST_CHECK(write(reader_stopped[1], "", 1) == 1);
     pthread_mutex_lock(&lock);
 }
 
@@ -42,7 +42,7 @@ static void *read_padding(void *context)
 {
     is_reader = TRUE;
     HOST_CHECK(shared_render_client_padding(&stream, &seen) == S_OK);
-    sem_post(&reader_stopped);
+    HOST_CHECK(write(reader_stopped[1], "", 1) == 1);
     return context;
 }
 
@@ -51,13 +51,13 @@ HRESULT reactos_shared_render_write(struct reactos_shared_render_client *client,
     __atomic_add_fetch(&slot_frames, frames, __ATOMIC_SEQ_CST);
     if (pthread_create(&reader, NULL, read_padding, NULL))
         abort();
-    while (sem_wait(&reader_stopped)) {}
+    HOST_CHECK(read(reader_stopped[0], &(char){0}, 1) == 1);
     return S_OK;
 }
 
 int main(void)
 {
-    sem_init(&reader_stopped, 0, 0);
+    HOST_CHECK(pipe(reader_stopped) == 0);
     stream.format.Format.nSamplesPerSec = stream.device_format.Format.nSamplesPerSec = 48000;
     stream.device_frame_size = 8;
     stream.buffer_frames = 24000;

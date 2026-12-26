@@ -27,7 +27,9 @@
 #undef timeval
 #undef u_long
 
+#ifndef __APPLE__
 unsigned short towupper(unsigned short Character);
+#endif
 
 #include "base/applications/cmdutils/getmac/getmac.c"
 

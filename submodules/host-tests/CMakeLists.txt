@@ -6,8 +6,18 @@
 # SPDX-License-Identifier: GPL-3.0-only
 
 cmake_minimum_required(VERSION 3.16)
+# The tests build the AMD64 side of the sources; Apple silicon runs them through Rosetta
+if(CMAKE_HOST_APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
+    set(CMAKE_OSX_ARCHITECTURES x86_64 CACHE STRING "Architecture of the host tests")
+    # Newer targets warn about the fixed load address
+    set(CMAKE_OSX_DEPLOYMENT_TARGET 10.15 CACHE STRING "Oldest macOS the host tests run on")
+endif()
 project(reactos_host_tests LANGUAGES C)
 include(CTest)
+if(APPLE)
+    # Homebrew keeps its LLVM out of the search path
+    list(APPEND CMAKE_PROGRAM_PATH /opt/homebrew/opt/llvm/bin /usr/local/opt/llvm/bin)
+endif()
 get_filename_component(REACTOS_HOST_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 include(hostwdk/hostwdk.cmake)
 
