@@ -9,6 +9,7 @@
 #include <devpkey.h>
 #include <initguid.h>
 #include <libernt/drivers/cyw43455sdio.h>
+#include <libernt/drivers/sd/sddef.h>
 #include <acpiioct.h>
 
 #define NDEBUG
@@ -267,7 +268,7 @@ CywSdioCloseControl(
 
 static
 NTSTATUS
-CywSdioControlTransfer(
+CywSdioControlTransferOnce(
     _In_ PCYW_ADAPTER Adapter,
     _In_ BOOLEAN Direct,
     _In_ BOOLEAN Write,
@@ -362,6 +363,35 @@ CywSdioControlTransfer(
 
     CywFree(Transfer);
     return Status;
+}
+
+/* The backplane has no FIFO behind function 1, so a read damaged on the bus can simply be repeated. */
+static
+NTSTATUS
+CywSdioControlTransfer(
+    _In_ PCYW_ADAPTER Adapter,
+    _In_ BOOLEAN Direct,
+    _In_ BOOLEAN Write,
+    _In_ BOOLEAN BlockMode,
+    _In_ BOOLEAN Increment,
+    _In_ ULONG Address,
+    _Inout_updates_bytes_(Length) PUCHAR Buffer,
+    _In_ ULONG Length,
+    _In_ ULONG BlockSize)
+{
+    NTSTATUS Status;
+    ULONG Try;
+
+    for (Try = 1; ; Try++)
+    {
+        Status = CywSdioControlTransferOnce(Adapter, Direct, Write, BlockMode, Increment,
+                                            Address, Buffer, Length, BlockSize);
+        if (Write || Try == CYW_SDIO_READ_TRIES ||
+            (Status != STATUS_SD_CMD_CRC_ERROR && Status != STATUS_SD_DATA_CRC_ERROR))
+        {
+            return Status;
+        }
+    }
 }
 
 PVOID

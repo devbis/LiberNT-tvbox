@@ -374,6 +374,13 @@ CywBcdcXfer(
 
     KeWaitForSingleObject(&Adapter->CmdLock, Executive, KernelMode, FALSE, NULL);
 
+    if (Adapter->FirmwareHalted)
+    {
+        KeReleaseMutex(&Adapter->CmdLock, FALSE);
+        CywFree(Msg);
+        return STATUS_DEVICE_NOT_READY;
+    }
+
     Adapter->BcdcRequestId++;
     ReqId = Adapter->BcdcRequestId &
             (BCDC_DCMD_ID_MASK >> BCDC_DCMD_ID_SHIFT);
@@ -442,6 +449,16 @@ CywBcdcXfer(
             RecvLen = BufLen;
             Status = CywSdpcmRecvCtl(Adapter, Msg, &RecvLen);
         }
+    }
+
+    if (NT_SUCCESS(Status))
+    {
+        InterlockedExchange(&Adapter->SilentCommands, 0);
+        InterlockedExchange(&Adapter->ReloadTries, 0);
+    }
+    else
+    {
+        InterlockedIncrement(&Adapter->SilentCommands);
     }
 
     if (NT_SUCCESS(Status) && RecvLen < sizeof(CYW_BCDC_DCMD))
@@ -1526,7 +1543,7 @@ Exit:
     return Status;
 }
 
-static VOID
+VOID
 CywClearLinkStateLocked(
     _Inout_ PCYW_ADAPTER Adapter)
 {
@@ -2254,10 +2271,11 @@ CywRxFail(
         if (Hi == 0 && Lo == 0)
             break;
     }
+    /* Repeating the whole recovery cannot empty a stuck counter; only the next frame shows whether the chip still works. */
     if (Retries == 0)
     {
         Adapter->RxFlushStuckCount++;
-        return STATUS_IO_TIMEOUT;
+        DPRINT1("CYW: receive flush stuck at 0x%02x%02x, resuming\n", Hi, Lo);
     }
 
     if (SendNak)

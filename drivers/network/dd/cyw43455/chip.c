@@ -1614,6 +1614,75 @@ CywChipBringUp(
     return CywChipConfigureFirmware(Adapter);
 }
 
+BOOLEAN
+CywSdioChipSilent(
+    _In_ PCYW_ADAPTER Adapter)
+{
+    if (InterlockedCompareExchange(&Adapter->ReloadTries, 0, 0) >= CYW_RELOAD_TRIES)
+    {
+        return FALSE;
+    }
+    return Adapter->FirmwareHalted ||
+           InterlockedCompareExchange(&Adapter->SilentCommands, 0, 0) >= CYW_SILENT_COMMANDS;
+}
+
+NTSTATUS
+CywSdioRecover(
+    _In_ PCYW_ADAPTER Adapter)
+{
+    LONG Try = InterlockedIncrement(&Adapter->ReloadTries);
+    NTSTATUS Status;
+    UCHAR Enable;
+    BOOLEAN WasUp;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    DPRINT1("CYW: the chip stopped answering, reloading the firmware (try %ld)\n", Try);
+
+    /* Keeps every other command out until the new firmware runs; the reload's own commands take it again */
+    KeWaitForSingleObject(&Adapter->CmdLock, Executive, KernelMode, FALSE, NULL);
+
+    CywStopBusThread(Adapter);
+    CywAbortPendingOids(Adapter, NDIS_STATUS_RESET_IN_PROGRESS);
+    NdisAcquireSpinLock(&Adapter->Lock);
+    WasUp = Adapter->LinkUp;
+    CywClearLinkStateLocked(Adapter);
+    NdisReleaseSpinLock(&Adapter->Lock);
+    if (WasUp)
+    {
+        CywIndicateDisassociation(Adapter);
+        CywIndicateLinkState(Adapter, FALSE, 0);
+    }
+
+    KeWaitForSingleObject(&Adapter->F2Lock, Executive, KernelMode, FALSE, NULL);
+    Adapter->TxSeq = 0;
+    Adapter->TxMax = 0;
+    Adapter->TxFlow = 0;
+    Adapter->RxSeqValid = FALSE;
+    Adapter->GlomCount = 0;
+    Adapter->CurrentBackplaneWindow = MAXULONG;
+    KeReleaseMutex(&Adapter->F2Lock, FALSE);
+    Adapter->FirmwareHalted = FALSE;
+    InterlockedExchange(&Adapter->SilentCommands, 0);
+
+    Status = CywSdioWriteByte(Adapter, CYW_SDIO_FUNC_BUS, SDIO_CCCR_INTEN, 0);
+    if (NT_SUCCESS(Status))
+        Status = CywSdioReadByte(Adapter, CYW_SDIO_FUNC_BUS, SDIO_CCCR_IOEx, &Enable);
+    if (NT_SUCCESS(Status))
+        Status = CywSdioWriteByte(Adapter, CYW_SDIO_FUNC_BUS, SDIO_CCCR_IOEx, Enable & ~SDIO_FUNC_ENABLE_2);
+    if (NT_SUCCESS(Status))
+        Status = CywChipBringUp(Adapter);
+    if (NT_SUCCESS(Status) && InterlockedCompareExchange(&Adapter->Halting, 0, 0) != 0)
+        Status = STATUS_DELETE_PENDING;
+    if (NT_SUCCESS(Status))
+        Status = CywStartBusThread(Adapter);
+    if (!NT_SUCCESS(Status))
+        Adapter->FirmwareHalted = TRUE;
+
+    KeReleaseMutex(&Adapter->CmdLock, FALSE);
+    DPRINT1("CYW: firmware reload finished (0x%08lx)\n", Status);
+    return Status;
+}
+
 static
 BOOLEAN
 CywCapabilityPresent(

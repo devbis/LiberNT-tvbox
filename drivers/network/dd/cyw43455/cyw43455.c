@@ -624,11 +624,7 @@ CywMiniportCheckForHangEx(
     {
         return FALSE;
     }
-    if (Adapter->BusType != CywBusPcie)
-    {
-        return FALSE;
-    }
-    return CywPcieFirmwareFailed(Adapter);
+    return (Adapter->BusType == CywBusPcie) ? CywPcieFirmwareFailed(Adapter) : CywSdioChipSilent(Adapter);
 }
 
 NDIS_STATUS
@@ -641,7 +637,7 @@ CywMiniportResetEx(
     NTSTATUS Status;
 
     *AddressingReset = TRUE;
-    if (Adapter == NULL || Adapter->BusType != CywBusPcie)
+    if (Adapter == NULL)
     {
         return NDIS_STATUS_NOT_SUPPORTED;
     }
@@ -650,7 +646,7 @@ CywMiniportResetEx(
         return NDIS_STATUS_NOT_ACCEPTED;
     }
 
-    Status = CywPcieRecover(Adapter);
+    Status = (Adapter->BusType == CywBusPcie) ? CywPcieRecover(Adapter) : CywSdioRecover(Adapter);
     if (Status == STATUS_DEVICE_BUSY)
     {
         return NDIS_STATUS_SUCCESS;
