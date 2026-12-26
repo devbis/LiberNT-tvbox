@@ -68,6 +68,7 @@ typedef struct _MSM1_CONTEXT
     SIZE_T BufferSize;
     BOOLEAN PrimaryVisible;
     BOOLEAN DisplayPowerOn;
+    ULONG HdmiPhyControl;
     BOOLEAN SavedStateValid;
     BOOLEAN OwnsOutput;
     /* the encoder's line counter, once it has been seen to run at the frame rate */
@@ -380,6 +381,8 @@ Msm1ReleaseContext(
     KIRQL OldIrql;
 
     Msm1StopHpdWatcher(Context);
+    if (Context->HdmiPhyControl != 0)
+        (VOID)Msm1HdmiSetSignal(&Context->Tree, &Context->HdmiPhyControl, TRUE);
     if (Restore && Context->Vpu != NULL && Context->Canvas != NULL)
     {
         KeAcquireSpinLock(&Context->Lock, &OldIrql);
@@ -428,6 +431,8 @@ Msm1SetMode(
         DbgPrintEx(101, 0, "MESONSM1VPU: HDMI re-time failed 0x%08lx\n", Status);
         return Status;
     }
+    if (!Context->DisplayPowerOn)
+        (VOID)Msm1HdmiSetSignal(&Context->Tree, &Context->HdmiPhyControl, FALSE);
     KeAcquireSpinLock(&Context->Lock, &OldIrql);
     Context->Width = Mode->Width;
     Context->Height = Mode->Height;
@@ -920,5 +925,10 @@ SoftGpuPlatformSetDisplayPower(
     Context->DisplayPowerOn = On;
     Status = Msm1ApplyPrimaryLocked(Context);
     KeReleaseSpinLock(&Context->Lock, OldIrql);
+    if (NT_SUCCESS(Status))
+    {
+        Status = Msm1HdmiSetSignal(&Context->Tree, &Context->HdmiPhyControl, On);
+        DbgPrintEx(101, 0, "MESONSM1VPU: HDMI signal %s 0x%08lx\n", On ? "on" : "off", Status);
+    }
     return Status;
 }

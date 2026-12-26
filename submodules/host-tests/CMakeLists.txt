@@ -171,6 +171,7 @@ option(HOST_TEST_TASKMGR_USERS "Build native Task Manager session action tests" 
 option(HOST_TEST_MESONIR "Build native Amlogic infrared receiver tests" ON)
 option(HOST_TEST_MESONDDRTHERMAL "Build native Amlogic memory temperature sensor tests" ON)
 option(HOST_TEST_MALI_G31 "Build native Mali-G31 driver tests" ON)
+option(HOST_TEST_MESONSM1VPU "Build native Amlogic display driver tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_EVENTLOG)
     add_subdirectory(eventlog)
@@ -757,4 +758,8 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_MALI_G31)
     add_subdirectory(mali-g31)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_MESONSM1VPU)
+    add_subdirectory(mesonsm1vpu)
 endif()

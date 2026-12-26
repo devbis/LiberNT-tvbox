@@ -43,6 +43,13 @@ Msm1HdmiReadEdid(
     _Out_writes_bytes_(MSM1_EDID_MAX_SIZE) PUCHAR Edid,
     _Out_ PULONG Length);
 
+/* PhyControl keeps the transmitter setting of the running output while the signal is off, and is 0 while it is on. */
+NTSTATUS
+Msm1HdmiSetSignal(
+    _In_ PFDT_DRIVER_TREE VpuTree,
+    _Inout_ PULONG PhyControl,
+    _In_ BOOLEAN On);
+
 BOOLEAN
 Msm1HdmiSinkPresent(_In_ PFDT_DRIVER_TREE VpuTree);
 

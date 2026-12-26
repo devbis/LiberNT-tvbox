@@ -969,6 +969,29 @@ HdmiPhyReset(_In_ PHDMI_ENV Env)
 }
 
 static VOID
+HdmiPhySwitch(_In_ PHDMI_ENV Env, _Inout_ PULONG PhyControl, _In_ BOOLEAN On)
+{
+    ULONG Pass;
+
+    if (!On)
+    {
+        ULONG Live = HhiRead(Env, HHI_HDMI_PHY_CNTL0);
+
+        if (Live != 0)
+            *PhyControl = Live;
+        HhiWrite(Env, HHI_HDMI_PHY_CNTL0, 0);
+        return;
+    }
+    if (*PhyControl == 0)
+        return;
+    HhiWrite(Env, HHI_HDMI_PHY_CNTL0, *PhyControl);
+    *PhyControl = 0;
+    HdmiDelayMs(2);
+    for (Pass = 0; Pass < 3; ++Pass)
+        HdmiPhyReset(Env);
+}
+
+static VOID
 HdmiPhyStart(_In_ PHDMI_ENV Env)
 {
     ULONG WrClk = VpuRead(Env, VPU_HDMI_SETTING);
@@ -1222,6 +1245,29 @@ Msm1HdmiEdidAllowsMode(
     if (Width == 1280 && Height == 720)
         return Info.Supports720p60;
     return FALSE;
+}
+
+/* The encoder keeps running, so the desktop and its vertical blank carry on while the sink sees no signal. */
+NTSTATUS
+Msm1HdmiSetSignal(
+    _In_ PFDT_DRIVER_TREE VpuTree,
+    _Inout_ PULONG PhyControl,
+    _In_ BOOLEAN On)
+{
+    HDMI_ENV Env;
+    ULONG64 Found = 0;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    RtlZeroMemory(&Env, sizeof(Env));
+    Env.VpuTree = VpuTree;
+    Env.Hhi = FdtDriverMapReg(VpuTree, VpuTree->Node, 1, &Found, &Env.HhiSize);
+    if (Env.Hhi != NULL && Env.HhiSize >= HHI_MIN_SIZE)
+        HdmiPhySwitch(&Env, PhyControl, On);
+    else
+        Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+    HdmiReleaseEnv(&Env);
+    return Status;
 }
 
 /* The sink's hot-plug line.  Maps the transmitter for the read alone, so it can be polled from a thread. */
