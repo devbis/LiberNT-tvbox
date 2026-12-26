@@ -6,6 +6,7 @@
 cmake_minimum_required(VERSION 3.16)
 project(install_template NONE)
 set(REACTOS_BINARY_DIR "${CMAKE_BINARY_DIR}")
+set(BOOTLOADER_SERIAL_BAUDRATE 115200)
 function(add_cd_file)
 endfunction()
 foreach(Target bootmgfw winload native-wimage)

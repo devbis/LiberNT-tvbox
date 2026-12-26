@@ -1740,7 +1740,35 @@ PIRP HostAllocateIrp(CCHAR StackSize)
 WEAK VOID IoSetStartIoAttributes(PDEVICE_OBJECT DeviceObject, BOOLEAN DeferredStartIo, BOOLEAN NonCancelable) { (void)DeviceObject; (void)DeferredStartIo; (void)NonCancelable; }
 
 /* The Microsoft C library names the host C library lacks */
-int _vsnprintf(char *Buffer, size_t Count, const char *Format, va_list Arguments) { int n = vsnprintf(Buffer, Count, Format, Arguments); return n < 0 || (size_t)n >= Count ? -1 : n; }
+/* A Windows long is an int here, so %lu becomes %u for the host C library, and %I64u becomes %llu */
+int _vsnprintf(char *Buffer, size_t Count, const char *Format, va_list Arguments)
+{
+    char Host[strlen(Format) + 1], *Out = Host;
+    int n;
+
+    while (*Format)
+    {
+        if ((*Out++ = *Format++) != '%')
+            continue;
+        while (*Format && strchr("-+ #0123456789.*", *Format))
+            *Out++ = *Format++;
+        if (Format[0] == 'l' && Format[1] && strchr("diuxXo", Format[1]))
+        {
+            Format++;
+        }
+        else if (!strncmp(Format, "I64", 3))
+        {
+            *Out++ = 'l';
+            *Out++ = 'l';
+            Format += 3;
+        }
+        if (*Format)
+            *Out++ = *Format++;
+    }
+    *Out = 0;
+    n = vsnprintf(Buffer, Count, Host, Arguments);
+    return n < 0 || (size_t)n >= Count ? -1 : n;
+}
 int _snprintf(char *Buffer, size_t Count, const char *Format, ...) { va_list ap; int n; va_start(ap, Format); n = _vsnprintf(Buffer, Count, Format, ap); va_end(ap); return n; }
 int _stricmp(const char *a, const char *b) { return strcasecmp(a, b); }
 int _strnicmp(const char *a, const char *b, size_t n) { return strncasecmp(a, b, n); }
