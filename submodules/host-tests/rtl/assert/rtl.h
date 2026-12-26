@@ -10,7 +10,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-typedef uint32_t ULONG;
+typedef unsigned long ULONG;
 typedef int32_t NTSTATUS;
 typedef unsigned char BOOLEAN;
 typedef char CHAR, *PCHAR, *PSTR, *PCH;

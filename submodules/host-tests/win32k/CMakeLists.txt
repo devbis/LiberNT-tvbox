@@ -33,7 +33,7 @@ host_c_test(NAME win32k.dde_post_data SOURCE t_dde_post_data.c COMPONENT win32k
 host_c_test(NAME win32k.text_break SOURCE t_text_break.c COMPONENT win32k
     OPTIONS -Wno-incompatible-pointer-types)
 host_c_test(NAME win32k.system_menu_bar SOURCE t_system_menu_bar.c COMPONENT win32k)
-host_c_test(NAME win32k.desktop_assistance_key SOURCE t_desktop_assistance_key.c COMPONENT win32k)
+host_c_test(NAME win32k.desktop_assistance_key SOURCE t_desktop_assistance_key.c COMPONENT win32k DEFINES REMOTE_ASSISTANCE)
 host_c_test(NAME win32k.desktop_text SOURCE t_desktop_text.c COMPONENT win32k)
 host_c_test(NAME win32k.desktop_paint_area SOURCE t_desktop_paint_area.c COMPONENT win32k)
 host_c_test(NAME win32k.win_space_hotkey SOURCE t_win_space_hotkey.c COMPONENT win32k)
