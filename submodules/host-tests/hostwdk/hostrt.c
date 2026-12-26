@@ -14,6 +14,9 @@
 #include <pseh/pseh2.h>
 #include <wchar.h>
 #include <strings.h>
+#ifndef MAP_FIXED_NOREPLACE
+#define MAP_FIXED_NOREPLACE 0
+#endif
 
 #ifndef MAXSIZE_T
 #define MAXSIZE_T ((SIZE_T)~((SIZE_T)0))
