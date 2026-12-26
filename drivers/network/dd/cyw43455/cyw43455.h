@@ -145,6 +145,9 @@
 #define HMB_DATA_NAKHANDLED              0x00000001
 #define HMB_DATA_FWHALT                  0x00000010
 #define CYW_RXFLUSH_RETRIES             0xFFFF
+#define CYW_SDIO_READ_TRIES             3
+#define CYW_SILENT_COMMANDS             3
+#define CYW_RELOAD_TRIES                5
 #define SDPCM_HDRLEN_BASE               12
 #define CYW_RX_TIMER_RES                10000
 
@@ -886,6 +889,8 @@ typedef struct _CYW_ADAPTER
     BOOLEAN RxRecoveryNak;
     BOOLEAN HostMailboxPending;
     BOOLEAN FirmwareHalted;
+    volatile LONG SilentCommands;
+    volatile LONG ReloadTries;
     ULONG RxBadHdrCount;
     ULONG RxBadSeqCount;
     ULONG RxSeqLostFrames;
@@ -1032,6 +1037,9 @@ NTSTATUS CywRamWrite(_In_ PCYW_ADAPTER Adapter, _In_ ULONG Address, _In_ PUCHAR 
 NTSTATUS CywChipRecognize(_In_ PCYW_ADAPTER Adapter);
 NTSTATUS CywChipDownloadFirmware(_In_ PCYW_ADAPTER Adapter);
 NTSTATUS CywChipBringUp(_In_ PCYW_ADAPTER Adapter);
+NTSTATUS CywSdioRecover(_In_ PCYW_ADAPTER Adapter);
+BOOLEAN CywSdioChipSilent(_In_ PCYW_ADAPTER Adapter);
+VOID CywClearLinkStateLocked(_Inout_ PCYW_ADAPTER Adapter);
 NTSTATUS CywChipConfigureFirmware(_In_ PCYW_ADAPTER Adapter);
 NTSTATUS CywReadFile(_In_ PCWSTR Path, _Outptr_ PUCHAR *Buffer, _Out_ PULONG Size);
 NTSTATUS CywStripNvram(_In_reads_bytes_(RawSize) const UCHAR *Raw, _In_ ULONG RawSize, _In_opt_z_ PCSTR Extra, _In_ BOOLEAN OmitMacAddress, _Outptr_ PUCHAR *Nvram, _Out_ PULONG Size);
