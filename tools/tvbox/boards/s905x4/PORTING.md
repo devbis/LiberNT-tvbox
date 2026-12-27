@@ -25,7 +25,7 @@ interrupts. After changing the source, compile it and commit both files:
 
     dtc -I dts -O dtb -o vontar-x4.dtb vontar-x4.dts
 
-The tree enables only what has an SC2 driver, today the USB host. SDIO, SD card, eMMC, Ethernet, GPU,
+The tree enables the USB host and the SDIO slot of the Wi-Fi radio. SD card, eMMC, Ethernet, GPU,
 infrared and RNG are described but `disabled`, so LiberNT does not touch the eMMC. The clock numbers
 are those of the vendor tree.
 
@@ -58,6 +58,20 @@ every register write. Two changes in `sc2usb.c` went in together and fixed it; w
 - `Sc2UsbResetCore` resets the DWC3 core together with its PHYs before the xHCI driver starts. U-Boot does the same.
 
 A stick in the USB 3.0 socket therefore runs at USB2 speed.
+
+### Wi-Fi
+
+Not run on the box yet. `drivers/bus/sd/meson.c` knows the SC2 pins, clocks and the 32 kHz clock of the radio
+(PWM_E on GPIOX_16), and host test `sdbus.meson_platform` checks every register it writes. It refuses the eMMC clock.
+
+The input clock register of SD and SDIO is `0xfe00016c`: the vendor clock driver and mainline Linux for the S4 use it.
+The vendor device tree names `0xfe000164`, which the vendor `sc2.h` calls the Ethernet clock, and so does our U-Boot
+clock driver. Not read back on the box.
+
+The radio is the BCM4339 of the X3 with another power calibration. `cyw43455` loads
+`brcmfmac4339-sdio.vontar-x4.txt` when the device tree says `vontar,x4`. The file is `blobs/nvram_4339.txt`, copied
+from `/vendor/etc/wifi/6335/nvram_ap6335.txt` of the box, without its fixed MAC address and with `ccode=XS`,
+`regrev=0` as Android's `config.txt` sets them. The firmware is the one of the X3.
 
 ### Screen
 
@@ -127,7 +141,7 @@ Facts read from the tree and the running Android system:
   and 0x0a000000 only when they are empty; neither is verified.
 - Every SoC peripheral driver (SD/eMMC, USB glue and PHY, Ethernet glue, VPU/HDMI,
   CPU frequency) needs SC2 clock, reset and pinctrl support before it can run.
-  Only USB has it.
+  USB has it and works, SDIO has it and has not run yet.
 
 ## boot.scr format note
 

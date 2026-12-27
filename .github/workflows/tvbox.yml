@@ -150,7 +150,7 @@ jobs:
         . "$HOME/.local/opt/rosbe/rosbe-env.sh"
         ninja -C ${{steps.configure.outputs.outdir}} tvbox-system
 
-    - name: Verify X3 radio files in the shared NTFS partition
+    - name: Verify the Vontar radio files in the shared NTFS partition
       shell: bash
       run: |
         image="${{steps.configure.outputs.outdir}}/tvbox-system/system.ntfs"
@@ -161,6 +161,7 @@ jobs:
         }
         verify_radio_file drivers/network/dd/cyw43455/fw/brcmfmac4339-sdio.bin brcmfmac4339-sdio.bin
         verify_radio_file "$x3/nvram_4339.txt" brcmfmac4339-sdio.txt
+        verify_radio_file tools/tvbox/boards/s905x4/blobs/nvram_4339.txt brcmfmac4339-sdio.vontar-x4.txt
         verify_radio_file drivers/bluetooth/brcmbtuart/fw/BCM4335C0.hcd BCM4335C0.hcd
         verify_radio_file drivers/network/dd/cyw43455/fw/LICENCE.broadcom_bcm43xx LICENCE.broadcom_bcm43xx
 
@@ -476,7 +477,7 @@ jobs:
           echo "- Vontar X3 (S905X3, experimental): write to a USB drive. Insert it into the USB 3 port and hold reset in the AV jack while powering on." >> release-notes.md
         fi
         if [[ "${{ needs.usb-image-x4.result }}" == success ]]; then
-          echo "- Vontar X4 (S905X4, early test build): write to a USB drive, insert it into the box and run 'adb reboot update' from Android. The desktop works with a USB keyboard and mouse; Wi-Fi, Ethernet, the card slot, the eMMC and graphics acceleration do not work yet." >> release-notes.md
+          echo "- Vontar X4 (S905X4, early test build): write to a USB drive, insert it into the box and run 'adb reboot update' from Android. The desktop works with a USB keyboard and mouse; Wi-Fi is included but has not been tried on the box. Ethernet, the card slot, the eMMC and graphics acceleration do not work yet." >> release-notes.md
         fi
         if [[ "${{ needs.flash-tools.result }}" == success ]]; then
           echo "- Vontar X3, optional: LiberNT-Vontar-X3-eMMC-tools-*.tar.xz installs our U-Boot into the box's eMMC (Android by default, USB drive by the AV button). It replaces the box's own bootloader: back up first and read FLASHING.md in the archive." >> release-notes.md

@@ -205,6 +205,7 @@
 #define CYW_FW_43455_NVRAM              CYW_FW_DIR L"brcmfmac43455-sdio.txt"
 #define CYW_FW_4339_BIN                 CYW_FW_DIR L"brcmfmac4339-sdio.bin"
 #define CYW_FW_4339_NVRAM               CYW_FW_DIR L"brcmfmac4339-sdio.txt"
+#define CYW_FW_4339_X4_NVRAM            CYW_FW_DIR L"brcmfmac4339-sdio.vontar-x4.txt"
 #define CYW_FW_4334_BIN                 CYW_FW_DIR L"brcmfmac4334-sdio.bin"
 #define CYW_FW_4334_NVRAM               CYW_FW_DIR L"brcmfmac4334-sdio.txt"
 
