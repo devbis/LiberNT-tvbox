@@ -62,6 +62,11 @@ if(BRCM4339_NVRAM)
                 NO_CAB
                 NAME_ON_CD brcmfmac4339-sdio.txt
                 FOR all)
+    add_cd_file(FILE ${REACTOS_SOURCE_DIR}/tools/tvbox/boards/s905x4/blobs/nvram_4339.txt
+                DESTINATION reactos/system32/drivers/brcm
+                NO_CAB
+                NAME_ON_CD brcmfmac4339-sdio.vontar-x4.txt
+                FOR all)
 endif()
 if(BRCM4334_NVRAM)
     add_cd_file(FILE "${BRCM4334_NVRAM}"

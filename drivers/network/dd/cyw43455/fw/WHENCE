@@ -12,7 +12,9 @@ File: brcmfmac4339-sdio.bin
   Vontar X3 Android image (/vendor/etc/wifi/6335). See LICENCE.broadcom_bcm43xx
   in this directory. The board calibration is the Android nvram_ap6335.txt, in
   tools/tvbox/boards/s905x3/blobs/nvram_4339.txt (its fixed MAC address removed,
-  ccode XS as Android's config.txt sets it).
+  ccode XS as Android's config.txt sets it). The Vontar X4 uses the same firmware
+  with its own nvram_ap6335.txt, changed the same way, in
+  tools/tvbox/boards/s905x4/blobs/nvram_4339.txt.
 
 File: brcmfmac43430-sdio.bin
 File: brcmfmac43430-sdio.clm_blob

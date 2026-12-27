@@ -7,9 +7,25 @@
 
 #include "cyw43455.h"
 #include "pcie.h"
+#include <libernt/drivers/fdtdrv.h>
 
 #define NDEBUG
 #include <debug.h>
+
+/* Boards with the same radio differ in its power calibration */
+static
+PCWSTR
+CywBcm4339NvramPath(VOID)
+{
+    FDT_DRIVER_TREE Tree;
+
+    if (!NT_SUCCESS(FdtDriverOpenByCompatible("vontar,x4", &Tree)))
+    {
+        return CYW_FW_4339_NVRAM;
+    }
+    FdtDriverClose(&Tree);
+    return CYW_FW_4339_X4_NVRAM;
+}
 
 NTSTATUS
 CywReadFile(
@@ -227,7 +243,7 @@ CywChipRecognize(
             Adapter->RamBase = CYW4339_RAMBASE;
             Adapter->FirmwarePath = CYW_FW_4339_BIN;
             Adapter->ClmPath = NULL;
-            Adapter->NvramPath = CYW_FW_4339_NVRAM;
+            Adapter->NvramPath = CywBcm4339NvramPath();
             Adapter->F2Watermark = CY_4339_F2_WATERMARK;
             Adapter->UseExtendedWatermark = TRUE;
             break;
