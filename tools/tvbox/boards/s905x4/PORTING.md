@@ -61,12 +61,16 @@ A stick in the USB 3.0 socket therefore runs at USB2 speed.
 
 ### Wi-Fi
 
-Not run on the box yet. `drivers/bus/sd/meson.c` knows the SC2 pins, clocks and the 32 kHz clock of the radio
+Works since 2026-12-27: the radio starts, joins a WPA2 network and gets an address by DHCP. Speed and long runs are
+not tested. `drivers/bus/sd/meson.c` knows the SC2 pins, clocks and the 32 kHz clock of the radio
 (PWM_E on GPIOX_16), and host test `sdbus.meson_platform` checks every register it writes. It refuses the eMMC clock.
 
 The input clock register of SD and SDIO is `0xfe00016c`: the vendor clock driver and mainline Linux for the S4 use it.
 The vendor device tree names `0xfe000164`, which the vendor `sc2.h` calls the Ethernet clock, and so does our U-Boot
-clock driver. Not read back on the box.
+clock driver. On the box `0xfe00016c` reads `0x00800080` (both gates on) and `0xfe000164` reads zero.
+
+The SDIO controller answers only at its first register (`SD_EMMC_CLOCK`) until a divider is written there. Any other
+access hangs the CPU, and the system stops with `0x101` ten seconds later. Linux and U-Boot write that register first.
 
 The radio is the BCM4339 of the X3 with another power calibration. `cyw43455` loads
 `brcmfmac4339-sdio.vontar-x4.txt` when the device tree says `vontar,x4`. The file is `blobs/nvram_4339.txt`, copied
@@ -141,7 +145,7 @@ Facts read from the tree and the running Android system:
   and 0x0a000000 only when they are empty; neither is verified.
 - Every SoC peripheral driver (SD/eMMC, USB glue and PHY, Ethernet glue, VPU/HDMI,
   CPU frequency) needs SC2 clock, reset and pinctrl support before it can run.
-  USB has it and works, SDIO has it and has not run yet.
+  USB and SDIO have it and work.
 
 ## boot.scr format note
 

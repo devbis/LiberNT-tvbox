@@ -66,8 +66,27 @@ static ULONG64 PhysicalOf(PULONG Register)
     return 0;
 }
 
-static ULONG HostRead(PULONG Register) { return At(PhysicalOf(Register))->After; }
-static VOID HostWrite(PULONG Register, ULONG Value) { At(PhysicalOf(Register))->After = Value; }
+static ULONG64 Controller;
+
+static VOID CheckControllerClock(ULONG64 Physical)
+{
+    if (Controller == 0 || Physical <= Controller || Physical >= Controller + 0x1000)
+        return;
+    HOST_CHECK_MSG((At(Controller)->After & MESON_CLOCK_DIV_MASK) != 0,
+                   "register 0x%llx is used before the controller clock runs", (unsigned long long)Physical);
+}
+
+static ULONG HostRead(PULONG Register)
+{
+    CheckControllerClock(PhysicalOf(Register));
+    return At(PhysicalOf(Register))->After;
+}
+
+static VOID HostWrite(PULONG Register, ULONG Value)
+{
+    CheckControllerClock(PhysicalOf(Register));
+    At(PhysicalOf(Register))->After = Value;
+}
 
 static PVOID HostMap(PHYSICAL_ADDRESS Physical, SIZE_T Size)
 {
@@ -183,6 +202,32 @@ static VOID TestRadio(const HOST_BOARD *Which, ULONG Before)
     Release(&Extension);
 }
 
+static VOID TestControllerClockComesFirst(const HOST_BOARD *Which, ULONG64 Base)
+{
+    static SDBUS_MESON_EXTENSION Extension;
+    static FDO_EXTENSION Fdo;
+    FDT_DRIVER_TREE Device;
+    PHYSICAL_ADDRESS Physical;
+
+    Board = Which;
+    Fill = 0;
+    Open(Which->File, Which->Host, &Device);
+    HOST_CHECK(Map(&Device, &Extension) == STATUS_SUCCESS);
+    RtlZeroMemory(&Fdo, sizeof(Fdo));
+    Physical.QuadPart = Base;
+    Fdo.HardwareExtension = &Extension;
+    Fdo.RegisterLength = 0x800;
+    Fdo.RegisterBase = HostMap(Physical, Fdo.RegisterLength);
+    Extension.BounceBuffer = &Extension;
+    Controller = Base;
+    HOST_CHECK(MesonMmcInitializeController(&Fdo) == STATUS_SUCCESS);
+    HOST_CHECK(Delays == 2);
+    HOST_CHECK(Fdo.CurrentClockKhz != 0 && Fdo.CurrentClockKhz <= SD_INIT_CLOCK_KHZ);
+    Controller = 0;
+    HostUnmap(Fdo.RegisterBase, Fdo.RegisterLength);
+    Release(&Extension);
+}
+
 static VOID UseClocks(PFDT_DRIVER_TREE Device, UCHAR HighCore, UCHAR LowCore, UCHAR Input)
 {
     ULONG Length;
@@ -254,6 +299,8 @@ int main(void)
     TestRadio(&X3, 0);
     TestRadio(&X4, 0xFFFFFFFF);
     TestRadio(&X4, 0);
+    TestControllerClockComesFirst(&X3, 0xFFE03000);
+    TestControllerClockComesFirst(&X4, 0xFE088000);
     TestCardSlotClocks();
     TestEmmcIsRefused();
     return HOST_CHECK_DONE();
