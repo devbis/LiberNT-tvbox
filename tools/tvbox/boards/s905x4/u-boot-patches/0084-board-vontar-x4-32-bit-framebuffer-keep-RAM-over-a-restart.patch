@@ -1,0 +1,272 @@
+Subject: [PATCH] board: vontar-x4: 32-bit framebuffer, keep RAM contents over a
+ restart
+
+The EFI GOP described a 16-bit framebuffer, but the LiberNT loader and kernel
+draw 32-bit pixels only, so the picture was twice as large, skipped every other
+row and ran off the screen. The chain script now makes the vendor OSD use 32
+bits per pixel, and the device tree and the bring-up text follow.
+
+Set the "keep the key" bit of the DRAM scrambler, as the vendor kernel does, so
+the log LiberNT leaves in the ramoops area can be read after a restart.
+---
+diff --git a/arch/arm/dts/meson-sc2-vontar-x4.dts b/arch/arm/dts/meson-sc2-vontar-x4.dts
+index b72e2b5d7..1d917c69f 100644
+--- a/arch/arm/dts/meson-sc2-vontar-x4.dts
++++ b/arch/arm/dts/meson-sc2-vontar-x4.dts
+@@ -36,12 +36,14 @@
+ 			reg = <0x0 0xdf800000 0x0 0x7e9000>;
+ 			width = <1920>;
+ 			height = <1080>;
+-			stride = <3840>;
+-			format = "r5g6b5";
++			stride = <7680>;
++			format = "x8r8g8b8";
+ 			rot = <0>;
+ 			/*
+-			 * Row pitch is 3840 B (1920 px): confirmed with the vendor OSD
+-			 * free-scale switched off ("osd close; osd open; osd enable").
++			 * The chain script puts the vendor OSD into 32-bit mode, because the
++			 * boot manager and the kernel only draw 32-bit pixels.
++			 * One row is 1920 px only with the free-scale of the vendor OSD
++			 * switched off ("osd close; osd open; osd enable").
+ 			 */
+ 		};
+ 	};
+diff --git a/arch/arm/mach-meson/board-sc2.c b/arch/arm/mach-meson/board-sc2.c
+index ffb066b2d..b6081f9bd 100644
+--- a/arch/arm/mach-meson/board-sc2.c
++++ b/arch/arm/mach-meson/board-sc2.c
+@@ -63,17 +63,19 @@ struct mm_region *mem_map = sc2_mem_map;
+ DECLARE_GLOBAL_DATA_PTR;
+ 
+ #define TR_FB		0xdf800000UL
+-#define TR_STRIDE	3840	/* 1920 px; free-scale is off in the chain script */
++#define TR_STRIDE	7680	/* 1920 px, 32 bits each; free-scale is off in the chain script */
+ 
+-/* byte-wise RGB565 store: the row start may be odd and the MMU is off */
+-static inline void tr_put(volatile unsigned char *p, unsigned short v)
++/* Store an RGB565 colour as one XRGB8888 pixel, byte by byte because the MMU may be off */
++void sc2_put_pixel(volatile unsigned char *p, unsigned short v)
+ {
+-	p[0] = v & 0xff;
+-	p[1] = v >> 8;
++	p[0] = (v & 0x1f) << 3;
++	p[1] = ((v >> 5) & 0x3f) << 2;
++	p[2] = (v >> 11) << 3;
++	p[3] = 0;
+ }
+ 
+ /*
+- * Draw text straight into the vendor OSD1 framebuffer (RGB565, stride 3840)
++ * Draw text straight into the vendor OSD1 framebuffer (XRGB8888, stride 7680)
+  * with the built-in 8x16 font, magnified by @scale. Used for bring-up on boards
+  * without a UART.
+  */
+@@ -87,7 +89,7 @@ void sc2_text(unsigned int x, unsigned int y, unsigned int scale,
+ 	for (row = 0; row < 16; row++) {
+ 		for (sy = 0; sy < scale; sy++) {
+ 			volatile unsigned char *l = (volatile unsigned char *)
+-				(TR_FB + ((unsigned long)(y + row * scale + sy)) * stride + x * 2);
++				(TR_FB + ((unsigned long)(y + row * scale + sy)) * stride + x * 4);
+ 			unsigned int px = 0;
+ 
+ 			for (c = str; *c; c++) {
+@@ -96,11 +98,11 @@ void sc2_text(unsigned int x, unsigned int y, unsigned int scale,
+ 
+ 				for (col = 0; col < 8; col++)
+ 					for (sx = 0; sx < scale; sx++)
+-						{ tr_put(l + px * 2, (bits >> (7 - col)) & 1 ? fg : bg); px++; }
++						{ sc2_put_pixel(l + px * 4, (bits >> (7 - col)) & 1 ? fg : bg); px++; }
+ 			}
+ 			while (px < clear_px)
+-				{ tr_put(l + px * 2, bg); px++; }
+-			for (col = 0; col < px * 2; col += 64)
++				{ sc2_put_pixel(l + px * 4, bg); px++; }
++			for (col = 0; col < px * 4; col += 64)
+ 				asm volatile("dc civac, %0" : : "r" ((unsigned long)l + col) : "memory");
+ 		}
+ 	}
+@@ -164,12 +166,12 @@ void sc2_band(unsigned int row, unsigned short col)
+ 	unsigned int r, x;
+ 
+ 	for (r = 0; r < 3; r++) {
+-		volatile unsigned short *l = (volatile unsigned short *)
+-			(TR_FB + (unsigned long)(row + r) * 3840);
++		volatile unsigned char *l = (volatile unsigned char *)
++			(TR_FB + (unsigned long)(row + r) * TR_STRIDE);
+ 
+ 		for (x = 0; x < 1920; x++)
+-			l[x] = col;
+-		for (x = 0; x < 3840; x += 64)
++			sc2_put_pixel(l + x * 4, col);
++		for (x = 0; x < TR_STRIDE; x += 64)
+ 			asm volatile("dc civac, %0" : : "r" ((unsigned long)l + x) : "memory");
+ 	}
+ 	asm volatile("dsb sy" : : : "memory");
+diff --git a/board/amlogic/vontar-x4/README b/board/amlogic/vontar-x4/README
+index 92cdcf4a7..29e552717 100644
+--- a/board/amlogic/vontar-x4/README
++++ b/board/amlogic/vontar-x4/README
+@@ -45,7 +45,8 @@ Display
+ -------
+ 
+ There is no driver. The vendor U-Boot leaves OSD1 scanning out a 1920x1080 RGB565
+-framebuffer at 0xdf800000 (row pitch 3840 bytes). The chain script turns the OSD
++framebuffer at 0xdf800000. The chain script switches it to XRGB8888 (row pitch 7680
++bytes) through the display_bpp and display_color_index variables and turns the OSD
+ free-scale window off first (`osd close; osd open; osd enable; osd clear`); with
+ it on the picture is scaled (1882x1060) and every row looks skewed. The DT
+ describes the buffer as a simple-framebuffer, so the video console and the EFI
+diff --git a/board/amlogic/vontar-x4/chainload/aml_autoscript.cmd b/board/amlogic/vontar-x4/chainload/aml_autoscript.cmd
+index c24491352..8b07e956d 100644
+--- a/board/amlogic/vontar-x4/chainload/aml_autoscript.cmd
++++ b/board/amlogic/vontar-x4/chainload/aml_autoscript.cmd
+@@ -1,8 +1,12 @@
+ # LiberNT Vontar X4: chain-load our U-Boot. No BMP (the vendor bmp code garbles
+-# 24-bit images on this 16-bpp OSD); our U-Boot paints coloured stage bands.
++# 24-bit images); our U-Boot paints coloured stage bands.
+ # The vendor init_display ran "bmp scale", which enabled OSD free-scale into the
+ # 1882x1060 window. "osd close" turns free-scale off; a plain "osd open" does not
+ # turn it on again (only "bmp scale" does), so the scaler stays out of the path.
++# "osd open" reads the pixel format from these variables. LiberNT draws 32-bit
++# pixels only; 32 is COLOR_INDEX_32_ARGB of the vendor code (color.h).
++setenv display_bpp 32
++setenv display_color_index 32
+ osd close
+ osd open
+ # "osd close" also disables the OSD1 layer; "osd open" does not enable it again
+@@ -13,4 +17,6 @@ if fatload ${fatload_dev} 0 0x30000000 esp.img; then
+     bootm 0x3080000
+   fi
+ fi
++setenv display_bpp 16
++setenv display_color_index 16
+ echo chain failed
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index 14653e7e3..956c5c307 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -100,17 +100,20 @@ static void __maybe_unused vontar_x4_fix_framebuffer(void)
+ 
+ /*
+  * Boot progress markers: paint a coloured band straight into the vendor OSD1
+- * framebuffer (RGB565, 1920 pixels, stride 3840 bytes at 0xdf800000), so the
++ * framebuffer (XRGB8888, 1920 pixels, stride 7680 bytes at 0xdf800000), so the
+  * stage reached is visible on screen without a UART or any driver.
+  */
+ #define FB_BASE		0xdf800000UL
+-#define FB_STRIDE	3840	/* 1920 px; free-scale is off in the chain script */
++#define FB_STRIDE	7680	/* 1920 px, 32 bits each; free-scale is off in the chain script */
+ #define FB_ROW(y)	(((unsigned long)(y)) * FB_STRIDE)
+ 
++/* The colour is RGB565, the pixel XRGB8888 */
+ static inline void fb_put(volatile u8 *p, u16 v)
+ {
+-	p[0] = v & 0xff;
+-	p[1] = v >> 8;
++	p[0] = (v & 0x1f) << 3;
++	p[1] = ((v >> 5) & 0x3f) << 2;
++	p[2] = (v >> 11) << 3;
++	p[3] = 0;
+ }
+ #define FB_BAND_ROWS	12
+ 
+@@ -124,8 +127,8 @@ static void vontar_x4_mark(unsigned int stage, u16 colour)
+ 			FB_ROW(stage * FB_BAND_ROWS + r));
+ 
+ 		for (x = 0; x < 200; x++)
+-			fb_put(l + x * 2, colour);
+-		for (x = 0; x < 400; x += 64)
++			fb_put(l + x * 4, colour);
++		for (x = 0; x < 800; x += 64)
+ 			asm volatile("dc civac, %0" : : "r" ((unsigned long)l + x) : "memory");
+ 	}
+ 	asm volatile("dsb sy" : : : "memory");
+@@ -167,7 +170,7 @@ static void vontar_x4_show_regs(void) { }
+ #endif
+ 
+ /*
+- * Stride measurement: seven coloured 64x3 px marks written with a fixed 3840
++ * Stride measurement: seven coloured 64x3 px marks written with a fixed 7680
+  * byte pitch (linear pixel index k * 1920 + 800) at rows k = 0, 200, 400,
+  * 600, 800, 1000, 1075 (white, red, green, blue, yellow, cyan, magenta).
+  * On the screen a mark lands at (x, y) with y * W + x = k * 1920 + 800 where
+@@ -182,21 +185,21 @@ static void vontar_x4_marks(void)
+ 	for (i = 0; i < 7; i++) {
+ 		for (r = 0; r < 3; r++) {
+ 			volatile u8 *l = (volatile u8 *)(FB_BASE +
+-				FB_ROW(rows[i] + r) + 800 * 2);
++				FB_ROW(rows[i] + r) + 800 * 4);
+ 
+ 			for (x = 0; x < 64; x++)
+-				fb_put(l + x * 2, col[i]);
+-			asm volatile("dc civac, %0" : : "r" ((unsigned long)l) : "memory");
+-			asm volatile("dc civac, %0" : : "r" ((unsigned long)l + 64) : "memory");
++				fb_put(l + x * 4, col[i]);
++			for (x = 0; x < 256; x += 64)
++				asm volatile("dc civac, %0" : : "r" ((unsigned long)l + x) : "memory");
+ 		}
+ 	}
+ 	asm volatile("dsb sy" : : : "memory");
+ }
+ 
+ /*
+- * Geometry test: memory rows 850..1049 (3840 bytes each) are painted in bands
++ * Geometry test: memory rows 850..1049 (7680 bytes each) are painted in bands
+  * of 8 rows, cycling red/green/blue/white. On screen the band edges are
+- * straight and horizontal only if the hardware pitch is 3840; otherwise they
++ * straight and horizontal only if the hardware pitch is 7680; otherwise they
+  * lean, and the slope (and any zigzag between even/odd rows) gives the pitch.
+  */
+ static void __maybe_unused vontar_x4_stripes(void)
+@@ -205,11 +208,11 @@ static void __maybe_unused vontar_x4_stripes(void)
+ 	unsigned int m, x;
+ 
+ 	for (m = 850; m < 1050; m++) {
+-		volatile u16 *l = (volatile u16 *)(FB_BASE + (unsigned long)m * 3840);
++		volatile u8 *l = (volatile u8 *)(FB_BASE + FB_ROW(m));
+ 
+ 		for (x = 0; x < 1920; x++)
+-			l[x] = col[(m / 8) & 3];
+-		for (x = 0; x < 3840; x += 64)
++			fb_put(l + x * 4, col[(m / 8) & 3]);
++		for (x = 0; x < FB_STRIDE; x += 64)
+ 			asm volatile("dc civac, %0" : : "r" ((unsigned long)l + x) : "memory");
+ 	}
+ 	asm volatile("dsb sy" : : : "memory");
+@@ -255,7 +258,7 @@ static void __maybe_unused vontar_x4_read_ladder(void)
+ 				buf[12 + k] = "0123456789ABCDEF"[(val >> (28 - 4 * k)) & 0xf];
+ 			buf[20] = 0;
+ 		}
+-		sc2_text(8, 700 + i * 20, 1, buf, 0xffff, 0x0000, 400, 3840);
++		sc2_text(8, 700 + i * 20, 1, buf, 0xffff, 0x0000, 400, FB_STRIDE);
+ 	}
+ }
+ #endif
+@@ -335,8 +338,17 @@ static int vontar_x4_last_stage_init(void)
+ }
+ EVENT_SPY_SIMPLE(EVT_LAST_STAGE_INIT, vontar_x4_last_stage_init);
+ 
++/*
++ * The memory controller scrambles DRAM with a key that changes at reset. With this
++ * bit set it keeps the key, so what the system wrote to the ramoops area can still be
++ * read after a restart. The vendor kernel sets it for the same reason (node
++ * ddr-scrambler@0xfe02e030, "amlogic, ddr-scrambler-preserve", in its device tree).
++ */
++#define X4_DDR_SCRAMBLER_KEEP		0xfe02e030UL
++
+ int board_init(void)
+ {
++	setbits_le32(X4_DDR_SCRAMBLER_KEEP, BIT(0));
+ 	vontar_x4_mark(3, 0x07e0);	/* green: board_init */
+ 	/* vontar_x4_fix_framebuffer(): needs the VPU register reads that hang */
+ 	vontar_x4_mark(4, 0x07ff);	/* cyan: OSD1 readback survived */
+@@ -438,7 +450,7 @@ static void x4log_paint(void)
+ 		unsigned int y = 8 + (i % 56) * 18;
+ 
+ 		/* clear only to the right edge of the screen (1920 px) */
+-		sc2_text(x, y, 1, X4LOG_LINES[i], 0xffff, 0x0000, 1900 - x, 3840);
++		sc2_text(x, y, 1, X4LOG_LINES[i], 0xffff, 0x0000, 1900 - x, FB_STRIDE);
+ 	}
+ 	video_sync_all();
+ }

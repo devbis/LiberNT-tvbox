@@ -53,6 +53,9 @@ if [[ $soc == rk3318 ]]; then
 		--enable CMD_BOOTEFI_BOOTMGR \
 		--set-str BOOTCOMMAND 'run libernt_efi_boot' \
 		--set-str DEFAULT_DEVICE_TREE 'rockchip/rk3318-a95x-z2'
+elif [[ $soc == s905x4 ]]; then
+	# The defconfig stops at a USB test prompt
+	"$src/scripts/config" --file "$build/.config" --enable USE_BOOTCOMMAND --set-str BOOTCOMMAND 'run efiboot'
 fi
 make "${make_args[@]}" olddefconfig
 
@@ -73,6 +76,9 @@ if [[ $soc != rk3318 ]]; then
 	done
 	grep -q '^efi[a-z_]*=.*bootefi ' "$board_source/$board.env"
 fi
+if [[ $soc == s905x4 ]]; then
+	grep -qx 'CONFIG_BOOTCOMMAND="run efiboot"' "$build/.config"
+fi
 
 make "${make_args[@]}" -j"${JOBS:-$(nproc)}" "$binary" tools
 mkimage="$build/tools/mkimage"
@@ -89,7 +95,7 @@ case "$soc" in
 	s905x4)
 		"$mkimage" -A arm64 -O linux -T kernel -C none -a 0x10000000 -e 0x10000000 \
 			-n 'U-Boot S905X4' -d "$build/$binary" "$out/x4-chain.uImage"
-		cp "$build/dts/dt.dtb" "$out/vontar-x4.dtb"
+		cp "$here/../../media/boot/amlogic/vontar-x4/vontar-x4.dtb" "$out/vontar-x4.dtb"
 		;;
 esac
 if [[ $soc != rk3318 ]]; then
