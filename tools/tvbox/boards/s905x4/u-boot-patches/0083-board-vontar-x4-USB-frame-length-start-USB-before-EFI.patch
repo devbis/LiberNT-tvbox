@@ -1,3 +1,6 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ivan Belokobylskiy <belokobylskij@gmail.com>
+Date: Sat, 26 Dec 2026 12:00:00 +0400
 Subject: [PATCH] board: vontar-x4: set the USB frame length and start USB before
  the boot manager
 
@@ -6,8 +9,7 @@ stick, and efiboot never started USB. Start it and test-read 8 sectors first; a
 failure is printed and does not stop the boot.
 
 x4usbphy now also sets the 30 MHz frame length in the wrapper, as the vendor
-code does. Whether this cures the failing bulk reads is not known: not yet run
-on the box.
+code does. The boot manager has since read the stick on the box.
 ---
 diff --git a/board/amlogic/vontar-x4/README b/board/amlogic/vontar-x4/README
 index 2e47645..087664f 100644
