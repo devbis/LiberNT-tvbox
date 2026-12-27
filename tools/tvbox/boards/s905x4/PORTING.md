@@ -11,11 +11,86 @@ used by `profile_vontar_x3` do not transfer to it.
 partitions for `EFI/BOOT/BOOTAA64.EFI`, loads that DTB and calls `bootefi`.
 It enables none of the Meson G12A/SM1 SD, USB, Ethernet, CPU-frequency, display
 or Wi-Fi packages. Set `-DVONTAR_X4_UBOOT_EXT=/path/to/u-boot.ext` to include a
-second-stage U-Boot. Nothing here has run on the box.
+second-stage U-Boot. This profile has not run on the box; the USB image below has.
 
 The loader's early UART discovery now also falls back to `/aliases/serial0` when
 `/chosen` has no `stdout-path`, and accepts the vendor `amlogic,meson-uart`
 compatible string (same FIFO register layout as the G12A UART).
+
+## USB image on the shared TV box system
+
+The USB image takes the shared `profile_tvbox` system. The second-stage U-Boot hands over
+`media/boot/amlogic/vontar-x4/vontar-x4.dtb`, not its own control tree, which has one CPU and no
+interrupts. After changing the source, compile it and commit both files:
+
+    dtc -I dts -O dtb -o vontar-x4.dtb vontar-x4.dts
+
+The tree enables only what has an SC2 driver, today the USB host. SDIO, SD card, eMMC, Ethernet, GPU,
+infrared and RNG are described but `disabled`, so LiberNT does not touch the eMMC. The clock numbers
+are those of the vendor tree.
+
+`sdk/lib/drivers/mesonsc2` switches on clocks, resets and power domains named by a node:
+
+- Clock gates are in `0xfe000044` and `0xfe000048`, one bit per clock.
+- Resets: a write to `0xfe002000` pulses a line, a set bit in `0xfe002040` releases it.
+- Power domains belong to the secure monitor: SMC `0x82000093` switches a domain, `0x82000095` returns
+  zero when it is on. USB is domain 6 and Ethernet is domain 9.
+
+`arm64dwc3` starts the two USB2 PHYs and the DWC3 core (`sc2usb.c`) and sets the frame length of the
+wrapper (`0xfe03a084` bits 24:19 to `0x20`), as the vendor kernel and boot loader do.
+
+The vendor U-Boot loads `esp.img` and the second-stage U-Boot into RAM. The boot manager then reads the
+NTFS partition from the stick through the second stage, so that U-Boot must be able to read the stick.
+On the last run it could not: the first 512-byte bulk read failed. Since patch 0083 it sets the frame
+length too, and `run efiboot` starts USB and test-reads 8 sectors, which prints `8 blocks read: OK` when
+reads work.
+
+First boot to the desktop: 2026-12-27, from a stick in the USB 3.0 socket. Four CPUs, 1920x1080 on the basic
+display driver with software rendering, USB keyboard and mouse. The first boot sets the system up and takes about
+40 seconds to show the desktop.
+
+### USB port reset
+
+Earlier runs stopped with `0x7B`: the hub driver saw the stick, but the port reset timed out and the port ignored
+every register write. Two changes in `sc2usb.c` went in together and fixed it; which one matters is not known:
+
+- `USB_R1` bit 16 (`0xfe03a084`) switches off the USB3 port, whose PHY has no driver. The X3 path does the same.
+- `Sc2UsbResetCore` resets the DWC3 core together with its PHYs before the xHCI driver starts. U-Boot does the same.
+
+A stick in the USB 3.0 socket therefore runs at USB2 speed.
+
+### Screen
+
+The LiberNT loader and kernel draw 32-bit pixels only, and the vendor U-Boot opens the screen with 16.
+Patch 0084 makes `aml_autoscript` set `display_bpp=32` and `display_color_index=32` (`COLOR_INDEX_32_ARGB`
+of the vendor `color.h`) before `osd open`, and describes the framebuffer as `x8r8g8b8` with 7680-byte rows.
+
+### Logs without a UART
+
+`assemble-usb-image.sh` with `VONTAR_X4_DEBUG=1` starts the kernel with debug text on the screen
+(`DEBUGPORT=SCREEN`) and in memory (`DEBUGPORT=RAM:0x8420000:0x40000`). `KDREBOOT=60` restarts a stopped system
+after a minute. The workflow builds without these options.
+
+The memory is the console part of the vendor kernel's `ramoops` area (`0x08400000`, 1 MiB: 128 KiB of
+dumps, then 256 KiB of console). Android shows it after the restart, no root needed:
+
+    adb shell cat /sys/fs/pstore/console-ramoops-0
+
+The text survives a restart but not a power cut. Do not start anything between the crash and Android, and
+read it on the first Android start: the next one shows Android's own log. The DRAM is scrambled, and the
+key survives a restart only when bit 0 of `0xfe02e030` is set; patch 0084 sets it. Works with LiberNT, but
+not every time: 3 of the first 9 runs left no log.
+
+### Write the stick and start from it
+
+The stick can stay in the box. Android needs `adb` over the network and `su`; `/dev/block/sda` is the stick and
+`mmcblk*` is the eMMC, which must not be written. Ask before writing and before restarting.
+
+1. Check the vendor and size in `/sys/block/sda`, then unmount both volumes with `sm unmount public:8,1` and
+   `sm unmount public:8,2`.
+2. `gzip -1 -c image | adb shell -T 'gzip -dc | su 0 dd of=/dev/block/sda bs=1048576 conv=fsync'`
+3. Read the same number of MiB back and compare the MD5 before Android writes to the stick again.
+4. `adb reboot update` starts from the stick. A plain restart starts Android.
 
 ## Device tree source
 
@@ -52,8 +127,7 @@ Facts read from the tree and the running Android system:
   and 0x0a000000 only when they are empty; neither is verified.
 - Every SoC peripheral driver (SD/eMMC, USB glue and PHY, Ethernet glue, VPU/HDMI,
   CPU frequency) needs SC2 clock, reset and pinctrl support before it can run.
-  The existing Meson SD backend maps G12A clock and reset providers and will
-  refuse to attach here.
+  Only USB has it.
 
 ## boot.scr format note
 

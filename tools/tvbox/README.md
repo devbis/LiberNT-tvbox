@@ -2,7 +2,7 @@
 
 The [TV box workflow](../../.github/workflows/tvbox.yml) builds the ARM64 system once
 with the shared TV box profile and the Mali-450 Mesa feed. It builds three U-Boot artifacts in
-parallel. Separate jobs assemble the RK3318 SD and S905X3 USB images.
+parallel. Separate jobs assemble the RK3318 SD image and the S905X3 and S905X4 USB images from the same system.
 
 | Artifact | Contents |
 | --- | --- |
@@ -12,6 +12,7 @@ parallel. Separate jobs assemble the RK3318 SD and S905X3 USB images.
 | bootloader-s905x4 | x4-chain.uImage, aml_autoscript, and the X4 handoff DTB |
 | LiberNT-H96-Max-V11-SD | Verified RK3318 SD image compressed with xz |
 | LiberNT-Vontar-X3-USB | Experimental S905X3 USB disk image compressed with xz |
+| LiberNT-Vontar-X4-USB | Early S905X4 USB disk image compressed with xz |
 
 The workflow defaults to release. Manual runs also offer debug. Set H96_MESA_FEED_URL and
 H96_MESA_FEED_BRANCH to override the default Mesa feed.
@@ -41,6 +42,10 @@ to assemble and verify the X3 image. The active FAT32 partition starts at LBA 20
 and contains `aml_autoscript`, `u-boot.bin` and `esp.img`. The BCD identifies the
 shared NTFS volume by MBR signature and byte offset (80 MiB).
 
+Run `boards/s905x4/assemble-usb-image.sh <tvbox-system-dir> <s905x4-bootloader-dir> <output.img>`
+for the X4 image. It has the same layout with `x4-chain.uImage` in place of `u-boot.bin`. Set
+`VONTAR_X4_DEBUG=1` to show the kernel log on the screen and keep it in memory (see `boards/s905x4/PORTING.md`).
+
 ## Writing a release image
 
 Automatic prereleases use `tvbox-<build-type>-<UTC date>-<short SHA>` tags.
@@ -50,7 +55,7 @@ Decompress the selected `.img.xz` file and write the resulting `.img` to the ent
 target drive. This erases its contents. For H96, use a microSD card and insert
 it before powering on. For X3, use a USB drive.
 Insert the drive into the USB 3 port and hold reset in the AV jack while powering on
-to trigger the vendor update mode.
+to trigger the vendor update mode. For X4, use a USB drive and run `adb reboot update` from Android.
 
 ## Choosing the system to boot
 
@@ -62,7 +67,7 @@ See [BOOTMODE.md](BOOTMODE.md).
 The vendor scripts load a 16 MiB `esp.img` at `0x30000000`. The RAM ESP needs
 `EFI/BOOT/BOOTAA64.EFI`, the board's BCD under `EFI/LiberNT/Boot/BCD`, and the
 handoff DTB under `dtb/amlogic/`. Use the DTB filename from the bootloader artifact.
-X3 runs `efiboot` by default. On X4, run `run efiboot` from the second-stage prompt.
+Both boards run `efiboot` by default.
 
 Hardware acceptance covers an H96 cold boot from SD and a Vontar EFI handoff with
 more than ten minutes of uptime on each board. On X3, verify that the BCD resolves the system partition from the RAM
