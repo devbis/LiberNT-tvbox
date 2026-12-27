@@ -770,6 +770,7 @@ endif()
     ${LIBERNT_SOURCE_DIR}/ntos/kd/kdlifecycle.c
     ${LIBERNT_SOURCE_DIR}/ntos/kd/kdlineedit.c
     ${LIBERNT_SOURCE_DIR}/ntos/kd/kdproviders.c
+    ${LIBERNT_SOURCE_DIR}/ntos/kd/kdram.c
     ${LIBERNT_SOURCE_DIR}/ntos/kd/kdscreen.c
     ${LIBERNT_SOURCE_DIR}/ntos/kd/kdtransport.c
         ${LIBERNT_SOURCE_DIR}/ntos/kd/kdusbkbd.c)
