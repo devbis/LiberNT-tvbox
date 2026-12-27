@@ -30,6 +30,8 @@ host_c_test(NAME ke.user_name_capture.object_by_name SOURCE t_user_name_capture_
 host_c_test(NAME ke.user_name_capture.paging_file_name SOURCE t_user_name_capture_paging.c COMPONENT ntoskrnl)
 host_c_test(NAME kd.live_dump_copy SOURCE t_live_dump_copy.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.amd64_cache_range_flush SOURCE t_amd64_cache_range_flush.c COMPONENT ntoskrnl)
+host_c_test(NAME kd.ram_log SOURCE t_kd_ram_log.c COMPONENT ntoskrnl DEFINES KDP_RAM_LOG_HOST_TEST)
+host_c_test(NAME kd.reboot_unattended SOURCE t_kd_reboot_unattended.c COMPONENT ntoskrnl)
 host_c_test(NAME kd.file_io_silent SOURCE t_kd_file_io_silent.c COMPONENT ntoskrnl)
 host_c_test(NAME ex.workqueue_dynamic_exit SOURCE t_workqueue_dynamic_exit.c COMPONENT ntoskrnl)
 host_c_test(NAME ex.time_zone_clock SOURCE t_ex_time_zone_clock.c COMPONENT ntoskrnl)

@@ -249,8 +249,9 @@ KdpReadTermKey(
     }
 }
 
+static
 BOOLEAN
-KdpWaitForTermKey(
+KdpPollTermKey(
     _In_ ULONG Milliseconds)
 {
     LARGE_INTEGER Frequency;
@@ -260,10 +261,6 @@ KdpWaitForTermKey(
 
     if (KdpPendingKey)
         return TRUE;
-
-    /* Nobody has typed at this debugger since boot: no one is there to answer */
-    if (!KdpTerminalAnswered)
-        return FALSE;
 
     Deadline = KeQueryPerformanceCounter(&Frequency).QuadPart;
     Deadline += (Frequency.QuadPart * Milliseconds) / 1000;
@@ -280,6 +277,28 @@ KdpWaitForTermKey(
         if (KeQueryPerformanceCounter(NULL).QuadPart >= Deadline)
             return FALSE;
     }
+}
+
+BOOLEAN
+KdpWaitForTermKey(
+    _In_ ULONG Milliseconds)
+{
+    /* Nobody has typed at this debugger since boot: no one is there to answer */
+    if (!KdpPendingKey && !KdpTerminalAnswered)
+        return FALSE;
+
+    return KdpPollTermKey(Milliseconds);
+}
+
+VOID
+KdpRebootIfUnattended(VOID)
+{
+    if ((KdpRebootSeconds == 0) || KdpTerminalAnswered)
+        return;
+
+    KdIoPrintf("\nRestarting in %lu seconds unless a key is pressed\n", KdpRebootSeconds);
+    if (!KdpPollTermKey(min(KdpRebootSeconds, MAXULONG / 1000) * 1000))
+        HalReturnToFirmware(HalRebootRoutine);
 }
 
 /*

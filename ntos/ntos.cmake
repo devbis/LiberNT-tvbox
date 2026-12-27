@@ -756,6 +756,7 @@ endif()
     ${REACTOS_SOURCE_DIR}/ntos/kd/kdlifecycle.c
     ${REACTOS_SOURCE_DIR}/ntos/kd/kdlineedit.c
     ${REACTOS_SOURCE_DIR}/ntos/kd/kdproviders.c
+    ${REACTOS_SOURCE_DIR}/ntos/kd/kdram.c
     ${REACTOS_SOURCE_DIR}/ntos/kd/kdscreen.c
     ${REACTOS_SOURCE_DIR}/ntos/kd/kdtransport.c
         ${REACTOS_SOURCE_DIR}/ntos/kd/kdusbkbd.c)

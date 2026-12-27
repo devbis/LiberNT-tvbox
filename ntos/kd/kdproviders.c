@@ -20,6 +20,9 @@
 /* Which ways out the boot options asked for */
 KDP_DEBUG_MODE KdpDebugMode;
 
+/* How long a prompt waits for a first key before the machine restarts, or zero to wait for ever */
+ULONG KdpRebootSeconds;
+
 /* The serial line the serial provider speaks over */
 ULONG SerialPortNumber = 0;
 CPPORT SerialPortInfo = {NULL, 0, 0};
@@ -34,6 +37,7 @@ PKDP_INIT_ROUTINE InitRoutines[KdMax] =
     KdpScreenInit,
     KdpSerialInit,
     KdpNetInit,
+    KdpRamInit,
 #ifdef KDBG
     KdpKdbgInit,
 #endif
@@ -119,6 +123,9 @@ KdpSelectDebugMode(
 
     KdpDebugMode.Value = 0;
 
+    Value = KdpOptionValue(Options, "KDREBOOT");
+    KdpRebootSeconds = (Value != NULL) ? KdpReadDecimal(Value) : 0;
+
     Value = KdpOptionValue(Options, "DEBUGPORT");
     if (Value == NULL)
     {
@@ -157,6 +164,14 @@ KdpSelectDebugMode(
                     KdpBootLogPath[Length] = ANSI_NULL;
                 }
             }
+        }
+        else if (_strnicmp(Value, "RAM:", 4) == 0)
+        {
+            PSTR End;
+
+            KdpRamLogAddress = strtoul(Value + 4, &End, 0);
+            KdpRamLogSize = (*End == ':') ? strtoul(End + 1, NULL, 0) : 0;
+            KdpDebugMode.Ram = TRUE;
         }
         else if (_strnicmp(Value, "NET", 3) == 0)
         {

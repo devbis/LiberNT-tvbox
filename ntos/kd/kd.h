@@ -40,9 +40,9 @@ extern BOOLEAN KdpReportedFirstChance;
 
 #ifdef KDBG
 
-#define KdMax       4
+#define KdMax       5
 #else
-#define KdMax       3
+#define KdMax       4
 #endif
 
 typedef struct _KDP_DEBUG_MODE
@@ -55,6 +55,7 @@ typedef struct _KDP_DEBUG_MODE
             UCHAR Serial :1;
             UCHAR File   :1;
             UCHAR Net    :1;
+            UCHAR Ram    :1;
         };
 
         ULONG Value;
@@ -175,6 +176,18 @@ KdpScreenEnterStop(
 VOID
 KdpScreenHoldOutput(
     _In_ BOOLEAN Hold);
+
+extern ULONG KdpRamLogAddress;
+
+extern ULONG KdpRamLogSize;
+
+NTSTATUS
+NTAPI
+KdpRamInit(
+    _In_ struct _KD_DISPATCH_TABLE *DispatchTable,
+    _In_ ULONG BootPhase);
+
+extern ULONG KdpRebootSeconds;
 
 NTSTATUS
 NTAPI

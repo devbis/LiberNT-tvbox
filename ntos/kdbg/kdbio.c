@@ -7,6 +7,7 @@
 
 #include <ntoskrnl.h>
 #include "kdb.h"
+#include "../kd/kdterminal.h"
 #define NDEBUG
 #include <debug.h>
 
@@ -112,6 +113,7 @@ KdbPrompt(
         KdbPuts(Prompt);
 
     KdpScreenHoldOutput(FALSE);
+    KdpRebootIfUnattended();
     Length = KdIoReadLine(Buffer, Size);
     KdpScreenHoldOutput(KdbActive);
 

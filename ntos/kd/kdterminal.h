@@ -67,6 +67,9 @@ BOOLEAN
 KdpWaitForTermKey(
     _In_ ULONG Milliseconds);
 
+VOID
+KdpRebootIfUnattended(VOID);
+
 BOOLEAN
 KdpTerminalPollBreakIn(VOID);
 
