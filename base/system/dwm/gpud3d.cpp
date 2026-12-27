@@ -1220,8 +1220,7 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
     BOOL Success = FALSE;
     WCHAR MainDevice[CCHDEVICENAME] = L"";
     QueryMainDisplay(MainDevice);
-    LUID Owner;
-    BOOL SkippedOwner = QueryPrimaryOutputAdapter(&Owner) && !HasNativeDriver(Owner);
+    BOOL SkippedOwner = ScansOutWithoutRenderer(MainDevice);
     /* Pass 4 is a render-only GPU composing for an output whose adapter has no Direct3D driver. */
     const BOOL RenderAdapter = SkippedOwner && ComposeOnRenderAdapterEnabled();
     const ULONG PassOrder[5] = {4, 0, 1, 2, 3};
