@@ -290,6 +290,46 @@ jobs:
         if-no-files-found: error
         compression-level: 0
 
+  usb-image-x4:
+    name: Assemble S905X4 USB image
+    needs: [system, bootloader]
+    if: ${{ !cancelled() && needs.system.result == 'success' }}
+    runs-on: ubuntu-26.04
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Download the shared system
+      uses: actions/download-artifact@v8
+      with:
+        name: tvbox-system
+        path: ${{ runner.temp }}
+
+    - name: Download the S905X4 bootloader
+      uses: actions/download-artifact@v8
+      with:
+        name: bootloader-s905x4
+        path: ${{ runner.temp }}/bootloader
+
+    - name: Extract the system artifact
+      run: |
+        mkdir "$RUNNER_TEMP/system"
+        tar -xf "$RUNNER_TEMP/tvbox-system.tar" -C "$RUNNER_TEMP/system"
+
+    - name: Assemble and compress the USB image
+      run: |
+        NAME=LiberNT-Vontar-X4-USB-${BUILD_TYPE}-${GITHUB_SHA::11}
+        tools/tvbox/boards/s905x4/assemble-usb-image.sh \
+          "$RUNNER_TEMP/system" "$RUNNER_TEMP/bootloader" "$RUNNER_TEMP/out/$NAME.img"
+        xz -T2 -3 "$RUNNER_TEMP/out/$NAME.img"
+
+    - name: Upload the USB image
+      uses: actions/upload-artifact@v7
+      with:
+        name: LiberNT-Vontar-X4-USB-${{ env.BUILD_TYPE }}
+        path: ${{ runner.temp }}/out/*.img.xz
+        if-no-files-found: error
+        compression-level: 0
+
   flash-tools:
     name: Assemble the Vontar X3 eMMC install tools
     needs: [bootloader]
@@ -358,8 +398,8 @@ jobs:
         compression-level: 0
 
   publish-prerelease:
-    needs: [sd-image, usb-image, flash-tools]
-    if: ${{ !cancelled() && (needs.sd-image.result == 'success' || needs.usb-image.result == 'success') }}
+    needs: [sd-image, usb-image, usb-image-x4, flash-tools]
+    if: ${{ !cancelled() && (needs.sd-image.result == 'success' || needs.usb-image.result == 'success' || needs.usb-image-x4.result == 'success') }}
     name: Publish prerelease
     runs-on: ubuntu-26.04
     permissions:
@@ -375,11 +415,18 @@ jobs:
         fi
         echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
-    - name: Download the USB image
+    - name: Download the X3 USB image
       if: needs.usb-image.result == 'success'
       uses: actions/download-artifact@v8
       with:
         name: LiberNT-Vontar-X3-USB-${{ env.BUILD_TYPE }}
+        path: release-artifacts
+
+    - name: Download the X4 USB image
+      if: needs.usb-image-x4.result == 'success'
+      uses: actions/download-artifact@v8
+      with:
+        name: LiberNT-Vontar-X4-USB-${{ env.BUILD_TYPE }}
         path: release-artifacts
 
     - name: Download the SD image
@@ -427,6 +474,9 @@ jobs:
         fi
         if [[ "${{ needs.usb-image.result }}" == success ]]; then
           echo "- Vontar X3 (S905X3, experimental): write to a USB drive. Insert it into the USB 3 port and hold reset in the AV jack while powering on." >> release-notes.md
+        fi
+        if [[ "${{ needs.usb-image-x4.result }}" == success ]]; then
+          echo "- Vontar X4 (S905X4, early test build): write to a USB drive, insert it into the box and run 'adb reboot update' from Android. The desktop works with a USB keyboard and mouse; Wi-Fi, Ethernet, the card slot, the eMMC and graphics acceleration do not work yet." >> release-notes.md
         fi
         if [[ "${{ needs.flash-tools.result }}" == success ]]; then
           echo "- Vontar X3, optional: LiberNT-Vontar-X3-eMMC-tools-*.tar.xz installs our U-Boot into the box's eMMC (Android by default, USB drive by the AV button). It replaces the box's own bootloader: back up first and read FLASHING.md in the archive." >> release-notes.md
