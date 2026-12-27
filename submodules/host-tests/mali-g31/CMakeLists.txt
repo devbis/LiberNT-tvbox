@@ -20,3 +20,12 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/mali_perf_dump.h
 host_c_test(NAME mali-g31.perf_dump SOURCE t_perf_dump.c COMPONENT softgpu
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/mali_ring.h ${CMAKE_CURRENT_BINARY_DIR}/mali_perf_dump.h
     INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/mali-g31)
+host_c_test(NAME mali-g31.soc_power SOURCE t_soc_power.c COMPONENT softgpu
+    SOURCES ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/drivers/fdtdrv/fdtnode.c
+    INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/mali-g31
+    DEFINES VONTAR_X3_DTB="${REACTOS_HOST_SOURCE_ROOT}/media/boot/amlogic/meson-sm1-hk1box-vontar-x3.dtb"
+            VONTAR_X4_DTB="${REACTOS_HOST_SOURCE_ROOT}/media/boot/amlogic/vontar-x4/vontar-x4.dtb")
+
+add_executable(mali_g31_install t_install.c)
+target_compile_options(mali_g31_install PRIVATE -Wall -Wextra -Werror)
+add_test(NAME mali-g31.install COMMAND mali_g31_install ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/mali-g31/mali_g31.inf)

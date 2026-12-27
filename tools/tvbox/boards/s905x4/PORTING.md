@@ -25,7 +25,7 @@ interrupts. After changing the source, compile it and commit both files:
 
     dtc -I dts -O dtb -o vontar-x4.dtb vontar-x4.dts
 
-The tree enables the USB host and the SDIO slot of the Wi-Fi radio. SD card, eMMC, Ethernet, GPU,
+The tree enables the USB host, the SDIO slot of the Wi-Fi radio and the GPU. SD card, eMMC, Ethernet,
 infrared and RNG are described but `disabled`, so LiberNT does not touch the eMMC. The clock numbers
 are those of the vendor tree.
 
@@ -76,6 +76,21 @@ The radio is the BCM4339 of the X3 with another power calibration. `cyw43455` lo
 `brcmfmac4339-sdio.vontar-x4.txt` when the device tree says `vontar,x4`. The file is `blobs/nvram_4339.txt`, copied
 from `/vendor/etc/wifi/6335/nvram_ap6335.txt` of the box, without its fixed MAC address and with `ccode=XS`,
 `regrev=0` as Android's `config.txt` sets them. The firmware is the one of the X3.
+
+### GPU
+
+The GPU is the Mali-G31 of the X3 (Android reports ID `0x7093`, one core), so `mali_g31` drives it. The
+driver picks the SC2 registers when the root of the tree says `amlogic,sc2`; host test `mali-g31.soc_power` checks them.
+
+- Clock: `0xfe00015c`, with the bits and parents of the X3 (vendor `sc2.c`). Bus gate: `0xfe000044` bit 6.
+- Reset: line 34 (`0xfe002044` bit 2, mask `0xfe002084`), pulsed as in the vendor GPU driver. Line 33 is the GPU bus.
+- There is no power domain to switch: the vendor driver says these SoCs feed the GPU from `vdd_ee`, which stays on.
+
+The GPU composes the desktop: `mali_g31.inf` sets `ComposeOnRenderAdapter=1` under
+`HKLM\SOFTWARE\Microsoft\Windows\DWM` for the X4. There is no display driver yet, so `BasicDisplay` presents a copy of
+every frame. Checked on the box: the driver starts, the log says `compositor initialized on Arm Mali-G31 GPU`, and
+window frames, shadows and transparency are drawn correctly. For that check the value was set by hand; the INF has not
+installed it on the box yet. Speed and long runs were not measured.
 
 ### Screen
 

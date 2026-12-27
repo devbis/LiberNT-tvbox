@@ -6,6 +6,7 @@
  */
 
 #include "mali_hw.h"
+#include <libernt/drivers/fdtdrv.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -224,6 +225,18 @@ MaliSocWrite(_In_ PUCHAR Base, _In_ ULONG Offset, _In_ ULONG Value)
     WRITE_REGISTER_ULONG((PULONG)(Base + Offset), Value);
 }
 
+struct _MALI_SOC
+{
+    ULONGLONG GpuBase;
+    ULONG GpuLength;
+    ULONGLONG ClockBase;
+    ULONG ClockLength;
+    ULONG GpuClock;
+    ULONG PllGates;
+    ULONGLONG ResetBase;
+    NTSTATUS (*PowerUp)(_Inout_ PMALI_HW Hw);
+};
+
 typedef struct _MALI_OPP
 {
     ULONG Parent;
@@ -275,9 +288,9 @@ MaliSocSetClock(_Inout_ PMALI_HW Hw, _In_ ULONG Level)
     /* Program the idle one of the two glitch-free clock branches, then switch the mux */
     MaliSocWrite(
         Hw->Hhi,
-        MALI_SOC_HHI_FIX_PLL_CNTL1,
-        MaliSocRead(Hw->Hhi, MALI_SOC_HHI_FIX_PLL_CNTL1) | MaliFclkGate(MaliOpp[Level].Parent));
-    Clk = MaliSocRead(Hw->Hhi, MALI_SOC_HHI_MALI_CLK_CNTL);
+        Hw->Soc->PllGates,
+        MaliSocRead(Hw->Hhi, Hw->Soc->PllGates) | MaliFclkGate(MaliOpp[Level].Parent));
+    Clk = MaliSocRead(Hw->Hhi, Hw->Soc->GpuClock);
     FromSecond = (Clk & MALI_SOC_CLK_MUX_SELECT) != 0;
     if (FromSecond)
     {
@@ -304,24 +317,24 @@ MaliSocSetClock(_Inout_ PMALI_HW Hw, _In_ ULONG Level)
 
         Clk &= ~((MALI_SOC_CLK_SEL_MASK << ActiveSel) | (MALI_SOC_CLK_DIV_MASK << ActiveDiv) | ActiveGate);
         Clk |= (MaliOpp[Level].Parent << ActiveSel) | (MaliOpp[Level].Divider << ActiveDiv);
-        MaliSocWrite(Hw->Hhi, MALI_SOC_HHI_MALI_CLK_CNTL, Clk);
+        MaliSocWrite(Hw->Hhi, Hw->Soc->GpuClock, Clk);
         KeStallExecutionProcessor(1000);
-        MaliSocWrite(Hw->Hhi, MALI_SOC_HHI_MALI_CLK_CNTL, Clk | ActiveGate);
+        MaliSocWrite(Hw->Hhi, Hw->Soc->GpuClock, Clk | ActiveGate);
         KeStallExecutionProcessor(100);
         Hw->Level = Level;
         return;
     }
     Clk &= ~((MALI_SOC_CLK_SEL_MASK << SelShift) | (MALI_SOC_CLK_DIV_MASK << DivShift) | Gate);
     Clk |= (MaliOpp[Level].Parent << SelShift) | (MaliOpp[Level].Divider << DivShift);
-    MaliSocWrite(Hw->Hhi, MALI_SOC_HHI_MALI_CLK_CNTL, Clk);
+    MaliSocWrite(Hw->Hhi, Hw->Soc->GpuClock, Clk);
     Clk |= Gate;
-    MaliSocWrite(Hw->Hhi, MALI_SOC_HHI_MALI_CLK_CNTL, Clk);
+    MaliSocWrite(Hw->Hhi, Hw->Soc->GpuClock, Clk);
     KeStallExecutionProcessor(100);
     if (FromSecond)
         Clk &= ~MALI_SOC_CLK_MUX_SELECT;
     else
         Clk |= MALI_SOC_CLK_MUX_SELECT;
-    MaliSocWrite(Hw->Hhi, MALI_SOC_HHI_MALI_CLK_CNTL, Clk);
+    MaliSocWrite(Hw->Hhi, Hw->Soc->GpuClock, Clk);
     KeStallExecutionProcessor(100);
     Hw->Level = Level;
 }
@@ -344,19 +357,8 @@ MaliSocSleepMs(_In_ ULONG Milliseconds)
 }
 
 static NTSTATUS
-MaliSocPowerUp(_Inout_ PMALI_HW Hw)
+MaliSm1PowerUp(_Inout_ PMALI_HW Hw)
 {
-    PHYSICAL_ADDRESS Address;
-    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
-    ASSERT(Hw->Hhi == NULL && Hw->Reset == NULL);
-
-    Address.QuadPart = MALI_SOC_RESET_BASE;
-    Hw->Reset = MmMapIoSpace(Address, MALI_SOC_RESET_LENGTH, MmNonCached);
-    Address.QuadPart = MALI_SOC_HHI_BASE;
-    Hw->Hhi = MmMapIoSpace(Address, MALI_SOC_HHI_LENGTH, MmNonCached);
-    if (Hw->Reset == NULL || Hw->Hhi == NULL)
-        return STATUS_INSUFFICIENT_RESOURCES;
-
     /*
      * The GPU sits in its own power domain that the firmware leaves off (Android's driver powers it).  Same order
      * as the Linux meson-ee-pwrc driver: lift the sleep bit, power the memories, then drop the isolation.
@@ -397,11 +399,79 @@ MaliSocPowerUp(_Inout_ PMALI_HW Hw)
     return STATUS_SUCCESS;
 }
 
+/* No power domain here: the GPU shares the always-on supply of the SoC */
+static NTSTATUS
+MaliSc2PowerUp(_Inout_ PMALI_HW Hw)
+{
+    MaliSocWrite(Hw->Hhi, MALI_SC2_CLOCK_GATES0,
+                 MaliSocRead(Hw->Hhi, MALI_SC2_CLOCK_GATES0) | MALI_SC2_GPU_CLOCK_GATE);
+    MaliSocSetClock(Hw, 2);
+    MaliSocWrite(Hw->Hhi, MALI_SC2_RESET1_MASK,
+                 MaliSocRead(Hw->Hhi, MALI_SC2_RESET1_MASK) & ~MALI_SC2_RESET1_GPU);
+    MaliSocWrite(Hw->Hhi, MALI_SC2_RESET1_LEVEL,
+                 MaliSocRead(Hw->Hhi, MALI_SC2_RESET1_LEVEL) & ~MALI_SC2_RESET1_GPU);
+    MaliSocWrite(Hw->Hhi, MALI_SC2_RESET1_LEVEL,
+                 MaliSocRead(Hw->Hhi, MALI_SC2_RESET1_LEVEL) | MALI_SC2_RESET1_GPU | MALI_SC2_RESET1_GPU_APB);
+    MaliSocSleepMs(10);
+    return STATUS_SUCCESS;
+}
+
+static const MALI_SOC MaliSm1 =
+{
+    0xFFE40000ULL, 0x40000,
+    MALI_SOC_HHI_BASE, MALI_SOC_HHI_LENGTH, MALI_SOC_HHI_MALI_CLK_CNTL, MALI_SOC_HHI_FIX_PLL_CNTL1,
+    MALI_SOC_RESET_BASE, MaliSm1PowerUp
+};
+
+static const MALI_SOC MaliSc2 =
+{
+    0xFE400000ULL, 0x4000,
+    MALI_SC2_BASE, MALI_SC2_LENGTH, MALI_SC2_MALI_CLK_CTRL, MALI_SC2_FIXPLL_CTRL1,
+    0, MaliSc2PowerUp
+};
+
+static const MALI_SOC *
+MaliFindSoc(VOID)
+{
+    FDT_DRIVER_TREE Tree;
+    NTSTATUS Status;
+
+    Status = FdtDriverOpenByCompatible("amlogic,sc2", &Tree);
+    if (Status == STATUS_NOT_FOUND)
+        return &MaliSm1;
+    if (!NT_SUCCESS(Status))
+        return NULL;
+    FdtDriverClose(&Tree);
+    return &MaliSc2;
+}
+
+static NTSTATUS
+MaliSocPowerUp(_Inout_ PMALI_HW Hw)
+{
+    PHYSICAL_ADDRESS Address;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Hw->Hhi == NULL && Hw->Reset == NULL);
+
+    Address.QuadPart = Hw->Soc->ClockBase;
+    Hw->Hhi = MmMapIoSpace(Address, Hw->Soc->ClockLength, MmNonCached);
+    if (Hw->Hhi == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    if (Hw->Soc->ResetBase != 0)
+    {
+        Address.QuadPart = Hw->Soc->ResetBase;
+        Hw->Reset = MmMapIoSpace(Address, MALI_SOC_RESET_LENGTH, MmNonCached);
+        if (Hw->Reset == NULL)
+            return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    return Hw->Soc->PowerUp(Hw);
+}
+
 static VOID
 MaliSocUnmap(_Inout_ PMALI_HW Hw)
 {
     if (Hw->Hhi != NULL)
-        MmUnmapIoSpace(Hw->Hhi, MALI_SOC_HHI_LENGTH);
+        MmUnmapIoSpace(Hw->Hhi, Hw->Soc->ClockLength);
     if (Hw->Reset != NULL)
         MmUnmapIoSpace(Hw->Reset, MALI_SOC_RESET_LENGTH);
     Hw->Hhi = NULL;
@@ -410,23 +480,27 @@ MaliSocUnmap(_Inout_ PMALI_HW Hw)
 
 NTSTATUS
 MaliHwStart(
-    _Inout_ PMALI_HW Hw,
-    _In_ PHYSICAL_ADDRESS Base,
-    _In_ SIZE_T Length)
+    _Inout_ PMALI_HW Hw)
 {
+    PHYSICAL_ADDRESS Base;
+    const MALI_SOC *Soc;
     NTSTATUS Status;
     ULONG VaBits;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     ASSERT(Hw->Registers == NULL);
-    if (Length < MALI_MIN_REGISTER_SPAN)
-        return STATUS_INVALID_PARAMETER;
 
+    Soc = MaliFindSoc();
+    if (Soc == NULL)
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    ASSERT(Soc->GpuLength >= MALI_MIN_REGISTER_SPAN);
     RtlZeroMemory(Hw, sizeof(*Hw));
-    Hw->Registers = MmMapIoSpace(Base, Length, MmNonCached);
+    Hw->Soc = Soc;
+    Base.QuadPart = Soc->GpuBase;
+    Hw->Registers = MmMapIoSpace(Base, Soc->GpuLength, MmNonCached);
     if (Hw->Registers == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
-    Hw->Length = Length;
+    Hw->Length = Soc->GpuLength;
 
     Status = MaliSocPowerUp(Hw);
     if (!NT_SUCCESS(Status))

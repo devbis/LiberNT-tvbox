@@ -19,10 +19,15 @@ MaliG31.Miniport_CopyFiles=12
 
 [LiberNT.NTarm64]
 %MaliG31.DeviceDesc%=MaliG31_Install,FDT\amlogic_meson-g12a-mali
+%MaliG31.DeviceDesc%=MaliG31_Sc2_Install,FDT\amlogic_meson-sc2-mali
 
 [MaliG31_Install]
 CopyFiles=MaliG31.Miniport_CopyFiles
 AddReg=MaliG31_SoftwareSettings
+
+[MaliG31_Sc2_Install]
+CopyFiles=MaliG31.Miniport_CopyFiles
+AddReg=MaliG31_SoftwareSettings,MaliG31_ComposeOnGpu
 
 [MaliG31.Miniport_CopyFiles]
 mali_g31.sys
@@ -36,7 +41,13 @@ HKR,,DefaultSettings.XResolution,%REG_DWORD%,1024
 HKR,,DefaultSettings.YResolution,%REG_DWORD%,768
 HKR,,"Device Description",%REG_SZ%,"%MaliG31.DeviceDesc%"
 
+[MaliG31_ComposeOnGpu]
+HKLM,"SOFTWARE\Microsoft\Windows\DWM",ComposeOnRenderAdapter,%REG_DWORD%,1
+
 [MaliG31_Install.Services]
+AddService=mali_g31,0x00000002,MaliG31_Service
+
+[MaliG31_Sc2_Install.Services]
 AddService=mali_g31,0x00000002,MaliG31_Service
 
 [MaliG31_Service]

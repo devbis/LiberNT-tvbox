@@ -11,7 +11,9 @@ three job slots) and starts the adapter (`MALI-G31: GPU_ID ... shaders 0x1 slots
 check of the page-table builder. No job has been submitted yet: there is no user-mode driver (see below), so
 rendering still falls back to software.
 
-SoC bring-up facts (found by diffing SoC registers against a working Android):
+The driver also runs on the Vontar X4 (Amlogic S905X4, `gpu@fe400000`), see `tools/tvbox/boards/s905x4/PORTING.md`.
+
+SoC bring-up facts of the X3 (found by diffing SoC registers against a working Android):
 - Power domain: `AO_RTI_GEN_PWR_SLEEP0`/`ISO0` bit 18 and `HHI_MEM_PD_REG0` bits 29:26 are off after boot; lift the sleep bit,
   power the memories, assert the resets, drop the isolation, release the resets (meson-ee-pwrc order).
 - Clock: `HHI_MALI_CLK_CNTL` has two glitch-free branches; the switch completes only while the branch being left is clocked,
