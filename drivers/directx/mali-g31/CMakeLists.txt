@@ -26,7 +26,7 @@ add_library(mali_g31 MODULE
     ${CMAKE_CURRENT_BINARY_DIR}/mali_g31.def)
 
 set_module_type(mali_g31 kernelmodedriver)
-target_link_libraries(mali_g31 mali_g31_softgpu displib)
+target_link_libraries(mali_g31 mali_g31_softgpu displib fdtdrv)
 add_importlibs(mali_g31 ntoskrnl hal)
 add_pch(mali_g31 ${SOFTGPU_ENGINE_DIR}/softgpu.h "${SOURCE}")
 add_cd_file(TARGET mali_g31 DESTINATION reactos/system32/drivers FOR all)

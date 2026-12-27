@@ -295,7 +295,6 @@
 			reg = <0x0 0xfe400000 0x0 0x4000>;
 			interrupts = <0 146 4>, <0 145 4>, <0 144 4>;
 			interrupt-names = "job", "mmu", "gpu";
-			status = "disabled";
 		};
 
 		ir@fe084040 {

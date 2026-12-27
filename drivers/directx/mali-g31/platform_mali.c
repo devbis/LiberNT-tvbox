@@ -843,7 +843,6 @@ static PMALI_CONTEXT
 MaliCreateContext(_In_ PSOFTGPU_DEVICE Device)
 {
     PMALI_CONTEXT Context;
-    PHYSICAL_ADDRESS Base;
     LARGE_INTEGER DueTime;
     ULONG Slot;
 
@@ -861,8 +860,7 @@ MaliCreateContext(_In_ PSOFTGPU_DEVICE Device)
         Context->InitStatus = MaliPgtInitialize(&Context->Pgt[Slot], MALI_PGT_POOL_PAGES);
     if (NT_SUCCESS(Context->InitStatus))
     {
-        Base.QuadPart = MALI_G31_MMIO_BASE;
-        Context->InitStatus = MaliHwStart(&Context->Hw, Base, MALI_G31_MMIO_SIZE);
+        Context->InitStatus = MaliHwStart(&Context->Hw);
     }
     Context->HwReady = NT_SUCCESS(Context->InitStatus);
     if (!Context->HwReady)

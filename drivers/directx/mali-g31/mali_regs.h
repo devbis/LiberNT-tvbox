@@ -210,6 +210,18 @@
 #define MALI_SOC_RESET0_BIT             (1UL << 20)
 #define MALI_SOC_RESET2_BIT             (1UL << 14)
 
+/* Amlogic SC2: one window covers the clock, reset and PLL blocks */
+#define MALI_SC2_BASE                   0xFE000000ULL
+#define MALI_SC2_LENGTH                 0x8300
+#define MALI_SC2_CLOCK_GATES0           0x0044
+#define MALI_SC2_GPU_CLOCK_GATE         (1UL << 6)
+#define MALI_SC2_MALI_CLK_CTRL          0x015C
+#define MALI_SC2_RESET1_LEVEL           0x2044
+#define MALI_SC2_RESET1_MASK            0x2084
+#define MALI_SC2_RESET1_GPU_APB         (1UL << 1)
+#define MALI_SC2_RESET1_GPU             (1UL << 2)
+#define MALI_SC2_FIXPLL_CTRL1           0x8044
+
 #define MALI_GPU_PWR_KEY                0x050
 #define MALI_GPU_PWR_KEY_UNLOCK         0x2968A819
 #define MALI_GPU_PWR_OVERRIDE1          0x058

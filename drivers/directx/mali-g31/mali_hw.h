@@ -11,9 +11,6 @@
 #include "mali_regs.h"
 #include "mali_abi.h"
 
-#define MALI_G31_MMIO_BASE      0xFFE40000ULL
-#define MALI_G31_MMIO_SIZE      0x40000UL
-
 typedef struct _MALI_GPU_INFO
 {
     ULONG GpuId;
@@ -35,10 +32,13 @@ typedef struct _MALI_GPU_INFO
     ULONG L2Present;
 } MALI_GPU_INFO, *PMALI_GPU_INFO;
 
+typedef struct _MALI_SOC MALI_SOC, *PMALI_SOC;
+
 typedef struct _MALI_HW
 {
     PUCHAR Registers;
     SIZE_T Length;
+    const MALI_SOC *Soc;
     PUCHAR Hhi;
     PUCHAR Reset;
     MALI_GPU_INFO Info;
@@ -53,9 +53,7 @@ typedef struct _MALI_HW
 
 NTSTATUS
 MaliHwStart(
-    _Inout_ PMALI_HW Hw,
-    _In_ PHYSICAL_ADDRESS Base,
-    _In_ SIZE_T Length);
+    _Inout_ PMALI_HW Hw);
 
 VOID
 MaliHwStop(
