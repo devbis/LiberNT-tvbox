@@ -10,6 +10,7 @@
 #include <wdmguid.h>
 #include <libernt/drivers/fdtdrv.h>
 #include "rk3328vbus.h"
+#include "sc2usb.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -664,6 +665,23 @@ Arm64Dwc3InitializeController(_Inout_ PARM64_DWC3_EXTENSION Extension)
             if (NT_SUCCESS(Status))
                 Status = Arm64Dwc3ConfigureDwc3Core(&Tree, CoreNode, Extension, TRUE);
         }
+    }
+    else if (FdtStringListContains(Compatible, CompatibleLength, "amlogic,meson-sc2-usb-ctrl"))
+    {
+        CoreNode = FdtDriverFindChild(&Tree, Tree.Node, "snps,dwc3");
+        if (CoreNode == FDT_NO_NODE)
+        {
+            Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+            goto Done;
+        }
+
+        Status = Sc2UsbInitializePhys(&Tree);
+        if (NT_SUCCESS(Status))
+            Status = Sc2UsbResetCore(&Tree, CoreNode);
+        if (NT_SUCCESS(Status))
+            Status = Arm64Dwc3ConfigureDwc3Core(&Tree, CoreNode, Extension, TRUE);
+        if (NT_SUCCESS(Status))
+            Status = Sc2UsbConfigureCore(&Tree, CoreNode);
     }
     else if (FdtStringListContains(Compatible, CompatibleLength, "rockchip,rk3328-dwc3"))
     {

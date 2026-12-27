@@ -1,0 +1,316 @@
+/*
+ * PROJECT:     LiberNT boot media
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Device tree of the Vontar X4 (Amlogic S905X4, SC2) for LiberNT
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+/dts-v1/;
+
+/ {
+	compatible = "vontar,x4", "amlogic,sc2";
+	model = "Vontar X4 (Amlogic S905X4)";
+	#address-cells = <2>;
+	#size-cells = <2>;
+	interrupt-parent = <&gic>;
+
+	aliases {
+		serial0 = &uart_b;
+	};
+
+	chosen {
+		stdout-path = "serial0:921600n8";
+	};
+
+	memory@0 {
+		device_type = "memory";
+		reg = <0x0 0x0 0x0 0xf0000000>;
+	};
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		secmon@5000000 {
+			reg = <0x0 0x05000000 0x0 0x3400000>;
+			no-map;
+		};
+
+		framebuffer@df800000 {
+			reg = <0x0 0xdf800000 0x0 0x800000>;
+			no-map;
+		};
+
+		/* The Android kernel of this box reads the console part, at 0x8420000, after a restart */
+		ramoops@8400000 {
+			compatible = "ramoops";
+			reg = <0x0 0x08400000 0x0 0x100000>;
+			record-size = <0x20000>;
+			console-size = <0x40000>;
+			ftrace-size = <0x80000>;
+			pmsg-size = <0x10000>;
+		};
+	};
+
+	cpus {
+		#address-cells = <2>;
+		#size-cells = <0>;
+
+		cpu@0 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a55";
+			reg = <0x0 0x0>;
+			enable-method = "psci";
+		};
+
+		cpu@1 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a55";
+			reg = <0x0 0x1>;
+			enable-method = "psci";
+		};
+
+		cpu@2 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a55";
+			reg = <0x0 0x2>;
+			enable-method = "psci";
+		};
+
+		cpu@3 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a55";
+			reg = <0x0 0x3>;
+			enable-method = "psci";
+		};
+	};
+
+	psci {
+		compatible = "arm,psci-0.2";
+		method = "smc";
+	};
+
+	timer {
+		compatible = "arm,armv8-timer";
+		interrupts = <1 13 0xff08>, <1 14 0xff08>, <1 11 0xff08>, <1 10 0xff08>;
+	};
+
+	xtal: xtal-clk {
+		compatible = "fixed-clock";
+		clock-frequency = <24000000>;
+		clock-output-names = "xtal";
+		#clock-cells = <0>;
+	};
+
+	/* The vendor tree mixes periods of 30550 and 30500 ns to reach 32768 Hz */
+	wifi32k: wifi32k {
+		compatible = "pwm-clock";
+		#clock-cells = <0>;
+		clock-frequency = <32768>;
+		pwms = <&pwm_ef 0 30518 0>;
+	};
+
+	sdio_pwrseq: sdio-pwrseq {
+		compatible = "mmc-pwrseq-simple";
+		reset-gpios = <&gpio 56 1>;
+		clocks = <&wifi32k>;
+		clock-names = "ext_clock";
+	};
+
+	periphs_pinctrl: pinctrl {
+		compatible = "amlogic,meson-sc2-periphs-pinctrl";
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		gpio: bank@fe004000 {
+			reg = <0x0 0xfe004000 0x0 0x4c>, <0x0 0xfe0040c0 0x0 0x220>;
+			reg-names = "mux", "gpio";
+			gpio-controller;
+			#gpio-cells = <2>;
+		};
+
+		sdio_pins: sdio {
+			mux {
+				groups = "sdio_d0_x", "sdio_d1_x", "sdio_d2_x", "sdio_d3_x", "sdio_clk_x", "sdio_cmd_x";
+				function = "sdio";
+				bias-disable;
+				drive-strength-microamp = <4000>;
+			};
+		};
+
+		pwm_e_pins: pwm-e {
+			mux {
+				groups = "pwm_e";
+				function = "pwm_e";
+			};
+		};
+	};
+
+	pwrc: power-controller {
+		compatible = "amlogic,sc2-power-domain";
+		#power-domain-cells = <1>;
+	};
+
+	soc {
+		compatible = "simple-bus";
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		gic: interrupt-controller@fff01000 {
+			compatible = "arm,gic-400";
+			#interrupt-cells = <3>;
+			#address-cells = <0>;
+			interrupt-controller;
+			reg = <0x0 0xfff01000 0x0 0x1000>, <0x0 0xfff02000 0x0 0x2000>;
+			interrupts = <1 9 0xf04>;
+		};
+
+		/* The clock numbers are those of the vendor device tree */
+		clkc: clock-controller@fe000000 {
+			compatible = "amlogic,sc2-clkc";
+			reg = <0x0 0xfe000000 0x0 0x49c>;
+			clocks = <&xtal>;
+			#clock-cells = <1>;
+		};
+
+		reset: reset-controller@fe002000 {
+			compatible = "amlogic,meson-sc2-reset";
+			reg = <0x0 0xfe002000 0x0 0x98>;
+			#reset-cells = <1>;
+		};
+
+		pwm_ef: pwm@fe05c000 {
+			compatible = "amlogic,meson-v2-pwm";
+			reg = <0x0 0xfe05c000 0x0 0x24>;
+			clocks = <&xtal>;
+			#pwm-cells = <3>;
+			pinctrl-0 = <&pwm_e_pins>;
+			pinctrl-names = "default";
+		};
+
+		uart_b: serial@fe07a000 {
+			compatible = "amlogic,meson-uart";
+			reg = <0x0 0xfe07a000 0x0 0x18>;
+			interrupts = <0 169 1>;
+			clocks = <&xtal>;
+		};
+
+		usb2_phy0: phy@fe03c000 {
+			compatible = "amlogic,sc2-usb2-phy";
+			reg = <0x0 0xfe03c000 0x0 0x2000>;
+			resets = <&reset 8>;
+			#phy-cells = <0>;
+		};
+
+		usb2_phy1: phy@fe03e000 {
+			compatible = "amlogic,sc2-usb2-phy";
+			reg = <0x0 0xfe03e000 0x0 0x2000>;
+			resets = <&reset 9>;
+			#phy-cells = <0>;
+		};
+
+		usb@fe03a000 {
+			compatible = "amlogic,meson-sc2-usb-ctrl";
+			reg = <0x0 0xfe03a000 0x0 0xa0>;
+			#address-cells = <2>;
+			#size-cells = <2>;
+			ranges;
+			clocks = <&clkc 0x127>;
+			resets = <&reset 4>;
+			power-domains = <&pwrc 6>;
+			phys = <&usb2_phy0>, <&usb2_phy1>;
+			dr_mode = "host";
+
+			usb@fde00000 {
+				compatible = "snps,dwc3";
+				reg = <0x0 0xfde00000 0x0 0x100000>;
+				interrupts = <0 130 4>;
+				dr_mode = "host";
+				maximum-speed = "high-speed";
+			};
+		};
+
+		/* TODO: the Wi-Fi host has not run on the box yet */
+		sdio: mmc@fe088000 {
+			compatible = "amlogic,meson-axg-mmc";
+			reg = <0x0 0xfe088000 0x0 0x800>;
+			interrupts = <0 176 4>;
+			clocks = <&clkc 0x111>, <&clkc 0xdc>;
+			clock-names = "core", "clkin0";
+			assigned-clocks = <&clkc 0xdc>;
+			assigned-clock-rates = <24000000>;
+			pinctrl-0 = <&sdio_pins>;
+			pinctrl-names = "default";
+			mmc-pwrseq = <&sdio_pwrseq>;
+			max-frequency = <100000000>;
+			cap-sd-highspeed;
+			bus-width = <4>;
+			cap-sdio-irq;
+			non-removable;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+
+			wifi@1 {
+				compatible = "brcm,bcm4329-fmac";
+				reg = <1>;
+			};
+		};
+
+		/* TODO: the devices below have no SC2 driver support yet */
+		sd: mmc@fe08a000 {
+			compatible = "amlogic,meson-axg-mmc";
+			reg = <0x0 0xfe08a000 0x0 0x800>;
+			interrupts = <0 177 1>;
+			clocks = <&clkc 0x112>;
+			bus-width = <4>;
+			disable-wp;
+			status = "disabled";
+		};
+
+		emmc: mmc@fe08c000 {
+			compatible = "amlogic,meson-axg-mmc";
+			reg = <0x0 0xfe08c000 0x0 0x800>;
+			interrupts = <0 178 1>;
+			clocks = <&clkc 0x113>;
+			bus-width = <8>;
+			non-removable;
+			status = "disabled";
+		};
+
+		ethernet@fdc00000 {
+			compatible = "amlogic,meson-axg-dwmac", "snps,dwmac-3.70a", "snps,dwmac";
+			reg = <0x0 0xfdc00000 0x0 0x10000>, <0x0 0xfe024000 0x0 0x8>;
+			interrupts = <0 74 4>;
+			interrupt-names = "macirq";
+			clocks = <&clkc 0x11a>;
+			power-domains = <&pwrc 9>;
+			phy-mode = "rmii";
+			status = "disabled";
+		};
+
+		gpu@fe400000 {
+			compatible = "amlogic,meson-sc2-mali", "arm,mali-bifrost";
+			reg = <0x0 0xfe400000 0x0 0x4000>;
+			interrupts = <0 146 4>, <0 145 4>, <0 144 4>;
+			interrupt-names = "job", "mmu", "gpu";
+			status = "disabled";
+		};
+
+		ir@fe084040 {
+			compatible = "amlogic,meson-sc2-ir";
+			reg = <0x0 0xfe084040 0x0 0xa4>;
+			interrupts = <0 22 1>;
+			status = "disabled";
+		};
+
+		rng@fe440788 {
+			compatible = "amlogic,meson-s4-rng";
+			reg = <0x0 0xfe440788 0x0 0xc>;
+			status = "disabled";
+		};
+	};
+};

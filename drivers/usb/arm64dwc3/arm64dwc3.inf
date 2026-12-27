@@ -16,6 +16,7 @@ DefaultDestDir=12
 
 [Arm64Dwc3Mfg]
 %Arm64Dwc3Usb.DeviceDesc%=Arm64Dwc3Usb_Inst,FDT\amlogic_meson-g12a-usb-ctrl
+%Arm64Dwc3Usb.DeviceDesc%=Arm64Dwc3Usb_Inst,FDT\amlogic_meson-sc2-usb-ctrl
 %Arm64Dwc3Usb.DeviceDesc%=Arm64Dwc3Usb_Inst,FDT\rockchip_rk3328-dwc3
 
 [Arm64Dwc3Usb_Inst.NT]
