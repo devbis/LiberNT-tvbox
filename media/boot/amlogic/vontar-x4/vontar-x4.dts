@@ -233,7 +233,6 @@
 			};
 		};
 
-		/* TODO: the Wi-Fi host has not run on the box yet */
 		sdio: mmc@fe088000 {
 			compatible = "amlogic,meson-axg-mmc";
 			reg = <0x0 0xfe088000 0x0 0x800>;
@@ -252,7 +251,6 @@
 			non-removable;
 			#address-cells = <1>;
 			#size-cells = <0>;
-			status = "disabled";
 
 			wifi@1 {
 				compatible = "brcm,bcm4329-fmac";

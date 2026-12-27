@@ -37,6 +37,18 @@
 #define MESON_CLOCK_ID_SD_EMMC_C_CLK0   62UL
 #define MESON_RESET_LEVEL_OFFSET        0x7C
 
+#define MESON_SC2_CLOCK_ID_SD_EMMC_A       0x111UL
+#define MESON_SC2_CLOCK_ID_SD_EMMC_B       0x112UL
+#define MESON_SC2_CLOCK_ID_SD_EMMC_A_CLK0  0xDCUL
+#define MESON_SC2_CLOCK_ID_SD_EMMC_B_CLK0  0xDFUL
+#define MESON_SC2_SYS_CLK_EN0              0x044
+/* The vendor device tree names 0x164, the Ethernet clock; the vendor clock driver sets the rate here */
+#define MESON_SC2_SD_EMMC_CLK_CTRL         0x16C
+#define MESON_SC2_PWM_CLK_EF_CTRL          0x188
+#define MESON_SC2_PWM_E_GATE               (1UL << 8)
+#define MESON_SC2_PWM_E_MUX_MASK           (0x3UL << 9)
+#define MESON_SC2_PWM_E_DIVIDER_MASK       0xFFUL
+
 #define MESON_START                     0x040
 #define MESON_START_DESC_BUSY           (1UL << 1)
 
@@ -130,10 +142,25 @@ typedef struct _MESON_DESCRIPTOR
 #define MESON_G12A_EMMC_CMD_PIN          (MESON_G12A_BOOT_FIRST + 10)
 #define MESON_G12A_EMMC_DS_PIN           (MESON_G12A_BOOT_FIRST + 13)
 #define MESON_G12A_EMMC_FUNCTION         1UL
-#define MESON_G12A_PWM_E_PIN             (MESON_G12A_GPIOX_FIRST + 16)
+#define MESON_PWM_E_GPIOX                16UL
 #define MESON_G12A_PWM_E_FUNCTION        1UL
 #define MESON_G12A_SDIO_FUNCTION         1UL
 #define MESON_G12A_GPIO_FUNCTION         0UL
+
+typedef struct _MESON_G12A_GPIO_BANK MESON_G12A_GPIO_BANK, *PMESON_G12A_GPIO_BANK;
+
+typedef struct _MESON_PIN_LAYOUT
+{
+    PCSTR Compatible;
+    const MESON_G12A_GPIO_BANK *Banks;
+    ULONG BankCount;
+    ULONG GpioxFirst;
+    PCSTR SdioGroups[6];
+    BOOLEAN SdioPullUp;
+    BOOLEAN SingleGpioRegion;
+    LONG InputFromOutput;
+    ULONG PwmClockOffset;
+} MESON_PIN_LAYOUT, *PMESON_PIN_LAYOUT;
 
 typedef struct _SDBUS_MESON_EXTENSION
 {
@@ -175,6 +202,7 @@ typedef struct _SDBUS_MESON_EXTENSION
     ULONG EmmcResetPin;
     ULONG WifiClockSourceHz;
     ULONG WifiClockPeriodNs;
+    const MESON_PIN_LAYOUT *Pins;
     PVOID GpioRegisters;
     ULONG GpioRegisterLength;
     PVOID PullRegisters;
@@ -270,6 +298,7 @@ MesonMapClockProvider(
     ULONG64 Address, Size;
     const VOID *Compatible;
     const UCHAR *Clocks, *ParentClocks;
+    BOOLEAN Sc2;
 
     Provider = FdtDriverFindPhandle(Tree, Phandle);
     if (Provider == FDT_NO_NODE)
@@ -278,14 +307,16 @@ MesonMapClockProvider(
     }
 
     Compatible = FdtGetProperty(&Tree->Fdt, Provider, "compatible", &Length);
+    Sc2 = Compatible != NULL && FdtStringListContains(Compatible, Length, "amlogic,sc2-clkc");
     if (Compatible == NULL ||
-        (!FdtStringListContains(Compatible, Length, "amlogic,sm1-clkc") &&
+        (!Sc2 &&
+         !FdtStringListContains(Compatible, Length, "amlogic,sm1-clkc") &&
          !FdtStringListContains(Compatible, Length, "amlogic,g12a-clkc")))
     {
         return STATUS_NOT_SUPPORTED;
     }
 
-    Parent = FdtDriverFindParentNode(Tree, Provider);
+    Parent = Sc2 ? Provider : FdtDriverFindParentNode(Tree, Provider);
     if (Parent == FDT_NO_NODE || !FdtDriverReadReg(Tree, Parent, 0, &Address, &Size) || Size < 0x268)
     {
         return STATUS_DEVICE_CONFIGURATION_ERROR;
@@ -308,6 +339,31 @@ MesonMapClockProvider(
 
     CoreClockId = FdtReadBigEndian32(Clocks + sizeof(ULONG));
     InputClockId = FdtReadBigEndian32(Clocks + 3 * sizeof(ULONG));
+    if (Sc2)
+    {
+        if (CoreClockId == MESON_SC2_CLOCK_ID_SD_EMMC_A && InputClockId == MESON_SC2_CLOCK_ID_SD_EMMC_A_CLK0)
+        {
+            Extension->CoreClockGateMask = 1UL << 24;
+            Extension->InputClockDividerShift = 0;
+        }
+        else if (CoreClockId == MESON_SC2_CLOCK_ID_SD_EMMC_B && InputClockId == MESON_SC2_CLOCK_ID_SD_EMMC_B_CLK0)
+        {
+            Extension->CoreClockGateMask = 1UL << 25;
+            Extension->InputClockDividerShift = 16;
+        }
+        else
+        {
+            return STATUS_NOT_SUPPORTED;
+        }
+        Extension->CoreClockGateOffset = MESON_SC2_SYS_CLK_EN0;
+        Extension->InputClockGateOffset = MESON_SC2_SD_EMMC_CLK_CTRL;
+        Extension->InputClockGateMask = 1UL << (Extension->InputClockDividerShift + 7);
+        Extension->InputClockMuxShift = Extension->InputClockDividerShift + 9;
+        Extension->InputClockMuxMask = 0x7UL << Extension->InputClockMuxShift;
+        Extension->InputClockDividerMask = 0x7FUL << Extension->InputClockDividerShift;
+        goto MapParentClock;
+    }
+
     switch (CoreClockId)
     {
         case MESON_CLOCK_ID_SD_EMMC_A:
@@ -356,6 +412,7 @@ MesonMapClockProvider(
             return STATUS_NOT_SUPPORTED;
     }
 
+MapParentClock:
     if (Extension->InputClockGateOffset + sizeof(ULONG) > Extension->ClockRegisterLength)
     {
         return STATUS_DEVICE_CONFIGURATION_ERROR;
@@ -435,7 +492,7 @@ MesonMapResetProvider(
     return STATUS_SUCCESS;
 }
 
-typedef struct _MESON_G12A_GPIO_BANK
+struct _MESON_G12A_GPIO_BANK
 {
     ULONG FirstPin;
     ULONG PinCount;
@@ -445,7 +502,7 @@ typedef struct _MESON_G12A_GPIO_BANK
     ULONG OutputRegister;
     ULONG PinMuxRegister;
     ULONG DriveStrengthRegister;
-} MESON_G12A_GPIO_BANK, *PMESON_G12A_GPIO_BANK;
+};
 
 static const MESON_G12A_GPIO_BANK MesonG12aGpioBanks[] =
 {
@@ -457,8 +514,38 @@ static const MESON_G12A_GPIO_BANK MesonG12aGpioBanks[] =
     { MESON_G12A_GPIOX_FIRST, MESON_G12A_GPIOX_COUNT, 2, 2, 6, 7, 3, 2 }
 };
 
+/* TODO: GPIOA_14/15 and GPIO_TEST_N, whose registers do not start at bit 0 */
+static const MESON_G12A_GPIO_BANK MesonSc2GpioBanks[] =
+{
+    { 2, 16, 0x63, 0x64, 0x62, 0x61, 0x00, 0x67 },
+    { 18, 8, 0x53, 0x54, 0x52, 0x51, 0x09, 0x57 },
+    { 26, 3, 0x43, 0x44, 0x42, 0x41, 0x12, 0x47 },
+    { 29, 12, 0x33, 0x34, 0x32, 0x31, 0x10, 0x37 },
+    { 41, 9, 0x23, 0x24, 0x22, 0x21, 0x0B, 0x27 },
+    { 50, 20, 0x13, 0x14, 0x12, 0x11, 0x03, 0x17 },
+    { 70, 16, 0x03, 0x04, 0x02, 0x01, 0x06, 0x07 }
+};
+
+static const MESON_PIN_LAYOUT MesonPinLayouts[] =
+{
+    {
+        "amlogic,meson-g12a-periphs-pinctrl", MesonG12aGpioBanks, RTL_NUMBER_OF(MesonG12aGpioBanks), MESON_G12A_GPIOX_FIRST,
+        { "sdio_d0", "sdio_d1", "sdio_d2", "sdio_d3", "sdio_clk", "sdio_cmd" }, TRUE, FALSE, 1, 0
+    },
+    {
+        "amlogic,meson-sc2-periphs-pinctrl", MesonSc2GpioBanks, RTL_NUMBER_OF(MesonSc2GpioBanks), 50,
+        { "sdio_d0_x", "sdio_d1_x", "sdio_d2_x", "sdio_d3_x", "sdio_clk_x", "sdio_cmd_x" }, FALSE, TRUE, -1, MESON_SC2_PWM_CLK_EF_CTRL
+    }
+};
+
 static const MESON_G12A_GPIO_BANK *
-MesonFindG12aGpioBank(_In_ ULONG Pin);
+MesonFindG12aGpioBank(_In_ PSDBUS_MESON_EXTENSION Extension, _In_ ULONG Pin);
+
+static NTSTATUS
+MesonSelectPinLayout(
+    _In_ PFDT_DRIVER_TREE Tree,
+    _In_ ULONG GpioProvider,
+    _Inout_ PSDBUS_MESON_EXTENSION Extension);
 
 static BOOLEAN
 MesonStringEquals(
@@ -609,12 +696,8 @@ MesonUnmapGpioRegisters(_In_ PSDBUS_MESON_EXTENSION Extension)
 }
 
 static NTSTATUS
-MesonParseSdioPinConfiguration(_In_ PFDT_DRIVER_TREE Tree)
+MesonParseSdioPinConfiguration(_In_ PFDT_DRIVER_TREE Tree, _In_ const MESON_PIN_LAYOUT *Pins)
 {
-    static const PCSTR SdioGroups[] =
-    {
-        "sdio_d0", "sdio_d1", "sdio_d2", "sdio_d3", "sdio_clk", "sdio_cmd"
-    };
     const UCHAR *Pinctrl, *Groups, *Function;
     ULONG Length, GroupLength, FunctionLength, Cursor, Seen = 0;
     ULONG NodeIndex, GroupNode, Child;
@@ -662,15 +745,15 @@ MesonParseSdioPinConfiguration(_In_ PFDT_DRIVER_TREE Tree)
                 {
                     break;
                 }
-                for (Index = 0; Index < RTL_NUMBER_OF(SdioGroups); ++Index)
+                for (Index = 0; Index < RTL_NUMBER_OF(Pins->SdioGroups); ++Index)
                 {
-                    if (MesonStringEquals(Group, EntryLength, SdioGroups[Index]))
+                    if (MesonStringEquals(Group, EntryLength, Pins->SdioGroups[Index]))
                     {
                         Seen |= 1UL << Index;
                         break;
                     }
                 }
-                if (Index == RTL_NUMBER_OF(SdioGroups))
+                if (Index == RTL_NUMBER_OF(Pins->SdioGroups))
                 {
                     return STATUS_NOT_SUPPORTED;
                 }
@@ -678,7 +761,7 @@ MesonParseSdioPinConfiguration(_In_ PFDT_DRIVER_TREE Tree)
         }
     }
 
-    return Seen == ((1UL << RTL_NUMBER_OF(SdioGroups)) - 1) ?
+    return Seen == ((1UL << RTL_NUMBER_OF(Pins->SdioGroups)) - 1) ?
            STATUS_SUCCESS : STATUS_DEVICE_CONFIGURATION_ERROR;
 }
 
@@ -725,7 +808,8 @@ MesonMapWifiClock(
     Compatible = FdtGetProperty(&Tree->Fdt, PwmProvider, "compatible", &Length);
     if (Compatible == NULL ||
         (!FdtStringListContains(Compatible, Length, "amlogic,meson-g12-pwm-v2") &&
-         !FdtStringListContains(Compatible, Length, "amlogic,meson8-pwm-v2")))
+         !FdtStringListContains(Compatible, Length, "amlogic,meson8-pwm-v2") &&
+         !FdtStringListContains(Compatible, Length, "amlogic,meson-v2-pwm")))
     {
         return STATUS_NOT_SUPPORTED;
     }
@@ -794,7 +878,7 @@ MesonMapPowerSequence(
     const UCHAR *PwrseqProperty, *ResetGpios, *Clocks, *ClockNames;
     const VOID *Compatible;
     ULONG Length, PwrseqNode, GpioProvider, GpioCellCount;
-    ULONG Pin, Flags, PinController, RegLength;
+    ULONG Pin, Flags, RegLength;
     ULONG ClockNode;
     BOOLEAN IsSimpleSequence, IsEmmcSequence;
     NTSTATUS Status;
@@ -838,19 +922,16 @@ MesonMapPowerSequence(
 
     Pin = FdtReadBigEndian32(ResetGpios + sizeof(ULONG));
     Flags = FdtReadBigEndian32(ResetGpios + 2 * sizeof(ULONG));
-    if (MesonFindG12aGpioBank(Pin) == NULL ||
-        (Flags & ~1UL) != 0 ||
-        (Pin >= MESON_G12A_GPIOX_FIRST &&
-         Pin < MESON_G12A_GPIOX_FIRST + 6) ||
-        Pin == MESON_G12A_PWM_E_PIN)
+    Status = MesonSelectPinLayout(Tree, GpioProvider, Extension);
+    if (!NT_SUCCESS(Status))
     {
-        return STATUS_NOT_SUPPORTED;
+        return Status;
     }
-    PinController = FdtDriverFindParentNode(Tree, GpioProvider);
-    Compatible = PinController == FDT_NO_NODE ? NULL :
-                 FdtGetProperty(&Tree->Fdt, PinController, "compatible", &Length);
-    if (Compatible == NULL ||
-        !FdtStringListContains(Compatible, Length, "amlogic,meson-g12a-periphs-pinctrl"))
+    if (MesonFindG12aGpioBank(Extension, Pin) == NULL ||
+        (Flags & ~1UL) != 0 ||
+        (Pin >= Extension->Pins->GpioxFirst &&
+         Pin < Extension->Pins->GpioxFirst + 6) ||
+        Pin == Extension->Pins->GpioxFirst + MESON_PWM_E_GPIOX)
     {
         return STATUS_NOT_SUPPORTED;
     }
@@ -860,7 +941,7 @@ MesonMapPowerSequence(
         Extension->WifiResetPin = Pin;
         Extension->WifiResetActiveLow = (Flags & 1) != 0;
 
-        Status = MesonParseSdioPinConfiguration(Tree);
+        Status = MesonParseSdioPinConfiguration(Tree, Extension->Pins);
         if (!NT_SUCCESS(Status))
         {
             return Status;
@@ -881,11 +962,11 @@ MesonMapPowerSequence(
                                    &Extension->GpioRegisters,
                                    &Extension->GpioRegisterLength);
     if (!NT_SUCCESS(Status)) goto Failure;
-    Status = MesonMapNamedRegister(Tree, GpioProvider, "pull",
+    Status = MesonMapNamedRegister(Tree, GpioProvider, Extension->Pins->SingleGpioRegion ? "gpio" : "pull",
                                    &Extension->PullRegisters,
                                    &Extension->PullRegisterLength);
     if (!NT_SUCCESS(Status)) goto Failure;
-    Status = MesonMapNamedRegister(Tree, GpioProvider, "pull-enable",
+    Status = MesonMapNamedRegister(Tree, GpioProvider, Extension->Pins->SingleGpioRegion ? "gpio" : "pull-enable",
                                    &Extension->PullEnableRegisters,
                                    &Extension->PullEnableRegisterLength);
     if (!NT_SUCCESS(Status)) goto Failure;
@@ -893,7 +974,7 @@ MesonMapPowerSequence(
                                    &Extension->MuxRegisters,
                                    &Extension->MuxRegisterLength);
     if (!NT_SUCCESS(Status)) goto Failure;
-    Status = MesonMapNamedRegister(Tree, GpioProvider, "ds",
+    Status = MesonMapNamedRegister(Tree, GpioProvider, Extension->Pins->SingleGpioRegion ? "gpio" : "ds",
                                    &Extension->DriveStrengthRegisters,
                                    &Extension->DriveStrengthRegisterLength);
     if (!NT_SUCCESS(Status)) goto Failure;
@@ -935,19 +1016,49 @@ Failure:
 }
 
 static const MESON_G12A_GPIO_BANK *
-MesonFindG12aGpioBank(_In_ ULONG Pin)
+MesonFindG12aGpioBank(_In_ PSDBUS_MESON_EXTENSION Extension, _In_ ULONG Pin)
 {
+    const MESON_G12A_GPIO_BANK *Bank;
     ULONG Index;
 
-    for (Index = 0; Index < RTL_NUMBER_OF(MesonG12aGpioBanks); ++Index)
+    ASSERT(Extension->Pins != NULL);
+
+    for (Index = 0; Index < Extension->Pins->BankCount; ++Index)
     {
-        if (Pin >= MesonG12aGpioBanks[Index].FirstPin &&
-            Pin - MesonG12aGpioBanks[Index].FirstPin < MesonG12aGpioBanks[Index].PinCount)
+        Bank = &Extension->Pins->Banks[Index];
+        if (Pin >= Bank->FirstPin && Pin - Bank->FirstPin < Bank->PinCount)
         {
-            return &MesonG12aGpioBanks[Index];
+            return Bank;
         }
     }
     return NULL;
+}
+
+static NTSTATUS
+MesonSelectPinLayout(
+    _In_ PFDT_DRIVER_TREE Tree,
+    _In_ ULONG GpioProvider,
+    _Inout_ PSDBUS_MESON_EXTENSION Extension)
+{
+    ULONG PinController = FdtDriverFindParentNode(Tree, GpioProvider);
+    const VOID *Compatible;
+    ULONG Length, Index;
+
+    Compatible = PinController == FDT_NO_NODE ? NULL :
+                 FdtGetProperty(&Tree->Fdt, PinController, "compatible", &Length);
+    if (Compatible == NULL)
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+    for (Index = 0; Index < RTL_NUMBER_OF(MesonPinLayouts); ++Index)
+    {
+        if (FdtStringListContains(Compatible, Length, MesonPinLayouts[Index].Compatible))
+        {
+            Extension->Pins = &MesonPinLayouts[Index];
+            return STATUS_SUCCESS;
+        }
+    }
+    return STATUS_NOT_SUPPORTED;
 }
 
 static NTSTATUS
@@ -978,7 +1089,7 @@ MesonG12aSetPinMux(
     _In_ ULONG Pin,
     _In_ ULONG Function)
 {
-    const MESON_G12A_GPIO_BANK *Bank = MesonFindG12aGpioBank(Pin);
+    const MESON_G12A_GPIO_BANK *Bank = MesonFindG12aGpioBank(Extension, Pin);
     ULONG RelativePin, Shift, Register;
 
     if (Bank == NULL)
@@ -1002,7 +1113,7 @@ MesonG12aSetPinPull(
     _In_ BOOLEAN Enable,
     _In_ BOOLEAN PullUp)
 {
-    const MESON_G12A_GPIO_BANK *Bank = MesonFindG12aGpioBank(Pin);
+    const MESON_G12A_GPIO_BANK *Bank = MesonFindG12aGpioBank(Extension, Pin);
     ULONG RelativePin, Mask;
     NTSTATUS Status;
 
@@ -1038,7 +1149,7 @@ MesonG12aSetPinDriveStrength(
     _In_ ULONG Pin,
     _In_ ULONG Strength)
 {
-    const MESON_G12A_GPIO_BANK *Bank = MesonFindG12aGpioBank(Pin);
+    const MESON_G12A_GPIO_BANK *Bank = MesonFindG12aGpioBank(Extension, Pin);
     ULONG RelativePin, Bit, Register;
 
     if (Bank == NULL || Strength > 3)
@@ -1061,7 +1172,7 @@ MesonG12aSetPinOutput(
     _In_ ULONG Pin,
     _In_ BOOLEAN High)
 {
-    const MESON_G12A_GPIO_BANK *Bank = MesonFindG12aGpioBank(Pin);
+    const MESON_G12A_GPIO_BANK *Bank = MesonFindG12aGpioBank(Extension, Pin);
     ULONG RelativePin, Mask;
     NTSTATUS Status;
 
@@ -1093,6 +1204,7 @@ MesonEnableWifiPwmClock(_In_ PSDBUS_MESON_EXTENSION Extension)
 {
     ULONG64 PeriodCount;
     ULONG HighCount, LowCount, Value;
+    NTSTATUS Status;
 
     if (!Extension->WifiClockPresent || Extension->WifiClockPeriodNs == 0 ||
         Extension->WifiClockSourceHz == 0 || Extension->WifiPwmRegisters == NULL ||
@@ -1109,6 +1221,16 @@ MesonEnableWifiPwmClock(_In_ PSDBUS_MESON_EXTENSION Extension)
     }
     HighCount = (ULONG)(PeriodCount / 2);
     LowCount = (ULONG)PeriodCount - HighCount;
+
+    if (Extension->Pins->PwmClockOffset != 0)
+    {
+        Status = MesonUpdateRegisterField(Extension->ClockRegisters,
+                                          Extension->ClockRegisterLength,
+                                          Extension->Pins->PwmClockOffset,
+                                          MESON_SC2_PWM_E_MUX_MASK | MESON_SC2_PWM_E_DIVIDER_MASK | MESON_SC2_PWM_E_GATE,
+                                          MESON_SC2_PWM_E_GATE);
+        if (!NT_SUCCESS(Status)) return Status;
+    }
 
     Value = READ_REGISTER_ULONG((PULONG)((PUCHAR)Extension->WifiPwmRegisters + MESON_PWM_MISC_AB));
     WRITE_REGISTER_ULONG((PULONG)((PUCHAR)Extension->WifiPwmRegisters + MESON_PWM_MISC_AB),
@@ -1144,11 +1266,11 @@ MesonEnableWifiPowerSequence(_In_ PSDBUS_MESON_EXTENSION Extension)
 
     for (Index = 0; Index < 6; ++Index)
     {
-        ULONG Pin = MESON_G12A_GPIOX_FIRST + Index;
+        ULONG Pin = Extension->Pins->GpioxFirst + Index;
 
         Status = MesonG12aSetPinMux(Extension, Pin, MESON_G12A_SDIO_FUNCTION);
         if (!NT_SUCCESS(Status)) return Status;
-        Status = MesonG12aSetPinPull(Extension, Pin, TRUE, TRUE);
+        Status = MesonG12aSetPinPull(Extension, Pin, Extension->Pins->SdioPullUp, TRUE);
         if (!NT_SUCCESS(Status)) return Status;
         Status = MesonG12aSetPinDriveStrength(Extension, Pin, 3);
         if (!NT_SUCCESS(Status)) return Status;
@@ -1157,10 +1279,10 @@ MesonEnableWifiPowerSequence(_In_ PSDBUS_MESON_EXTENSION Extension)
     if (Extension->WifiClockPresent)
     {
         Status = MesonG12aSetPinMux(Extension,
-                                    MESON_G12A_PWM_E_PIN,
+                                    Extension->Pins->GpioxFirst + MESON_PWM_E_GPIOX,
                                     MESON_G12A_PWM_E_FUNCTION);
         if (!NT_SUCCESS(Status)) return Status;
-        Status = MesonG12aSetPinPull(Extension, MESON_G12A_PWM_E_PIN, FALSE, FALSE);
+        Status = MesonG12aSetPinPull(Extension, Extension->Pins->GpioxFirst + MESON_PWM_E_GPIOX, FALSE, FALSE);
         if (!NT_SUCCESS(Status)) return Status;
         Status = MesonEnableWifiPwmClock(Extension);
         if (!NT_SUCCESS(Status)) return Status;
@@ -1374,8 +1496,7 @@ MesonMapCardDetect(
     _In_ PSDBUS_MESON_EXTENSION Extension)
 {
     const UCHAR *CdGpios;
-    const VOID *Compatible;
-    ULONG Length, GpioProvider, GpioCellCount, Pin, Flags, PinController;
+    ULONG Length, GpioProvider, GpioCellCount, Pin, Flags;
     NTSTATUS Status;
 
     CdGpios = FdtGetProperty(&Tree->Fdt, Tree->Node, "cd-gpios", &Length);
@@ -1398,16 +1519,12 @@ MesonMapCardDetect(
 
     Pin = FdtReadBigEndian32(CdGpios + sizeof(ULONG));
     Flags = FdtReadBigEndian32(CdGpios + 2 * sizeof(ULONG));
-    if (MesonFindG12aGpioBank(Pin) == NULL || (Flags & ~1UL) != 0)
+    Status = MesonSelectPinLayout(Tree, GpioProvider, Extension);
+    if (!NT_SUCCESS(Status))
     {
-        return STATUS_NOT_SUPPORTED;
+        return Status;
     }
-
-    PinController = FdtDriverFindParentNode(Tree, GpioProvider);
-    Compatible = PinController == FDT_NO_NODE ? NULL :
-                 FdtGetProperty(&Tree->Fdt, PinController, "compatible", &Length);
-    if (Compatible == NULL ||
-        !FdtStringListContains(Compatible, Length, "amlogic,meson-g12a-periphs-pinctrl"))
+    if (MesonFindG12aGpioBank(Extension, Pin) == NULL || (Flags & ~1UL) != 0)
     {
         return STATUS_NOT_SUPPORTED;
     }
@@ -1448,7 +1565,7 @@ MesonConfigureCardDetect(_In_ PSDBUS_MESON_EXTENSION Extension)
     {
         return STATUS_SUCCESS;
     }
-    Bank = MesonFindG12aGpioBank(Extension->CardDetectPin);
+    Bank = MesonFindG12aGpioBank(Extension, Extension->CardDetectPin);
     if (Bank == NULL)
     {
         return STATUS_DEVICE_CONFIGURATION_ERROR;
@@ -1484,15 +1601,14 @@ MesonMmcCardPresent(_In_ PFDO_EXTENSION FdoExtension)
     {
         return TRUE;
     }
-    Bank = MesonFindG12aGpioBank(Extension->CardDetectPin);
+    Bank = MesonFindG12aGpioBank(Extension, Extension->CardDetectPin);
     if (Bank == NULL)
     {
         return FALSE;
     }
     RelativePin = Extension->CardDetectPin - Bank->FirstPin;
-    /* In G12A each bank's input register directly follows its output register. */
     Level = READ_REGISTER_ULONG((PULONG)((PUCHAR)Extension->GpioRegisters +
-                                         (Bank->OutputRegister + 1 + RelativePin / 32) * sizeof(ULONG)));
+                                         (Bank->OutputRegister + Extension->Pins->InputFromOutput + RelativePin / 32) * sizeof(ULONG)));
     Level = (Level >> (RelativePin % 32)) & 1;
     return (BOOLEAN)((Level != 0) != Extension->CardDetectActiveLow);
 }
@@ -1608,7 +1724,7 @@ MesonEnablePlatformControls(
     WRITE_REGISTER_ULONG((PULONG)(ClockRegisters + Extension->InputClockGateOffset),
                          Value);
     KeStallExecutionProcessor(10);
-    DPRINT1("[MESON] enabled G12A/SM1 core/input clocks for host at %p\n",
+    DPRINT1("[MESON] enabled core/input clocks for host at %p\n",
             FdoExtension->RegisterBase);
     return STATUS_SUCCESS;
 }

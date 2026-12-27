@@ -301,7 +301,7 @@ static VOID TestSpecifiers(VOID)
 
 static VOID TestStorageStaysOff(VOID)
 {
-    static const PCSTR Nodes[] = { "/soc/mmc@fe088000", "/soc/mmc@fe08a000", "/soc/mmc@fe08c000" };
+    static const PCSTR Nodes[] = { "/soc/mmc@fe08a000", "/soc/mmc@fe08c000" };
     FDT_DRIVER_TREE Device;
     const CHAR *Status;
     ULONG Node, Length;
