@@ -1,0 +1,86 @@
+Subject: [PATCH] board: vontar-x4: set the USB frame length and start USB before
+ the boot manager
+
+The boot manager runs from the RAM ESP but reads the system partition from the
+stick, and efiboot never started USB. Start it and test-read 8 sectors first; a
+failure is printed and does not stop the boot.
+
+x4usbphy now also sets the 30 MHz frame length in the wrapper, as the vendor
+code does. Whether this cures the failing bulk reads is not known: not yet run
+on the box.
+---
+diff --git a/board/amlogic/vontar-x4/README b/board/amlogic/vontar-x4/README
+index 2e47645..087664f 100644
+--- a/board/amlogic/vontar-x4/README
++++ b/board/amlogic/vontar-x4/README
+@@ -39,7 +39,8 @@ U-Boot is linked at 0x10000000 and relocates to the top of usable RAM
+ 
+ The ESP image is handed over in RAM: the vendor U-Boot reads it from the stick,
+ this U-Boot maps it as a block device (`blkmap`) and `run efiboot` loads the
+-loader and the DTB from it. Nothing in this U-Boot has to read the stick itself.
++loader and the DTB from it. The boot manager then reads the system partition from
++the stick through this U-Boot, so `efiboot` starts USB and test-reads 8 sectors first.
+ 
+ Display
+ -------
+@@ -65,8 +66,9 @@ Status of the pieces
+    what the vendor U-Boot leaves, device enumeration and HID work. Mass storage
+    does NOT work: the first 512-byte High-Speed bulk IN fails with a USB
+    Transaction Error on both ports and both PHYs (full-size HS packets; control
+-   and short transfers are fine). Not understood yet; mass storage is disabled
+-   in the defconfig. Keyboard: control-endpoint polling (this xHCI has no
++   and short transfers are fine). The vendor code also sets the 30 MHz frame
++   length in the wrapper (usb_r1, 0xfe03a084 bits 24:19 = 0x20); x4usbphy now
++   does too, which has not been tried on the box yet. Keyboard: control-endpoint polling (this xHCI has no
+    interrupt queue).
+ 
+ Debug helpers (board/amlogic/vontar-x4/vontar-x4.c)
+diff --git a/board/amlogic/vontar-x4/vontar-x4.c b/board/amlogic/vontar-x4/vontar-x4.c
+index e18d482..14653e7 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.c
++++ b/board/amlogic/vontar-x4/vontar-x4.c
+@@ -536,6 +536,9 @@ U_BOOT_CMD(x4rd, 3, 0, do_x4rd, "read words, tolerating bus aborts", "<hex addr>
+ #define X4_PHY20_RESET_BIT		8
+ #define X4_PHY21_RESET_BIT		9
+ #define X4_U2P_BASE			0xfe03a000UL	/* u2p_r0/u2p_r1, 0x20 per port */
++#define X4_USB_GLUE_R1			0xfe03a084UL
++#define X4_USB_GLUE_R1_FLADJ_MASK	(0x3f << 19)
++#define X4_USB_GLUE_R1_FLADJ		(0x20 << 19)	/* 30 MHz frame length */
+ #define X4_PHY_PLL(i)			((i) ? 0xfe03e000UL : 0xfe03c000UL)
+ #define X4_USB_PHY2_ENABLE		0x10000000
+ #define X4_USB_PHY2_RESET		0x20000000
+@@ -593,13 +596,17 @@ static void vontar_x4_usb_phy_init(void)
+ 
+ 	for (i = 0; i < 2; i++)
+ 		vontar_x4_usb_set_pll(X4_PHY_PLL(i));
++
++	clrsetbits_le32(X4_USB_GLUE_R1, X4_USB_GLUE_R1_FLADJ_MASK,
++			X4_USB_GLUE_R1_FLADJ);
+ }
+ 
+ static int do_x4usbphy(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
+ {
+ 	vontar_x4_usb_phy_init();
+-	printf("usb phy: u2p_r1[0]=%08x u2p_r1[1]=%08x\n",
+-	       readl(X4_U2P_BASE + 4), readl(X4_U2P_BASE + 0x24));
++	printf("usb phy: u2p_r1[0]=%08x u2p_r1[1]=%08x usb_r1=%08x\n",
++	       readl(X4_U2P_BASE + 4), readl(X4_U2P_BASE + 0x24),
++	       readl(X4_USB_GLUE_R1));
+ 
+ 	return 0;
+ }
+diff --git a/board/amlogic/vontar-x4/vontar-x4.env b/board/amlogic/vontar-x4/vontar-x4.env
+index 594a09e..fa2346d 100644
+--- a/board/amlogic/vontar-x4/vontar-x4.env
++++ b/board/amlogic/vontar-x4/vontar-x4.env
+@@ -7,5 +7,8 @@ stderr=serial,vidconsole
+ usbtest=x4usbphy; usb start; usb tree; fatls usb 0:1
+ usbboot=x4usbphy; usb start; fatload usb 0:1 0x20000000 EFI/BOOT/BOOTAA64.EFI && fatload usb 0:1 0x1e000000 dtb/amlogic/vontar-x4.dtb && fdt addr 0x1e000000 && fdt resize 0x10000 && bootefi 0x20000000 0x1e000000
+ 
+-/* Start the boot manager from the RAM-mapped ESP (esp.img preloaded at 0x30000000): "run efiboot" */
+-efiboot=blkmap create esp; blkmap map esp 0 0x8000 mem 0x30000000; blkmap get esp dev esp_dev; fatload blkmap ${esp_dev} 0x20000000 EFI/BOOT/BOOTAA64.EFI && fatload blkmap ${esp_dev} 0x1e000000 dtb/amlogic/vontar-x4.dtb && fdt addr 0x1e000000 && fdt resize 0x10000 && bootefi 0x20000000 0x1e000000
++/*
++ * Start the boot manager from the RAM-mapped ESP (esp.img preloaded at 0x30000000): "run efiboot".
++ * The boot manager reads the system partition from the stick, so USB is started first.
++ */
++efiboot=x4usbphy; usb start; usb read 0x40000000 0 8; blkmap create esp; blkmap map esp 0 0x8000 mem 0x30000000; blkmap get esp dev esp_dev; fatload blkmap ${esp_dev} 0x20000000 EFI/BOOT/BOOTAA64.EFI && fatload blkmap ${esp_dev} 0x1e000000 dtb/amlogic/vontar-x4.dtb && fdt addr 0x1e000000 && fdt resize 0x10000 && bootefi 0x20000000 0x1e000000

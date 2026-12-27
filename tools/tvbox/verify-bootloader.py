@@ -58,4 +58,7 @@ else:
     else:
         require(b"0x3080000 x4-chain.uImage" in script and b"bootm 0x3080000" in script,
                 "Invalid X4 chain addresses")
+        require(0 < script.find(b"setenv display_bpp 32\n") < script.find(b"osd open\n") and
+                0 < script.find(b"setenv display_color_index 32\n") < script.find(b"osd open\n"),
+                "The X4 screen must be 32-bit before it is opened")
         require(uimage(out / "x4-chain.uImage", 2, address) == data, "Mismatched X4 payload")
