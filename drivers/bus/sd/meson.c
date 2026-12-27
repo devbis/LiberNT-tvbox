@@ -2196,6 +2196,9 @@ MesonMmcInitializeController(_In_ PFDO_EXTENSION FdoExtension)
     InterlockedExchange(&FdoExtension->CurrentClockKhz, 0);
     InterlockedExchange(&FdoExtension->CommandInterruptStatus, 0);
 
+    /* On SC2 every other controller register hangs the CPU until this clock runs. */
+    MesonWrite(FdoExtension, MESON_CLOCK,
+               MESON_CLOCK_ALWAYS_ON | MESON_CLOCK_DIV_MASK | (MESON_CLOCK_PHASE_180 << 8));
     MesonWrite(FdoExtension, MESON_START, 0);
     MesonWrite(FdoExtension, MESON_IRQ_ENABLE, 0);
     MesonWrite(FdoExtension, MESON_STATUS, MESON_IRQ_ALL);
