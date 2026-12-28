@@ -13,6 +13,9 @@
 #define SC2_CLOCK_GATES0        0x044
 #define SC2_CLOCK_GATES1        0x048
 #define SC2_CLOCK_GATES2        0x04C
+#define SC2_CLOCK_SENSOR        0x158
+#define SC2_SENSOR_DIVIDER      (24000000 / 500000 - 1)
+#define SC2_DIVIDER_MASK        0xFFUL
 
 #define SC2_RESET_LEVEL         0x040
 #define SC2_RESET_COUNT         (6 * 32)
@@ -27,10 +30,12 @@ typedef struct _SC2_CLOCK_GATE
     USHORT Clock;
     USHORT Offset;
     UCHAR Bit;
+    UCHAR Divider;
 } SC2_CLOCK_GATE;
 
 static const SC2_CLOCK_GATE Sc2ClockGates[] =
 {
+    { 0x08C, SC2_CLOCK_SENSOR, 8, SC2_SENSOR_DIVIDER },
     { 0x10C, SC2_CLOCK_GATES0, 4 },
     { 0x111, SC2_CLOCK_GATES0, 24 },
     { 0x112, SC2_CLOCK_GATES0, 25 },
@@ -78,13 +83,15 @@ Sc2WriteBit(
     _In_ ULONG Provider,
     _In_ ULONG Offset,
     _In_ ULONG Bit,
+    _In_ ULONG Divider,
     _In_ BOOLEAN KeepOthers)
 {
     PUCHAR Registers;
     PULONG Register;
-    ULONG Size;
+    ULONG Size, Value;
 
     ASSERT(Bit < 32);
+    ASSERT(Divider <= SC2_DIVIDER_MASK);
     ASSERT((Offset & 3) == 0);
 
     Registers = FdtDriverMapReg(Tree, Provider, 0, NULL, &Size);
@@ -96,7 +103,10 @@ Sc2WriteBit(
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     }
     Register = (PULONG)(Registers + Offset);
-    WRITE_REGISTER_ULONG(Register, (KeepOthers ? READ_REGISTER_ULONG(Register) : 0) | (1UL << Bit));
+    Value = KeepOthers ? READ_REGISTER_ULONG(Register) : 0;
+    if (Divider != 0)
+        Value = (Value & ~SC2_DIVIDER_MASK) | Divider;
+    WRITE_REGISTER_ULONG(Register, Value | (1UL << Bit));
     Tree->Io->Unmap(Registers, Size);
     return STATUS_SUCCESS;
 }
@@ -117,7 +127,10 @@ MesonSc2EnableClock(
     for (Gate = 0; Gate < RTL_NUMBER_OF(Sc2ClockGates); ++Gate)
     {
         if (Sc2ClockGates[Gate].Clock == Clock)
-            return Sc2WriteBit(Tree, Provider, Sc2ClockGates[Gate].Offset, Sc2ClockGates[Gate].Bit, TRUE);
+        {
+            return Sc2WriteBit(Tree, Provider, Sc2ClockGates[Gate].Offset, Sc2ClockGates[Gate].Bit,
+                               Sc2ClockGates[Gate].Divider, TRUE);
+        }
     }
     return STATUS_NOT_SUPPORTED;
 }
@@ -137,7 +150,7 @@ MesonSc2ReleaseReset(
         return Status;
     if (Reset >= SC2_RESET_COUNT)
         return STATUS_DEVICE_CONFIGURATION_ERROR;
-    return Sc2WriteBit(Tree, Provider, SC2_RESET_LEVEL + Reset / 32 * sizeof(ULONG), Reset % 32, TRUE);
+    return Sc2WriteBit(Tree, Provider, SC2_RESET_LEVEL + Reset / 32 * sizeof(ULONG), Reset % 32, 0, TRUE);
 }
 
 NTSTATUS
@@ -155,7 +168,7 @@ MesonSc2PulseReset(
         return Status;
     if (Reset >= SC2_RESET_COUNT)
         return STATUS_DEVICE_CONFIGURATION_ERROR;
-    return Sc2WriteBit(Tree, Provider, Reset / 32 * sizeof(ULONG), Reset % 32, FALSE);
+    return Sc2WriteBit(Tree, Provider, Reset / 32 * sizeof(ULONG), Reset % 32, 0, FALSE);
 }
 
 NTSTATUS
@@ -173,10 +186,10 @@ MesonSc2PowerOn(
         return Status;
     if (Domain >= SC2_POWER_DOMAIN_COUNT)
         return STATUS_DEVICE_CONFIGURATION_ERROR;
-    if ((LONG)MesonSc2SecureCall(SC2_SMC_POWER_IS_OFF, Domain, 0) == 0)
+    if ((LONG)MesonSc2SecureCall(SC2_SMC_POWER_IS_OFF, Domain, 0, 0, 0) == 0)
         return STATUS_SUCCESS;
-    (VOID)MesonSc2SecureCall(SC2_SMC_POWER_SET, Domain, SC2_POWER_ON);
-    if ((LONG)MesonSc2SecureCall(SC2_SMC_POWER_IS_OFF, Domain, 0) != 0)
+    (VOID)MesonSc2SecureCall(SC2_SMC_POWER_SET, Domain, SC2_POWER_ON, 0, 0);
+    if ((LONG)MesonSc2SecureCall(SC2_SMC_POWER_IS_OFF, Domain, 0, 0, 0) != 0)
     {
         FdtDriverPrint(Tree, "mesonsc2: power domain %lu stays off\n", Domain);
         return STATUS_DEVICE_POWER_FAILURE;

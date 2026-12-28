@@ -25,8 +25,9 @@ interrupts. After changing the source, compile it and commit both files:
 
     dtc -I dts -O dtb -o vontar-x4.dtb vontar-x4.dts
 
-The tree enables the USB host, the SDIO slot of the Wi-Fi radio, Bluetooth, Ethernet, the display and the GPU. SD card, eMMC,
-infrared and RNG are described but `disabled`, so LiberNT does not touch the eMMC. The clock numbers
+The tree enables the USB host, the SDIO slot of the Wi-Fi radio, Bluetooth, Ethernet, the display, the GPU and the
+CPU temperature sensor.
+SD card, eMMC, infrared and RNG are described but `disabled`, so LiberNT does not touch the eMMC. The clock numbers
 are those of the vendor tree.
 
 `sdk/lib/drivers/mesonsc2` switches on clocks, resets and power domains named by a node:
@@ -140,6 +141,25 @@ has no driver here.
 
 When the driver is installed for the first time, it may start only after the next restart.
 
+### CPU frequency and temperature
+
+`mesonsm1cpufreq`, the driver of the X3, knows the X4 too; host test `mesonsm1cpufreq.board`. The operating points, the regulator and the temperature limits come from the vendor device tree, the calls from its kernel.
+
+- The secure monitor owns the CPU clock and `sys_pll`: SMC `0x8200009b` reads and switches the clock, `0x8200009a` starts
+  the PLL. The driver checks every step by reading the clock or the PLL at `0xfe008000` back.
+- 1000 MHz comes from the fixed PLL, 1200 to 2004 MHz from `sys_pll`. The CPU leaves `sys_pll` before it changes.
+- The cluster logic must not follow the CPU above 1200 MHz. The loader gives it a clock of its own (`gp1_pll`), which
+  stays; if it follows the CPU, the driver gives it 1000 MHz.
+- The CPU voltage is channel J of the PWM at `0xfe060000`; its registers hold each count minus one.
+- Sensor: `0xfe020000`, calibration `0xfe010328`, clock `0x8c`.
+- Limits: 1608 MHz from 85 C, 1200 MHz from 95 C, 1000 MHz from 100 C; the vendor calls 105 C critical.
+
+The driver changes nothing when the clock, the voltage or the sensor is not as expected, and logs what it found
+(`SC2 clocks:`).
+
+Checked on the box: the loader leaves 1512 MHz at 939 mV, then the clock changes between 1000 and 2004 MHz with the load.
+Slowing down when hot is checked in the host test only.
+
 ### Screen in the boot loader
 
 The LiberNT loader and kernel draw 32-bit pixels only, and the vendor U-Boot opens the screen with 16.
@@ -207,7 +227,7 @@ Facts read from the tree and the running Android system:
   Confirm over UART (921600 baud).
 - Whether `kernel_addr_r`/`fdt_addr_r` exist there. `boot.cmd` sets 0x08000000
   and 0x0a000000 only when they are empty; neither is verified.
-- SD card, eMMC, other display modes and CPU frequency need SC2 clock, reset and pinctrl support before their drivers can run.
+- SD card, eMMC and other display modes need SC2 clock, reset and pinctrl support before their drivers can run.
 
 ## boot.scr format note
 

@@ -67,7 +67,8 @@ static const FDT_DRIVER_IO HostIo = { .Map = HostMap, .Unmap = HostUnmap };
 
 PCFDT_DRIVER_IO NTAPI FdtDriverGetSystemIo(VOID) { return &HostIo; }
 
-ULONG64 NTAPI MesonSc2SecureCall(ULONG Function, ULONG Argument0, ULONG Argument1) { return 0; }
+ULONG64 NTAPI MesonSc2SecureCall(ULONG Function, ULONG Argument0, ULONG Argument1, ULONG Argument2,
+                                 ULONG Argument3) { return 0; }
 
 NTSTATUS NTAPI FdtDriverOpen(PDEVICE_OBJECT Device, PFDT_DRIVER_TREE Tree)
 {

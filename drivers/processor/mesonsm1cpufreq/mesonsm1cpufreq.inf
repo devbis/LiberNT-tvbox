@@ -10,7 +10,7 @@ Class=System
 ClassGUID={4D36E97D-E325-11CE-BFC1-08002BE10318}
 Provider=%ProviderName%
 CatalogFile=mesonsm1cpufreq.cat
-DriverVer=12/03/2026,1.0.0.0
+DriverVer=12/28/2026,1.1.0.0
 
 [DestinationDirs]
 DefaultDestDir=12
@@ -20,6 +20,7 @@ DefaultDestDir=12
 
 [AmlogicMfg.NTARM64]
 %MESONSM1CPUFREQ.DeviceDesc%=MESONSM1CPUFREQ_Inst,FDT\amlogic_g12a-cpu-thermal
+%MESONSC2CPUFREQ.DeviceDesc%=MESONSM1CPUFREQ_Inst,FDT\amlogic_sc2-cpu-thermal
 
 [MESONSM1CPUFREQ_Inst.NT]
 CopyFiles=MESONSM1CPUFREQ_CopyFiles
@@ -47,3 +48,4 @@ ProviderName="LiberNT Project"
 ManufacturerName="Amlogic"
 DiskName="LiberNT Amlogic S905X3 CPU Frequency Driver Disk"
 MESONSM1CPUFREQ.DeviceDesc="Amlogic S905X3 CPU frequency scaling"
+MESONSC2CPUFREQ.DeviceDesc="Amlogic S905X4 CPU frequency scaling"
