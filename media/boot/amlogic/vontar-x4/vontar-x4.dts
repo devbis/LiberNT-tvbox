@@ -140,6 +140,14 @@
 			};
 		};
 
+		uart_e_pins: uart-e {
+			mux {
+				groups = "uart_e_tx", "uart_e_rx", "uart_e_cts", "uart_e_rts";
+				function = "uart_e";
+				bias-pull-up;
+			};
+		};
+
 		pwm_e_pins: pwm-e {
 			mux {
 				groups = "pwm_e";
@@ -196,6 +204,25 @@
 			reg = <0x0 0xfe07a000 0x0 0x18>;
 			interrupts = <0 169 1>;
 			clocks = <&xtal>;
+		};
+
+		uart_e: serial@fe080000 {
+			compatible = "amlogic,meson-g12a-uart";
+			reg = <0x0 0xfe080000 0x0 0x18>;
+			interrupts = <0 172 1>;
+			clocks = <&clkc 0x11f>, <&xtal>;
+			clock-names = "pclk", "xtal";
+			pinctrl-0 = <&uart_e_pins>;
+			pinctrl-names = "default";
+			uart-has-rtscts;
+
+			bluetooth {
+				compatible = "brcm,bcm43438-bt";
+				shutdown-gpios = <&gpio 67 0>;
+				clocks = <&wifi32k>;
+				clock-names = "lpo";
+				max-speed = <2000000>;
+			};
 		};
 
 		usb2_phy0: phy@fe03c000 {

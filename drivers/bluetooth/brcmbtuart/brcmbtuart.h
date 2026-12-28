@@ -66,6 +66,8 @@ typedef struct _BRCMBT_PACKET
     UCHAR Data[ANYSIZE_ARRAY];
 } BRCMBT_PACKET, *PBRCMBT_PACKET;
 
+typedef struct _BRCM_PIN_LAYOUT BRCM_PIN_LAYOUT;
+
 typedef struct _BRCMBT_DEVICE
 {
     WDFDEVICE Device;
@@ -77,6 +79,7 @@ typedef struct _BRCMBT_DEVICE
     ULONG GpioRegisterLength;
     PVOID MuxRegisters;
     ULONG MuxRegisterLength;
+    const BRCM_PIN_LAYOUT *Pins;
     ULONG ShutdownPin;
     BOOLEAN ShutdownActiveLow;
     BOOLEAN HasShutdown;
