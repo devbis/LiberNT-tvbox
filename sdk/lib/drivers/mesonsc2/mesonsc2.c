@@ -12,6 +12,7 @@
 
 #define SC2_CLOCK_GATES0        0x044
 #define SC2_CLOCK_GATES1        0x048
+#define SC2_CLOCK_GATES2        0x04C
 
 #define SC2_RESET_LEVEL         0x040
 #define SC2_RESET_COUNT         (6 * 32)
@@ -37,6 +38,7 @@ static const SC2_CLOCK_GATE Sc2ClockGates[] =
     { 0x11A, SC2_CLOCK_GATES1, 3 },
     { 0x11F, SC2_CLOCK_GATES1, 9 },
     { 0x127, SC2_CLOCK_GATES1, 26 },
+    { 0x12F, SC2_CLOCK_GATES2, 4 },
 };
 
 static

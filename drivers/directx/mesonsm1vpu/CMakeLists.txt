@@ -10,7 +10,7 @@ add_library(mesonsm1vpu MODULE
     ${CMAKE_CURRENT_BINARY_DIR}/mesonsm1vpu.def)
 
 set_module_type(mesonsm1vpu kernelmodedriver)
-target_link_libraries(mesonsm1vpu mesonsm1vpu_softgpu displib fdtdrv)
+target_link_libraries(mesonsm1vpu mesonsm1vpu_softgpu displib fdtdrv mesonsc2)
 add_importlibs(mesonsm1vpu ntoskrnl hal)
 add_pch(mesonsm1vpu ${SOFTGPU_ENGINE_DIR}/softgpu.h platform_meson.c)
 add_cd_file(TARGET mesonsm1vpu DESTINATION reactos/system32/drivers FOR all)

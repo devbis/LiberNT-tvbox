@@ -421,7 +421,7 @@ Msm1SetMode(
     }
     if (Mode->Width == Context->Width && Mode->Height == Context->Height)
         return STATUS_SUCCESS;
-    if (!Msm1HdmiModeSupported(Mode->Width, Mode->Height))
+    if (!Msm1HdmiModeSupported(&Context->Tree, Mode->Width, Mode->Height))
         return STATUS_GRAPHICS_INVALID_VIDEO_PRESENT_SOURCE_MODE;
 
     /* Re-time the live output, then point the OSD at the new frame size; the buffer stays the 1080p-sized one */
@@ -461,7 +461,7 @@ Msm1OpenTree(
     Status = FdtDriverOpen(PhysicalDeviceObject, Tree);
     if (NT_SUCCESS(Status))
         return Status;
-    return FdtDriverOpenByCompatible("amlogic,meson-g12a-vpu", Tree);
+    return Msm1OpenDisplayNode(Tree);
 }
 
 NTSTATUS
@@ -469,8 +469,6 @@ SoftGpuPlatformValidatePdo(
     _In_ PDEVICE_OBJECT PhysicalDeviceObject)
 {
     FDT_DRIVER_TREE Tree;
-    const VOID *Compatible;
-    ULONG Length;
     NTSTATUS Status;
     BOOLEAN Match;
 
@@ -479,9 +477,7 @@ SoftGpuPlatformValidatePdo(
     Status = Msm1OpenTree(PhysicalDeviceObject, &Tree);
     if (!NT_SUCCESS(Status))
         return Status;
-    Compatible = FdtGetProperty(&Tree.Fdt, Tree.Node, "compatible", &Length);
-    Match = Compatible != NULL &&
-            FdtStringListContains(Compatible, Length, "amlogic,meson-g12a-vpu");
+    Match = Msm1FindSoc(&Tree) != NULL;
     FdtDriverClose(&Tree);
     return Match ? STATUS_SUCCESS : STATUS_DEVICE_CONFIGURATION_ERROR;
 }
@@ -547,6 +543,12 @@ SoftGpuPlatformQueryStart(
         goto Failure;
     }
 
+    Status = Msm1HdmiPrepare(&Context->Tree);
+    if (!NT_SUCCESS(Status))
+    {
+        DbgPrintEx(101, 0, "MESONSM1VPU: no usable HDMI transmitter 0x%08lx\n", Status);
+        goto Failure;
+    }
     Msm1SaveOutput(Context);
     Status = Msm1HdmiColdStart(&Context->Tree, Context->Vpu, Context->VpuSize, &Width, &Height);
     if (!NT_SUCCESS(Status))
@@ -637,7 +639,7 @@ SoftGpuPlatformQueryStart(
     Config->Modes[0].Pitch = Pitch;
     Config->Modes[0].PlatformMode = 0;
     Config->SetMode = Msm1SetMode;
-    Config->ChipType = L"Amlogic S905X3 (SM1) VPU";
+    Config->ChipType = Msm1FindSoc(&Context->Tree)->ChipType;
     Config->DacType = L"Internal HDMI transmitter (Synopsys DesignWare)";
     Config->BiosString = L"U-Boot";
     {
@@ -649,7 +651,7 @@ SoftGpuPlatformQueryStart(
             ULONG ExtraPitch = Extra[k].W * SOFTGPU_DISPLAY_BYTES_PER_PIXEL;
 
             if ((Extra[k].W == Width && Extra[k].H == Height) ||
-                !Msm1HdmiModeSupported(Extra[k].W, Extra[k].H) ||
+                !Msm1HdmiModeSupported(&Context->Tree, Extra[k].W, Extra[k].H) ||
                 !Msm1HdmiEdidAllowsMode(Config->Edid, Config->EdidLength, Extra[k].W, Extra[k].H) ||
                 (ULONGLONG)ExtraPitch * Extra[k].H > SlabSize)
                 continue;

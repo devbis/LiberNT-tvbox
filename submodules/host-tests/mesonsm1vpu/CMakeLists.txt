@@ -1,6 +1,6 @@
 # PROJECT:     LiberNT host-native tests
 # LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
-# PURPOSE:     Amlogic SM1 display driver host tests
+# PURPOSE:     Amlogic display driver host tests
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/phy_switch.h
@@ -17,3 +17,7 @@ host_c_test(NAME mesonsm1vpu.canvas SOURCE t_canvas.c
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/canvas_registers.h ${CMAKE_CURRENT_BINARY_DIR}/canvas_read.h
     INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
 
+host_c_test(NAME mesonsm1vpu.board SOURCE t_board.c
+    INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/stub ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/mesonsm1vpu
+    DEFINES UNIT_TEST VONTAR_X3_DTB="${REACTOS_HOST_SOURCE_ROOT}/media/boot/amlogic/meson-sm1-hk1box-vontar-x3.dtb"
+            VONTAR_X4_DTB="${REACTOS_HOST_SOURCE_ROOT}/media/boot/amlogic/vontar-x4/vontar-x4.dtb")

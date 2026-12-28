@@ -15,6 +15,7 @@
 
 #include "softgpu.h"
 #include <libernt/drivers/fdtdrv.h>
+#include <libernt/drivers/mesonsc2.h>
 #include "hdmi_meson.h"
 
 #define HDMI_REG(Reg) ((ULONG)(Reg) << 2)
@@ -244,6 +245,8 @@
 #define RESET_BANK_BITS        32
 
 #define HDMI_TX_PHYS           0xff600000ULL
+#define SC2_HDMI_TX_PHYS       0xfe300000ULL
+#define SC2_HDMI_PHY_BANDGAP   0x000b4242 /* vendor hdmitx_phy_bandgap_en_sc2 */
 #define HDMI_RESET_PHYS        0xffd01004ULL
 #define HDMI_TX_MIN_SIZE       0x10000
 
@@ -289,8 +292,17 @@ static const HDMI_TIMING HdmiTimings[] =
 
 #define HDMI_TIMING_COUNT      (sizeof(HdmiTimings) / sizeof(HdmiTimings[0]))
 
+static const MSM1_SOC Msm1Socs[] =
+{
+    { "amlogic,meson-g12a-vpu", "amlogic,meson-g12a-dw-hdmi", HDMI_TX_PHYS, HHI_HDMI_PHY_CNTL0, 0, HHI_MIN_SIZE,
+      FALSE, FALSE, L"Amlogic S905X3 (SM1) VPU" },
+    { "amlogic,meson-sc2-vpu", "amlogic,meson-sc2-dw-hdmi", SC2_HDMI_TX_PHYS, 0, SC2_HDMI_PHY_BANDGAP, 2 * sizeof(ULONG),
+      TRUE, TRUE, L"Amlogic S905X4 (SC2) VPU" },
+};
+
 typedef struct _HDMI_ENV
 {
+    const MSM1_SOC *Soc;
     PFDT_DRIVER_TREE VpuTree;
     PUCHAR Vpu;
     ULONG VpuSize;
@@ -322,6 +334,34 @@ static const LONG HdmiOsd1MatrixRgbToYuv709[] =
 {
     186, 627, 63, -102, -344, 448, 448, -406, -40
 };
+
+const MSM1_SOC *
+Msm1FindSoc(_In_ PFDT_DRIVER_TREE Tree)
+{
+    const VOID *Compatible;
+    ULONG Length, Index;
+
+    Compatible = FdtGetProperty(&Tree->Fdt, Tree->Node, "compatible", &Length);
+    for (Index = 0; Compatible != NULL && Index < RTL_NUMBER_OF(Msm1Socs); ++Index)
+        if (FdtStringListContains(Compatible, Length, Msm1Socs[Index].Vpu))
+            return &Msm1Socs[Index];
+    return NULL;
+}
+
+NTSTATUS
+Msm1OpenDisplayNode(_Out_ PFDT_DRIVER_TREE Tree)
+{
+    NTSTATUS Status = STATUS_NOT_FOUND;
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Msm1Socs); ++Index)
+    {
+        Status = FdtDriverOpenByCompatible(Msm1Socs[Index].Vpu, Tree);
+        if (NT_SUCCESS(Status))
+            break;
+    }
+    return Status;
+}
 
 static VOID
 HdmiDelayMs(
@@ -456,6 +496,32 @@ HdmiMapBlock(
     if (*Base == NULL || *Size < MinSize || Found != Address)
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+HdmiMapTransmitter(_Inout_ PHDMI_ENV Env)
+{
+    if (Env->Soc == NULL)
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    return HdmiMapBlock(&Env->TxTree, &Env->TxOpen, &Env->Tx, &Env->TxSize,
+                        Env->Soc->Transmitter, Env->Soc->TransmitterPhys, HDMI_TX_MIN_SIZE);
+}
+
+/* A read of the transmitter without its clock hangs the CPU, so this comes before any other call. */
+NTSTATUS
+Msm1HdmiPrepare(_In_ PFDT_DRIVER_TREE VpuTree)
+{
+    HDMI_ENV Env;
+    NTSTATUS Status;
+
+    RtlZeroMemory(&Env, sizeof(Env));
+    Env.VpuTree = VpuTree;
+    Env.Soc = Msm1FindSoc(VpuTree);
+    Status = HdmiMapTransmitter(&Env);
+    if (NT_SUCCESS(Status) && Env.Soc->ClockGated)
+        Status = MesonSc2EnableClock(&Env.TxTree, Env.TxTree.Node, 0);
+    HdmiReleaseEnv(&Env);
+    return Status;
 }
 
 static VOID
@@ -703,15 +769,33 @@ HdmiEncpProgram(_In_ PHDMI_ENV Env, _In_ const HDMI_TIMING *T)
 }
 
 static VOID
+HdmiVppSize(_In_ PHDMI_ENV Env, _In_ const HDMI_TIMING *T)
+{
+    VpuWrite(Env, VPP_POSTBLEND_H_SIZE, T->Width | (T->Height << 16));
+    VpuWrite(Env, VPP_OSD1_BLD_H_SCOPE, T->Width - 1);
+    VpuWrite(Env, VPP_OSD1_BLD_V_SCOPE, T->Height - 1);
+    VpuWrite(Env, VPP_OUT_H_V_SIZE, (T->Width << 16) | T->Height);
+}
+
+/* The vendor loader of the Vontar X4 keeps the overscan area of Android here, so the encoder tells the real size. */
+static VOID
+HdmiFixLoaderSize(_In_ PHDMI_ENV Env)
+{
+    ULONG Width = VpuRead(Env, ENCP_VIDEO_HAVON_END) - VpuRead(Env, ENCP_VIDEO_HAVON_BEGIN) + 1;
+    ULONG Height = VpuRead(Env, ENCP_VIDEO_VAVON_ELINE) - VpuRead(Env, ENCP_VIDEO_VAVON_BLINE) + 1;
+    const HDMI_TIMING *T = HdmiFindTiming(Width, Height);
+
+    DbgPrintEx(101, 0, "MESONSM1VPU: the encoder drives %lux%lu\n", Width, Height);
+    if (T != NULL && VpuRead(Env, VPP_OUT_H_V_SIZE) != ((Width << 16) | Height))
+        HdmiVppSize(Env, T);
+}
+
+static VOID
 HdmiVppProgram(_In_ PHDMI_ENV Env, _In_ const HDMI_TIMING *T)
 {
     ULONG Index;
-    ULONG MODE_WIDTH = T->Width, MODE_HEIGHT = T->Height;
 
-    VpuWrite(Env, VPP_POSTBLEND_H_SIZE, MODE_WIDTH | (MODE_HEIGHT << 16));
-    VpuWrite(Env, VPP_OSD1_BLD_H_SCOPE, MODE_WIDTH - 1);
-    VpuWrite(Env, VPP_OSD1_BLD_V_SCOPE, MODE_HEIGHT - 1);
-    VpuWrite(Env, VPP_OUT_H_V_SIZE, (MODE_WIDTH << 16) | MODE_HEIGHT);
+    HdmiVppSize(Env, T);
 
     VpuWrite(Env, VPP_WRAP_OSD1_MATRIX_PRE_OFFSET0_1, 0);
     VpuWrite(Env, VPP_WRAP_OSD1_MATRIX_PRE_OFFSET2, 0);
@@ -962,9 +1046,11 @@ HdmiProbeEdid(
 static VOID
 HdmiPhyReset(_In_ PHDMI_ENV Env)
 {
-    HhiUpdate(Env, HHI_HDMI_PHY_CNTL1, 0xf, 0xf);
+    ULONG PhyClock = Env->Soc->PhyControl + sizeof(ULONG);
+
+    HhiUpdate(Env, PhyClock, 0xf, 0xf);
     HdmiDelayMs(2);
-    HhiUpdate(Env, HHI_HDMI_PHY_CNTL1, 0xf, 0xe);
+    HhiUpdate(Env, PhyClock, 0xf, 0xe);
     HdmiDelayMs(2);
 }
 
@@ -975,16 +1061,16 @@ HdmiPhySwitch(_In_ PHDMI_ENV Env, _Inout_ PULONG PhyControl, _In_ BOOLEAN On)
 
     if (!On)
     {
-        ULONG Live = HhiRead(Env, HHI_HDMI_PHY_CNTL0);
+        ULONG Live = HhiRead(Env, Env->Soc->PhyControl);
 
-        if (Live != 0)
+        if (Live != Env->Soc->PhyIdle)
             *PhyControl = Live;
-        HhiWrite(Env, HHI_HDMI_PHY_CNTL0, 0);
+        HhiWrite(Env, Env->Soc->PhyControl, Env->Soc->PhyIdle);
         return;
     }
     if (*PhyControl == 0)
         return;
-    HhiWrite(Env, HHI_HDMI_PHY_CNTL0, *PhyControl);
+    HhiWrite(Env, Env->Soc->PhyControl, *PhyControl);
     *PhyControl = 0;
     HdmiDelayMs(2);
     for (Pass = 0; Pass < 3; ++Pass)
@@ -1148,16 +1234,25 @@ HdmiStart(
     Env.VpuTree = VpuTree;
     Env.Vpu = Vpu;
     Env.VpuSize = VpuSize;
+    Env.Soc = Msm1FindSoc(VpuTree);
+    if (Env.Soc == NULL)
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
 
     if (KeepLoaderMode && HdmiAlreadyActive(&Env))
     {
-        ULONG Out = VpuRead(&Env, VPP_OUT_H_V_SIZE);
+        ULONG Out;
 
+        if (Env.Soc->KeepsLoaderTiming)
+            HdmiFixLoaderSize(&Env);
+        Out = VpuRead(&Env, VPP_OUT_H_V_SIZE);
         *Width = Out >> 16;
         *Height = Out & 0xffff;
         DbgPrintEx(101, 0, "MESONSM1VPU: loader already drives HDMI at %lux%lu\n", *Width, *Height);
         return STATUS_SUCCESS;
     }
+
+    if (Env.Soc->KeepsLoaderTiming)
+        return STATUS_NOT_SUPPORTED;
 
     Env.Hhi = FdtDriverMapReg(VpuTree, VpuTree->Node, 1, &Found, &Env.HhiSize);
     if (Env.Hhi == NULL || Env.HhiSize < HHI_MIN_SIZE)
@@ -1166,8 +1261,7 @@ HdmiStart(
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     }
 
-    Status = HdmiMapBlock(&Env.TxTree, &Env.TxOpen, &Env.Tx, &Env.TxSize,
-                          "amlogic,meson-g12a-dw-hdmi", HDMI_TX_PHYS, HDMI_TX_MIN_SIZE);
+    Status = HdmiMapTransmitter(&Env);
     if (!NT_SUCCESS(Status))
         goto Done;
     Status = HdmiMapBlock(&Env.ResetTree, &Env.ResetOpen, &Env.Reset, &Env.ResetSize,
@@ -1262,7 +1356,8 @@ Msm1HdmiSetSignal(
     RtlZeroMemory(&Env, sizeof(Env));
     Env.VpuTree = VpuTree;
     Env.Hhi = FdtDriverMapReg(VpuTree, VpuTree->Node, 1, &Found, &Env.HhiSize);
-    if (Env.Hhi != NULL && Env.HhiSize >= HHI_MIN_SIZE)
+    Env.Soc = Msm1FindSoc(VpuTree);
+    if (Env.Hhi != NULL && Env.Soc != NULL && Env.HhiSize >= Env.Soc->PhyRegionSize)
         HdmiPhySwitch(&Env, PhyControl, On);
     else
         Status = STATUS_DEVICE_CONFIGURATION_ERROR;
@@ -1279,8 +1374,8 @@ Msm1HdmiSinkPresent(_In_ PFDT_DRIVER_TREE VpuTree)
 
     RtlZeroMemory(&Env, sizeof(Env));
     Env.VpuTree = VpuTree;
-    if (NT_SUCCESS(HdmiMapBlock(&Env.TxTree, &Env.TxOpen, &Env.Tx, &Env.TxSize,
-                                "amlogic,meson-g12a-dw-hdmi", HDMI_TX_PHYS, HDMI_TX_MIN_SIZE)))
+    Env.Soc = Msm1FindSoc(VpuTree);
+    if (NT_SUCCESS(HdmiMapTransmitter(&Env)))
         Present = TopRead(&Env, TOP_STAT0) != 0;
     HdmiReleaseEnv(&Env);
     return Present;
@@ -1300,9 +1395,11 @@ Msm1HdmiVerticalWindow(_In_ ULONG Width, _In_ ULONG Height, _Out_ PULONG FirstLi
 }
 
 BOOLEAN
-Msm1HdmiModeSupported(_In_ ULONG Width, _In_ ULONG Height)
+Msm1HdmiModeSupported(_In_ PFDT_DRIVER_TREE VpuTree, _In_ ULONG Width, _In_ ULONG Height)
 {
-    return HdmiFindTiming(Width, Height) != NULL;
+    const MSM1_SOC *Soc = Msm1FindSoc(VpuTree);
+
+    return Soc != NULL && !Soc->KeepsLoaderTiming && HdmiFindTiming(Width, Height) != NULL;
 }
 
 NTSTATUS
@@ -1341,8 +1438,8 @@ Msm1HdmiReadEdid(
 
     RtlZeroMemory(&Env, sizeof(Env));
     Env.VpuTree = VpuTree;
-    Status = HdmiMapBlock(&Env.TxTree, &Env.TxOpen, &Env.Tx, &Env.TxSize,
-                          "amlogic,meson-g12a-dw-hdmi", HDMI_TX_PHYS, HDMI_TX_MIN_SIZE);
+    Env.Soc = Msm1FindSoc(VpuTree);
+    Status = HdmiMapTransmitter(&Env);
     if (!NT_SUCCESS(Status))
         goto Done;
 
