@@ -435,6 +435,8 @@
 			clocks = <&clkc 0x119>;
 			power-domains = <&pwrc 10>;
 			sound-dai = <&hdmi_tx>;
+			/* TODO: enable once clean sound was heard on the box */
+			status = "disabled";
 		};
 
 		gpu@fe400000 {

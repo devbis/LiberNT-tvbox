@@ -25,10 +25,9 @@ interrupts. After changing the source, compile it and commit both files:
 
     dtc -I dts -O dtb -o vontar-x4.dtb vontar-x4.dts
 
-The tree enables the USB host, the SDIO slot of the Wi-Fi radio, Bluetooth, Ethernet, the display, the GPU, HDMI sound,
-the temperature sensors, the infrared receiver and the RNG. SD card and eMMC are described but `disabled`, so LiberNT does
-not touch the eMMC. The clock numbers
-are those of the vendor tree.
+The tree enables the USB host, the SDIO slot of the Wi-Fi radio, Bluetooth, Ethernet, the display, the GPU, the
+temperature sensors, the infrared receiver and the RNG. HDMI sound, SD card and eMMC are described but `disabled`, so
+LiberNT has no sound on this box and does not touch the eMMC. The clock numbers are those of the vendor tree.
 
 `sdk/lib/drivers/mesonsc2` switches on clocks, resets and power domains named by a node:
 
@@ -168,6 +167,9 @@ is checked in the host test only.
 
 ### HDMI sound
 
+**Switched off**: the audio node is `disabled` until clean sound was heard on the box. To try it, change `status` to
+`okay` and build the DTB again.
+
 `mesonsm1hdmi`, the sound driver of the X3, drives the X4 too; `MesonAudioSc2` in `audiopath.c` holds the differences. Host
 test `audio.meson_path`. The registers come from the vendor `auge` driver.
 
@@ -177,7 +179,8 @@ test `audio.meson_path`. The registers come from the vendor `auge` driver.
   register of the X3 (`0x3004`) does not report it here, and Windows programs then see no sound device.
 
 Checked on the box: the sound device appears and a five second tone plays at 48.0 kHz by the position of the hardware.
-Nobody has listened to it yet.
+The TV stays silent, because the boot loader leaves the sound of the HDMI transmitter off and this driver does not switch
+it on.
 
 ### Infrared receiver and RNG
 
