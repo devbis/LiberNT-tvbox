@@ -9,6 +9,7 @@
 #include <ntddkbd.h>
 #include <kbdmou.h>
 #include <libernt/drivers/fdtdrv.h>
+#include <libernt/drivers/mesonsc2.h>
 
 #include "nec.h"
 #include "keymap.h"
@@ -32,8 +33,8 @@
 #define MESONIR_REGISTERS_LENGTH    0x24
 #define MESONIR_TICK_US             10
 
-#define MESONIR_PIN                 5
 #define MESONIR_PIN_FUNCTION        1UL
+#define MESONIR_PIN_SHIFT           20
 
 #define MESONIR_QUEUE_SIZE          8
 #define MESONIR_RELEASE_MS          250
@@ -253,20 +254,56 @@ MesonIrReleaseDpc(
     KeReleaseSpinLockFromDpcLevel(&Extension->Lock);
 }
 
-/* Routes the receiver to its pin, GPIOAO_5 on the G12A family, as the pinctrl-0 of the node asks */
+typedef struct _MESONIR_PIN
+{
+    PCSTR Controller;
+    PCSTR Group;
+    ULONG Offset;
+    BOOLEAN Sc2Clock;
+} MESONIR_PIN;
+
+/* GPIOAO_5 on the G12A family, GPIOD_5 on the SC2 */
+static const MESONIR_PIN MesonIrPins[] =
+{
+    { "amlogic,meson-g12a-aobus-pinctrl", "remote_ao_input", 0x00, FALSE },
+    { "amlogic,meson-sc2-periphs-pinctrl", "remote_input_d5", 0x40, TRUE },
+};
+
+static const MESONIR_PIN *
+MesonIrFindPin(
+    _In_ PFDT_DRIVER_TREE Tree,
+    _In_ ULONG Controller,
+    _In_ ULONG Mux)
+{
+    const VOID *Compatible, *Groups;
+    ULONG CompatibleLength, GroupsLength, Index;
+
+    PAGED_CODE();
+    Compatible = FdtGetProperty(&Tree->Fdt, Controller, "compatible", &CompatibleLength);
+    Groups = FdtGetProperty(&Tree->Fdt, Mux, "groups", &GroupsLength);
+    if (Compatible == NULL || Groups == NULL)
+        return NULL;
+    for (Index = 0; Index < RTL_NUMBER_OF(MesonIrPins); ++Index)
+    {
+        if (FdtStringListContains(Compatible, CompatibleLength, MesonIrPins[Index].Controller) &&
+            FdtStringListContains(Groups, GroupsLength, MesonIrPins[Index].Group))
+            return &MesonIrPins[Index];
+    }
+    return NULL;
+}
+
+/* Routes the receiver to its pin, as the pinctrl-0 of the node asks */
 static NTSTATUS
 MesonIrSelectPin(
     _In_ PMESONIR_EXTENSION Extension)
 {
-    const ULONG Shift = MESONIR_PIN * 4;
+    const MESONIR_PIN *Pin;
     FDT_DRIVER_TREE Tree;
     ULONG Phandle, Pins, Mux, Controller, Bank, Index, Length;
-    const VOID *Property;
     PUCHAR Registers;
     PULONG Register;
     NTSTATUS Status;
 
-    C_ASSERT(MESONIR_PIN < 8);
     PAGED_CODE();
     Status = FdtDriverOpen(Extension->Pdo, &Tree);
     if (!NT_SUCCESS(Status))
@@ -282,12 +319,16 @@ MesonIrSelectPin(
     Controller = FdtDriverFindParentNode(&Tree, Pins);
     if (Mux == FDT_NO_NODE || Controller == FDT_NO_NODE)
         goto Exit;
-    Property = FdtGetProperty(&Tree.Fdt, Mux, "groups", &Length);
-    if (Property == NULL || !FdtStringListContains(Property, Length, "remote_ao_input"))
+    Pin = MesonIrFindPin(&Tree, Controller, Mux);
+    if (Pin == NULL)
         goto Exit;
-    Property = FdtGetProperty(&Tree.Fdt, Controller, "compatible", &Length);
-    if (Property == NULL || !FdtStringListContains(Property, Length, "amlogic,meson-g12a-aobus-pinctrl"))
-        goto Exit;
+    if (Pin->Sc2Clock)
+    {
+        Status = MesonSc2EnableClock(&Tree, Tree.Node, 0);
+        if (!NT_SUCCESS(Status))
+            goto Exit;
+        Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
 
     for (Bank = FdtFirstChild(&Tree.Fdt, Controller); Bank != FDT_NO_NODE; Bank = FdtNextSibling(&Tree.Fdt, Bank))
     {
@@ -305,10 +346,11 @@ MesonIrSelectPin(
         Status = STATUS_INSUFFICIENT_RESOURCES;
         goto Exit;
     }
-    if (Length >= sizeof(ULONG))
+    if (Length >= Pin->Offset + sizeof(ULONG))
     {
-        Register = (PULONG)Registers;
-        WRITE_REGISTER_ULONG(Register, (READ_REGISTER_ULONG(Register) & ~(0xFUL << Shift)) | (MESONIR_PIN_FUNCTION << Shift));
+        Register = (PULONG)(Registers + Pin->Offset);
+        WRITE_REGISTER_ULONG(Register, (READ_REGISTER_ULONG(Register) & ~(0xFUL << MESONIR_PIN_SHIFT)) |
+                                       (MESONIR_PIN_FUNCTION << MESONIR_PIN_SHIFT));
         Status = STATUS_SUCCESS;
     }
     Tree.Io->Unmap(Registers, Length);

@@ -26,8 +26,8 @@ interrupts. After changing the source, compile it and commit both files:
     dtc -I dts -O dtb -o vontar-x4.dtb vontar-x4.dts
 
 The tree enables the USB host, the SDIO slot of the Wi-Fi radio, Bluetooth, Ethernet, the display, the GPU, HDMI
-sound and the temperature sensors.
-SD card, eMMC, infrared and RNG are described but `disabled`, so LiberNT does not touch the eMMC. The clock numbers
+sound, the temperature sensors and the infrared receiver.
+SD card, eMMC and RNG are described but `disabled`, so LiberNT does not touch the eMMC. The clock numbers
 are those of the vendor tree.
 
 `sdk/lib/drivers/mesonsc2` switches on clocks, resets and power domains named by a node:
@@ -173,6 +173,11 @@ test `audio.meson_path`. The registers come from the vendor `auge` driver.
 
 Checked on the box: the sound device appears and a five second tone plays at 48.0 kHz by the position of the hardware.
 Nobody has listened to it yet.
+
+### Infrared receiver
+
+- `mesonir`: receiver `0xfe084040`, clock `0x118`, GPIOD_5 function 1. The key tables are those of the vendor tree. Host
+  tests `mesonir.board` and `mesonir.nec_decoder`. On the box the driver starts; no button was pressed yet.
 
 ### Screen in the boot loader
 
