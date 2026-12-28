@@ -212,6 +212,13 @@
 			#phy-cells = <0>;
 		};
 
+		/* The second region is the 100 MHz reference PLL that the PHY shares with PCIe */
+		usb3_phy: phy@fe02a000 {
+			compatible = "amlogic,sc2-usb3-phy";
+			reg = <0x0 0xfe02a000 0x0 0x2000>, <0x0 0xfe008140 0x0 0x1c>;
+			#phy-cells = <0>;
+		};
+
 		usb@fe03a000 {
 			compatible = "amlogic,meson-sc2-usb-ctrl";
 			reg = <0x0 0xfe03a000 0x0 0xa0>;
@@ -221,7 +228,7 @@
 			clocks = <&clkc 0x127>;
 			resets = <&reset 4>;
 			power-domains = <&pwrc 6>;
-			phys = <&usb2_phy0>, <&usb2_phy1>;
+			phys = <&usb2_phy0>, <&usb2_phy1>, <&usb3_phy>;
 			dr_mode = "host";
 
 			usb@fde00000 {
@@ -229,7 +236,7 @@
 				reg = <0x0 0xfde00000 0x0 0x100000>;
 				interrupts = <0 130 4>;
 				dr_mode = "host";
-				maximum-speed = "high-speed";
+				maximum-speed = "super-speed";
 			};
 		};
 
