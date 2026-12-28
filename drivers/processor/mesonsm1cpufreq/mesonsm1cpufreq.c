@@ -1,5 +1,5 @@
 /*
- * PROJECT:     LiberNT Amlogic S905X3 (SM1) CPU frequency driver
+ * PROJECT:     LiberNT Amlogic S905X3 (SM1) and S905X4 (SC2) CPU frequency driver
  * LICENSE:     GPL-3.0-or-later
  * PURPOSE:     Runtime CPU frequency scaling for the kernel processor power manager
  * COPYRIGHT:   Copyright 2026 LiberNT contributors
@@ -23,10 +23,16 @@
  * regulator and a calibrated temperature sensor; otherwise it refuses to
  * start and changes nothing.
  *
+ * On the SC2 the secure monitor owns the CPU clock registers and sys_pll, so
+ * the driver asks it for each step. The cluster logic (DSU) must stay below
+ * the fastest CPU clocks and gets fclk_div2 of its own. The operating points
+ * and the regulator steps are those of the Vontar X4 vendor device tree.
+ *
  * Thermal protection: the CPU temperature sensor is polled every 250 ms.
  * Trips follow the board device tree (passive 85 C, hot 95 C) plus a driver
  * trip at 105 C below the critical 110 C:
  *   >= 85 C: at most 1608 MHz;  >= 95 C: 1200 MHz;  >= 105 C: 1000 MHz
+ * The SC2 is critical at 105 C, so its last trip is at 100 C.
  * with 2 C hysteresis. The cap is enforced by this driver itself and is also
  * reported to the PPM as a performance constraint. A sensor that stops
  * answering drops the CPU to the slowest state.
@@ -40,6 +46,7 @@
 #include <pepfx.h>
 #include <drivers/ppmproc.h>
 #include <libernt/drivers/fdtdrv.h>
+#include <libernt/drivers/mesonsc2.h>
 
 #define LOG(...) DbgPrintEx(101, 0, "MESONSM1CPUFREQ: " __VA_ARGS__)
 
@@ -62,7 +69,6 @@
 #define PLL_EN                  (1UL << 28)
 #define PLL_RESET               (1UL << 29)
 #define PLL_LOCK                (1UL << 31)
-#define PLL_M_MIN               128
 #define PLL_M_MAX               250
 #define FCLK_DIV2_GATE          (1UL << 24)
 #define XTAL_HZ                 24000000ULL
@@ -84,6 +90,27 @@
 #define CLOCK_SWITCH_SETTLE_US  100
 #define PLL_LOCK_TIMEOUT_US     2000
 
+#define SC2_SYS_PLL_CTRL0       0x000
+#define SC2_FIX_PLL_CTRL0       0x040
+#define SC2_PLL_REGION          1
+#define SC2_TRIM_REGION         1
+#define SC2_PWM_IJ_PHYS         0xfe060000ULL
+#define SC2_TSENSOR_PHYS        0xfe020000ULL
+#define SC2_SMC_PLL             0x8200009AUL
+#define SC2_SMC_CPU_CLOCK       0x8200009BUL
+#define SC2_PLL_PREPARE         0
+#define SC2_PLL_START           1
+#define SC2_PLL_RESTART_US      10
+#define SC2_READ_CPU            0
+#define SC2_READ_DSU            1
+#define SC2_READ_CORES          6
+#define SC2_SET_CPU             7
+#define SC2_SET_CORES           8
+#define SC2_SET_DSU             9
+#define SC2_DYN_SEL_SHIFT       10
+#define SC2_FINAL_SEL_SHIFT     11
+#define SC2_DSU_OWN_SHIFT       27
+
 #define PWM_BASE_PHYS           0xff802000ULL
 #define PWM_REG_B               0x04
 #define PWM_MISC_AB             0x08
@@ -94,10 +121,7 @@
 #define PWM_MISC_B_CONSTANT     (1UL << 29)
 #define PWM_MIN_SIZE            (PWM_MISC_AB + sizeof(ULONG))
 
-#define VDDCPU_MIN_UV           720000UL
-#define VDDCPU_MAX_UV           1022000UL
 #define VDDCPU_TOLERANCE_UV     25000UL
-#define VDDCPU_SETTLE_US        500
 
 #define SEC_AO_PHYS             0xff800140ULL
 #define SEC_AO_CPU_TRIM         0x128
@@ -121,7 +145,6 @@
 #define THERMAL_HYSTERESIS_MC   2000
 #define THERMAL_TRIP1_MC        85000
 #define THERMAL_TRIP2_MC        95000
-#define THERMAL_TRIP3_MC        105000
 #define THERMAL_MAX_BAD_READS   3
 
 typedef struct _CPUFREQ_OPP
@@ -132,7 +155,39 @@ typedef struct _CPUFREQ_OPP
     ULONG PllOd;
 } CPUFREQ_OPP;
 
-static const CPUFREQ_OPP CpuFreqOpps[] =
+typedef struct _CPUFREQ_EXTENSION CPUFREQ_EXTENSION, *PCPUFREQ_EXTENSION;
+
+typedef struct _CPUFREQ_SOC
+{
+    PCSTR Compatible;
+    ULONG64 SensorAddress;
+    PCSTR PwmCompatible;
+    ULONG64 PwmAddress;
+    ULONG SysPll;
+    ULONG FixPll;
+    ULONG PllMMin;
+    ULONG TrimOffset;
+    ULONG PwmEnable;
+    ULONG PwmCountBias;
+    ULONG MinMicrovolts;
+    ULONG MaxMicrovolts;
+    ULONG StepMicrovolts;
+    ULONG SettleMicroseconds;
+    LONG Trip3Millidegrees;
+    const CPUFREQ_OPP *Opps;
+    ULONG OppCount;
+    LONG Cap1State;
+    LONG Cap2State;
+    NTSTATUS (*Open)(_In_ PCPUFREQ_EXTENSION Extension);
+    ULONG (*ReadCpuClock)(_In_ PCPUFREQ_EXTENSION Extension);
+    ULONG (*ReadCoreClocks)(_In_ PCPUFREQ_EXTENSION Extension);
+    BOOLEAN (*SeparateDsu)(_In_ PCPUFREQ_EXTENSION Extension);
+    BOOLEAN (*Park)(_In_ PCPUFREQ_EXTENSION Extension);
+    BOOLEAN (*ProgramPll)(_In_ PCPUFREQ_EXTENSION Extension, _In_ const CPUFREQ_OPP *Opp);
+    BOOLEAN (*UsePll)(_In_ PCPUFREQ_EXTENSION Extension);
+} CPUFREQ_SOC;
+
+static const CPUFREQ_OPP Sm1Opps[] =
 {
     { 2100, 1022000, 175, 1 },
     { 2016, 1000000, 168, 1 },
@@ -145,13 +200,19 @@ static const CPUFREQ_OPP CpuFreqOpps[] =
     { 1200,  780000, 200, 2 },
     { 1000,  770000,   0, 0 },
 };
-#define CPUFREQ_OPP_COUNT   RTL_NUMBER_OF(CpuFreqOpps)
-#define CPUFREQ_PARK_STATE  (CPUFREQ_OPP_COUNT - 1)
-#define THERMAL_CAP1_STATE  5
-#define THERMAL_CAP2_STATE  8
-#define THERMAL_CAP3_STATE  9
 
-C_ASSERT(THERMAL_CAP3_STATE == CPUFREQ_OPP_COUNT - 1);
+static const CPUFREQ_OPP Sc2Opps[] =
+{
+    { 2004, 1019000, 167, 1 },
+    { 1908,  989000, 159, 1 },
+    { 1800,  959000, 150, 1 },
+    { 1704,  919000, 142, 1 },
+    { 1608,  879000, 134, 1 },
+    { 1500,  849000, 125, 1 },
+    { 1404,  839000, 234, 2 },
+    { 1200,  809000, 200, 2 },
+    { 1000,  799000,   0, 0 },
+};
 
 typedef struct _CPUFREQ_PROCESSOR
 {
@@ -167,8 +228,9 @@ typedef struct _CPUFREQ_MAPPING
     ULONG Size;
 } CPUFREQ_MAPPING;
 
-typedef struct _CPUFREQ_EXTENSION
+struct _CPUFREQ_EXTENSION
 {
+    const CPUFREQ_SOC *Soc;
     PDEVICE_OBJECT Self;
     PDEVICE_OBJECT LowerDevice;
     PDEVICE_OBJECT PhysicalDevice;
@@ -191,7 +253,7 @@ typedef struct _CPUFREQ_EXTENSION
     ULONG ProcessorCount;
     CPUFREQ_PROCESSOR Processors[CPUFREQ_MAX_PROCESSORS];
     BOOLEAN Started;
-} CPUFREQ_EXTENSION, *PCPUFREQ_EXTENSION;
+};
 
 static PCPUFREQ_EXTENSION CpuFreq;
 
@@ -235,8 +297,8 @@ MappingRelease(_Inout_ CPUFREQ_MAPPING *Map)
 static BOOLEAN
 FixedPllReady(_In_ PCPUFREQ_EXTENSION Extension)
 {
-    return (RegRead(&Extension->Hhi, HHI_FIX_PLL_CNTL0) & (PLL_EN | PLL_LOCK)) == (PLL_EN | PLL_LOCK) &&
-           (RegRead(&Extension->Hhi, HHI_FIX_PLL_CNTL1) & FCLK_DIV2_GATE) != 0;
+    return (RegRead(&Extension->Hhi, Extension->Soc->FixPll) & (PLL_EN | PLL_LOCK)) == (PLL_EN | PLL_LOCK) &&
+           (RegRead(&Extension->Hhi, Extension->Soc->FixPll + sizeof(ULONG)) & FCLK_DIV2_GATE) != 0;
 }
 
 static BOOLEAN
@@ -245,7 +307,7 @@ PwmRunning(_In_ PCPUFREQ_EXTENSION Extension)
     ULONG Misc = RegRead(&Extension->Pwm, PWM_MISC_AB);
     ULONG Value = RegRead(&Extension->Pwm, PWM_REG_B);
 
-    return (Misc & (PWM_MISC_B_EN | PWM_MISC_B_CLK_EN)) == (PWM_MISC_B_EN | PWM_MISC_B_CLK_EN) &&
+    return (Misc & Extension->Soc->PwmEnable) == Extension->Soc->PwmEnable &&
            !(Misc & PWM_MISC_B_CONSTANT) &&
            (Value & PWM_COUNT_MASK) != 0;
 }
@@ -253,44 +315,72 @@ PwmRunning(_In_ PCPUFREQ_EXTENSION Extension)
 static ULONG
 VoltageGet(_In_ PCPUFREQ_EXTENSION Extension)
 {
+    const CPUFREQ_SOC *Soc = Extension->Soc;
     ULONG Value, High, Low;
 
     if (!PwmRunning(Extension))
         return 0;
     Value = RegRead(&Extension->Pwm, PWM_REG_B);
-    High = Value >> PWM_HIGH_SHIFT;
-    Low = Value & PWM_COUNT_MASK;
-    return VDDCPU_MAX_UV - (ULONG)(((ULONGLONG)(VDDCPU_MAX_UV - VDDCPU_MIN_UV) * High) / (High + Low));
+    High = (Value >> PWM_HIGH_SHIFT) + Soc->PwmCountBias;
+    Low = (Value & PWM_COUNT_MASK) + Soc->PwmCountBias;
+    return Soc->MaxMicrovolts -
+           (ULONG)(((ULONGLONG)(Soc->MaxMicrovolts - Soc->MinMicrovolts) * High) / (High + Low));
 }
 
 static BOOLEAN
 VoltageSet(_In_ PCPUFREQ_EXTENSION Extension, _In_ ULONG Microvolts)
 {
+    const CPUFREQ_SOC *Soc = Extension->Soc;
+    ULONG Bias = Soc->PwmCountBias;
     ULONG Value, Total, High;
 
-    if (Microvolts < VDDCPU_MIN_UV || Microvolts > VDDCPU_MAX_UV || !PwmRunning(Extension))
+    if (Microvolts < Soc->MinMicrovolts || Microvolts > Soc->MaxMicrovolts || !PwmRunning(Extension))
         return FALSE;
     Value = RegRead(&Extension->Pwm, PWM_REG_B);
-    Total = (Value >> PWM_HIGH_SHIFT) + (Value & PWM_COUNT_MASK);
-    High = (ULONG)(((ULONGLONG)Total * (VDDCPU_MAX_UV - Microvolts)) / (VDDCPU_MAX_UV - VDDCPU_MIN_UV));
-    if (High >= Total)
+    Total = (Value >> PWM_HIGH_SHIFT) + (Value & PWM_COUNT_MASK) + 2 * Bias;
+    High = (ULONG)(((ULONGLONG)Total * (Soc->MaxMicrovolts - Microvolts)) / (Soc->MaxMicrovolts - Soc->MinMicrovolts));
+    if (High < Bias || High + Bias >= Total)
         return FALSE;
-    ASSERT(High < Total && Total <= 0xffff * 2);
-    RegWrite(&Extension->Pwm, PWM_REG_B, (High << PWM_HIGH_SHIFT) | (Total - High));
+    ASSERT(High < Total && Total <= 0x10000 * 2);
+    RegWrite(&Extension->Pwm, PWM_REG_B, ((High - Bias) << PWM_HIGH_SHIFT) | (Total - High - Bias));
     return TRUE;
+}
+
+static BOOLEAN
+VoltageRamp(_In_ PCPUFREQ_EXTENSION Extension, _In_ ULONG Microvolts)
+{
+    ULONG Step = Extension->Soc->StepMicrovolts;
+    ULONG Now, Next;
+
+    for (;;)
+    {
+        Now = VoltageGet(Extension);
+        if (Now == 0)
+            return FALSE;
+        Next = Microvolts;
+        if (Microvolts > Now + Step)
+            Next = Now + Step;
+        else if (Now > Microvolts + Step)
+            Next = Now - Step;
+        if (!VoltageSet(Extension, Next))
+            return FALSE;
+        if (Next == Microvolts)
+            return TRUE;
+        KeStallExecutionProcessor(Extension->Soc->SettleMicroseconds);
+    }
 }
 
 static ULONG
 SysPllMhz(_In_ PCPUFREQ_EXTENSION Extension)
 {
-    ULONG Value = RegRead(&Extension->Hhi, HHI_SYS_PLL_CNTL0);
+    ULONG Value = RegRead(&Extension->Hhi, Extension->Soc->SysPll);
     ULONG M = (Value >> PLL_M_SHIFT) & PLL_M_MASK;
     ULONG N = (Value >> PLL_N_SHIFT) & PLL_N_MASK;
     ULONG Od = (Value >> PLL_OD_SHIFT) & PLL_OD_MASK;
     ULONGLONG Rate;
 
     if (!(Value & PLL_EN) || (Value & PLL_RESET) || !(Value & PLL_LOCK) ||
-        M < PLL_M_MIN || M > PLL_M_MAX || N == 0)
+        M < Extension->Soc->PllMMin || M > PLL_M_MAX || N == 0)
         return 0;
     Rate = (XTAL_HZ * M / N) >> Od;
     return (ULONG)((Rate + 500000) / 1000000);
@@ -299,11 +389,11 @@ SysPllMhz(_In_ PCPUFREQ_EXTENSION Extension)
 static ULONG
 FrequencyCurrentMhz(_In_ PCPUFREQ_EXTENSION Extension)
 {
-    ULONG Cntl = RegRead(&Extension->Hhi, HHI_SYS_CPU_CLK_CNTL0);
+    ULONG Cntl = Extension->Soc->ReadCpuClock(Extension);
     ULONG Sel, Div;
     BOOLEAN PostDiv;
 
-    if (RegRead(&Extension->Hhi, HHI_SYS_CPU_CLK_CNTL6) & CPU_CLK_CORE_SYNC_MASK)
+    if (Extension->Soc->ReadCoreClocks(Extension) & CPU_CLK_CORE_SYNC_MASK)
         return 0;
     if (Cntl & CPU_CLK_FINAL_SEL)
         return SysPllMhz(Extension);
@@ -331,8 +421,20 @@ ClockSwitchSettle(VOID)
     KeStallExecutionProcessor(CLOCK_SWITCH_SETTLE_US);
 }
 
+static ULONG
+Sm1ReadCpuClock(_In_ PCPUFREQ_EXTENSION Extension)
+{
+    return RegRead(&Extension->Hhi, HHI_SYS_CPU_CLK_CNTL0);
+}
+
+static ULONG
+Sm1ReadCoreClocks(_In_ PCPUFREQ_EXTENSION Extension)
+{
+    return RegRead(&Extension->Hhi, HHI_SYS_CPU_CLK_CNTL6);
+}
+
 static BOOLEAN
-ParkOnDynamicPath(_In_ PCPUFREQ_EXTENSION Extension)
+Sm1Park(_In_ PCPUFREQ_EXTENSION Extension)
 {
     ULONG Cntl = RegRead(&Extension->Hhi, HHI_SYS_CPU_CLK_CNTL0);
 
@@ -353,13 +455,13 @@ ParkOnDynamicPath(_In_ PCPUFREQ_EXTENSION Extension)
 }
 
 static BOOLEAN
-SysPllProgram(_In_ PCPUFREQ_EXTENSION Extension, _In_ const CPUFREQ_OPP *Opp)
+Sm1ProgramPll(_In_ PCPUFREQ_EXTENSION Extension, _In_ const CPUFREQ_OPP *Opp)
 {
     ULONG Value = RegRead(&Extension->Hhi, HHI_SYS_PLL_CNTL0);
     ULONG Mask = (PLL_M_MASK << PLL_M_SHIFT) | (PLL_N_MASK << PLL_N_SHIFT) | (PLL_OD_MASK << PLL_OD_SHIFT);
     ULONG Waited;
 
-    ASSERT(Opp->PllM >= PLL_M_MIN && Opp->PllM <= PLL_M_MAX);
+    ASSERT(Opp->PllM >= Extension->Soc->PllMMin && Opp->PllM <= PLL_M_MAX);
     ASSERT(!(RegRead(&Extension->Hhi, HHI_SYS_CPU_CLK_CNTL0) & CPU_CLK_FINAL_SEL));
 
     RegWrite(&Extension->Hhi, HHI_SYS_PLL_CNTL0, (Value | PLL_RESET) & ~PLL_EN);
@@ -380,16 +482,125 @@ SysPllProgram(_In_ PCPUFREQ_EXTENSION Extension, _In_ const CPUFREQ_OPP *Opp)
 }
 
 static BOOLEAN
+Sm1UsePll(_In_ PCPUFREQ_EXTENSION Extension)
+{
+    RegUpdate(&Extension->Hhi, HHI_SYS_CPU_CLK_CNTL0, CPU_CLK_FINAL_SEL, CPU_CLK_FINAL_SEL);
+    return TRUE;
+}
+
+static ULONG
+Sc2Read(_In_ ULONG What)
+{
+    return (ULONG)MesonSc2SecureCall(SC2_SMC_CPU_CLOCK, What, 0, 0, 0);
+}
+
+static VOID
+Sc2Select(_In_ ULONG What, _In_ ULONG Value, _In_ ULONG Mask, _In_ ULONG Shift)
+{
+    ASSERT(What >= SC2_SET_CPU && What <= SC2_SET_DSU);
+    ASSERT((Value & ~Mask) == 0);
+    (VOID)MesonSc2SecureCall(SC2_SMC_CPU_CLOCK, What, Value, Mask, Shift);
+    ClockSwitchSettle();
+}
+
+static ULONG
+Sc2ReadCpuClock(_In_ PCPUFREQ_EXTENSION Extension)
+{
+    UNREFERENCED_PARAMETER(Extension);
+    return Sc2Read(SC2_READ_CPU);
+}
+
+static ULONG
+Sc2ReadCoreClocks(_In_ PCPUFREQ_EXTENSION Extension)
+{
+    UNREFERENCED_PARAMETER(Extension);
+    return Sc2Read(SC2_READ_CORES);
+}
+
+static BOOLEAN
+Sc2Park(_In_ PCPUFREQ_EXTENSION Extension)
+{
+    if (!(Sc2Read(SC2_READ_CPU) & CPU_CLK_FINAL_SEL))
+        return TRUE;
+    if (!FixedPllReady(Extension))
+        return FALSE;
+    Sc2Select(SC2_SET_CPU, CPU_CLK_SEL_FCLK_DIV2, CPU_CLK_DYN_FIELD_MASK, CPU_CLK_DYN1_SEL_SHIFT);
+    Sc2Select(SC2_SET_CPU, 0, 1, CPU_CLK_DYN1_SEL_SHIFT + 2);
+    Sc2Select(SC2_SET_CPU, 1, 1, SC2_DYN_SEL_SHIFT);
+    Sc2Select(SC2_SET_CPU, 0, 1, SC2_FINAL_SEL_SHIFT);
+    return FrequencyCurrentMhz(Extension) == 1000;
+}
+
+/* Changes only the half of the clock tree that the cluster logic does not run from */
+static BOOLEAN
+Sc2SeparateDsu(_In_ PCPUFREQ_EXTENSION Extension)
+{
+    ULONG Dsu = Sc2Read(SC2_READ_DSU);
+    ULONG Half, Shift;
+
+    if (((Sc2Read(SC2_READ_CORES) >> SC2_DSU_OWN_SHIFT) & 1) && !(Dsu & CPU_CLK_FINAL_SEL))
+        return TRUE;
+    if (!FixedPllReady(Extension))
+        return FALSE;
+    Half = (Dsu & CPU_CLK_FINAL_SEL) ? 1 : !(Dsu & CPU_CLK_DYN_SEL);
+    Shift = Half ? CPU_CLK_DYN1_SEL_SHIFT : CPU_CLK_DYN0_SEL_SHIFT;
+    Sc2Select(SC2_SET_DSU, CPU_CLK_SEL_FCLK_DIV2, CPU_CLK_DYN_FIELD_MASK, Shift);
+    Sc2Select(SC2_SET_DSU, 0, 1, Shift + 2);
+    Sc2Select(SC2_SET_DSU, Half, 1, SC2_DYN_SEL_SHIFT);
+    Sc2Select(SC2_SET_DSU, 0, 1, SC2_FINAL_SEL_SHIFT);
+
+    Dsu = Sc2Read(SC2_READ_DSU);
+    if ((Dsu & CPU_CLK_FINAL_SEL) || !(Dsu & CPU_CLK_DYN_SEL) != !Half ||
+        ((Dsu >> Shift) & 7) != CPU_CLK_SEL_FCLK_DIV2)
+    {
+        return FALSE;
+    }
+    Sc2Select(SC2_SET_CORES, 1, 1, SC2_DSU_OWN_SHIFT);
+    return (Sc2Read(SC2_READ_CORES) >> SC2_DSU_OWN_SHIFT) & 1;
+}
+
+static BOOLEAN
+Sc2ProgramPll(_In_ PCPUFREQ_EXTENSION Extension, _In_ const CPUFREQ_OPP *Opp)
+{
+    ULONG Waited;
+
+    ASSERT(!(Sc2Read(SC2_READ_CPU) & CPU_CLK_FINAL_SEL));
+    ASSERT(Opp->Mhz <= MAXULONG / 1000000);
+    (VOID)MesonSc2SecureCall(SC2_SMC_PLL, SC2_PLL_PREPARE, Opp->Mhz * 1000000, 0, 0);
+    KeStallExecutionProcessor(SC2_PLL_RESTART_US);
+    (VOID)MesonSc2SecureCall(SC2_SMC_PLL, SC2_PLL_START, 0, 0, 0);
+    for (Waited = 0; Waited < PLL_LOCK_TIMEOUT_US; ++Waited)
+    {
+        if (SysPllMhz(Extension) == Opp->Mhz)
+            return TRUE;
+        KeStallExecutionProcessor(1);
+    }
+    LOG("sys_pll did not reach %lu MHz (0x%08lx), staying on the dynamic path\n", Opp->Mhz,
+        RegRead(&Extension->Hhi, SC2_SYS_PLL_CTRL0));
+    return FALSE;
+}
+
+static BOOLEAN
+Sc2UsePll(_In_ PCPUFREQ_EXTENSION Extension)
+{
+    if (!((Sc2Read(SC2_READ_CORES) >> SC2_DSU_OWN_SHIFT) & 1))
+        return FALSE;
+    Sc2Select(SC2_SET_CPU, 1, 1, SC2_FINAL_SEL_SHIFT);
+    return (Sc2Read(SC2_READ_CPU) & CPU_CLK_FINAL_SEL) != 0;
+}
+
+static BOOLEAN
 FrequencySet(_In_ PCPUFREQ_EXTENSION Extension, _In_ const CPUFREQ_OPP *Opp)
 {
-    if (!ParkOnDynamicPath(Extension))
+    if (!Extension->Soc->Park(Extension))
         return FALSE;
     if (Opp->PllM == 0)
         return TRUE;
-    if (!SysPllProgram(Extension, Opp))
+    if (!Extension->Soc->ProgramPll(Extension, Opp))
         return FALSE;
     ClockSwitchSettle();
-    RegUpdate(&Extension->Hhi, HHI_SYS_CPU_CLK_CNTL0, CPU_CLK_FINAL_SEL, CPU_CLK_FINAL_SEL);
+    if (!Extension->Soc->UsePll(Extension))
+        return FALSE;
     ClockSwitchSettle();
     return TRUE;
 }
@@ -401,21 +612,21 @@ StateApply(_In_ PCPUFREQ_EXTENSION Extension, _In_ ULONG State)
     const CPUFREQ_OPP *Current;
 
     ASSERT(KeGetCurrentIrql() >= DISPATCH_LEVEL);
-    ASSERT(State < CPUFREQ_OPP_COUNT && Extension->CurrentState < CPUFREQ_OPP_COUNT);
+    ASSERT(State < Extension->Soc->OppCount && Extension->CurrentState < Extension->Soc->OppCount);
 
-    Target = &CpuFreqOpps[State];
-    Current = &CpuFreqOpps[Extension->CurrentState];
+    Target = &Extension->Soc->Opps[State];
+    Current = &Extension->Soc->Opps[Extension->CurrentState];
     if (State == Extension->CurrentState)
         return;
 
     if (Target->Mhz > Current->Mhz)
     {
-        if (!VoltageSet(Extension, Target->Microvolts))
+        if (!VoltageRamp(Extension, Target->Microvolts))
             return;
-        KeStallExecutionProcessor(VDDCPU_SETTLE_US);
+        KeStallExecutionProcessor(Extension->Soc->SettleMicroseconds);
         if (!FrequencySet(Extension, Target))
         {
-            Extension->CurrentState = FrequencyCurrentMhz(Extension) == 1000 ? CPUFREQ_PARK_STATE : Extension->CurrentState;
+            Extension->CurrentState = FrequencyCurrentMhz(Extension) == 1000 ? Extension->Soc->OppCount - 1 : Extension->CurrentState;
             return;
         }
     }
@@ -424,10 +635,10 @@ StateApply(_In_ PCPUFREQ_EXTENSION Extension, _In_ ULONG State)
         if (!FrequencySet(Extension, Target))
         {
             if (FrequencyCurrentMhz(Extension) == 1000)
-                Extension->CurrentState = CPUFREQ_PARK_STATE;
+                Extension->CurrentState = Extension->Soc->OppCount - 1;
             return;
         }
-        if (!VoltageSet(Extension, Target->Microvolts))
+        if (!VoltageRamp(Extension, Target->Microvolts))
         {
             Extension->CurrentState = State;
             return;
@@ -480,19 +691,20 @@ SensorReadTemperature(_In_ PCPUFREQ_EXTENSION Extension, _Out_ PLONG Millidegree
 }
 
 static LONG
-ThermalCapFor(_In_ LONG Millidegrees, _In_ LONG PreviousCap)
+ThermalCapFor(_In_ const CPUFREQ_SOC *Soc, _In_ LONG Millidegrees, _In_ LONG PreviousCap)
 {
+    const LONG Cap3State = (LONG)Soc->OppCount - 1;
     LONG Cap = 0;
 
     if (Millidegrees >= THERMAL_TRIP1_MC ||
-        (PreviousCap >= THERMAL_CAP1_STATE && Millidegrees >= THERMAL_TRIP1_MC - THERMAL_HYSTERESIS_MC))
-        Cap = THERMAL_CAP1_STATE;
+        (PreviousCap >= Soc->Cap1State && Millidegrees >= THERMAL_TRIP1_MC - THERMAL_HYSTERESIS_MC))
+        Cap = Soc->Cap1State;
     if (Millidegrees >= THERMAL_TRIP2_MC ||
-        (PreviousCap >= THERMAL_CAP2_STATE && Millidegrees >= THERMAL_TRIP2_MC - THERMAL_HYSTERESIS_MC))
-        Cap = THERMAL_CAP2_STATE;
-    if (Millidegrees >= THERMAL_TRIP3_MC ||
-        (PreviousCap >= THERMAL_CAP3_STATE && Millidegrees >= THERMAL_TRIP3_MC - THERMAL_HYSTERESIS_MC))
-        Cap = THERMAL_CAP3_STATE;
+        (PreviousCap >= Soc->Cap2State && Millidegrees >= THERMAL_TRIP2_MC - THERMAL_HYSTERESIS_MC))
+        Cap = Soc->Cap2State;
+    if (Millidegrees >= Soc->Trip3Millidegrees ||
+        (PreviousCap >= Cap3State && Millidegrees >= Soc->Trip3Millidegrees - THERMAL_HYSTERESIS_MC))
+        Cap = Cap3State;
     return Cap;
 }
 
@@ -532,22 +744,22 @@ ThermalDpc(_In_ PKDPC Dpc, _In_opt_ PVOID Context, _In_opt_ PVOID Arg1, _In_opt_
     {
         Extension->BadReads = 0;
         Extension->Millidegrees = Millidegrees;
-        Cap = ThermalCapFor(Millidegrees, Previous);
+        Cap = ThermalCapFor(Extension->Soc, Millidegrees, Previous);
     }
     else if (++Extension->BadReads >= THERMAL_MAX_BAD_READS)
     {
-        Cap = (LONG)CPUFREQ_OPP_COUNT - 1;
+        Cap = (LONG)Extension->Soc->OppCount - 1;
     }
     else
     {
         return;
     }
-    ASSERT(Cap >= 0 && Cap < (LONG)CPUFREQ_OPP_COUNT);
+    ASSERT(Cap >= 0 && Cap < (LONG)Extension->Soc->OppCount);
 
     if (Cap != Previous)
     {
         LOG("thermal: %ld.%03ld C, cap %lu MHz -> %lu MHz\n", Extension->Millidegrees / 1000,
-            Extension->Millidegrees % 1000, CpuFreqOpps[Previous].Mhz, CpuFreqOpps[Cap].Mhz);
+            Extension->Millidegrees % 1000, Extension->Soc->Opps[Previous].Mhz, Extension->Soc->Opps[Cap].Mhz);
         InterlockedExchange(&Extension->ThermalCap, Cap);
     }
 
@@ -574,7 +786,7 @@ SensorStart(_In_ PCPUFREQ_EXTENSION Extension)
     ULONG Trim, Attempt;
     LONG Millidegrees;
 
-    Trim = RegRead(&Extension->SecAo, SEC_AO_CPU_TRIM);
+    Trim = RegRead(&Extension->SecAo, Extension->Soc->TrimOffset);
     if (((Trim >> TSENSOR_TRIM_VERSION_SHIFT) & TSENSOR_TRIM_VALID_MASK) == 0)
     {
         LOG("sensor calibration is not programmed (trim 0x%08lx)\n", Trim);
@@ -582,7 +794,6 @@ SensorStart(_In_ PCPUFREQ_EXTENSION Extension)
     }
     Extension->TrimInfo = TrimToOffset(Trim);
 
-    RegUpdate(&Extension->Hhi, HHI_TS_CLK_CNTL, TS_CLK_ENABLE, TS_CLK_ENABLE);
     RegUpdate(&Extension->Sensor, TSENSOR_CFG_REG1, TSENSOR_CFG_ENABLE, TSENSOR_CFG_ENABLE);
 
     Delay.QuadPart = -10000LL * 20;
@@ -621,7 +832,7 @@ CpuFreqNotify(_In_ PEPHANDLE Handle, _In_ ULONG Notification, _Inout_opt_ PVOID 
 
             RtlZeroMemory(Capabilities, sizeof(*Capabilities));
             Capabilities->PerformanceStatesSupported = TRUE;
-            Capabilities->DiscretePerformanceStateCount = CPUFREQ_OPP_COUNT;
+            Capabilities->DiscretePerformanceStateCount = Extension->Soc->OppCount;
             return TRUE;
         }
 
@@ -631,10 +842,10 @@ CpuFreqNotify(_In_ PEPHANDLE Handle, _In_ ULONG Notification, _Inout_opt_ PVOID 
 
             for (Index = 0; Index < Extension->ProcessorCount; ++Index)
                 Mask |= 1UL << Index;
-            Perf->HighestPerformance = CpuFreqOpps[0].Mhz;
-            Perf->NominalPerformance = CpuFreqOpps[0].Mhz;
-            Perf->LowestNonlinearPerformance = CpuFreqOpps[CPUFREQ_OPP_COUNT - 1].Mhz;
-            Perf->LowestPerformance = CpuFreqOpps[CPUFREQ_OPP_COUNT - 1].Mhz;
+            Perf->HighestPerformance = Extension->Soc->Opps[0].Mhz;
+            Perf->NominalPerformance = Extension->Soc->Opps[0].Mhz;
+            Perf->LowestNonlinearPerformance = Extension->Soc->Opps[Extension->Soc->OppCount - 1].Mhz;
+            Perf->LowestPerformance = Extension->Soc->Opps[Extension->Soc->OppCount - 1].Mhz;
             Perf->DomainId = 0;
             Perf->DomainMembers = Mask;
             return TRUE;
@@ -644,13 +855,13 @@ CpuFreqNotify(_In_ PEPHANDLE Handle, _In_ ULONG Notification, _Inout_opt_ PVOID 
         {
             PPEP_PPM_QUERY_DISCRETE_PERF_STATES States = Data;
 
-            if (States->Count != CPUFREQ_OPP_COUNT || States->States == NULL)
+            if (States->Count != Extension->Soc->OppCount || States->States == NULL)
                 return FALSE;
-            for (Index = 0; Index < CPUFREQ_OPP_COUNT; ++Index)
+            for (Index = 0; Index < Extension->Soc->OppCount; ++Index)
             {
                 RtlZeroMemory(&States->States[Index], sizeof(States->States[Index]));
-                States->States[Index].Performance = CpuFreqOpps[Index].Mhz;
-                States->States[Index].Frequency = CpuFreqOpps[Index].Mhz;
+                States->States[Index].Performance = Extension->Soc->Opps[Index].Mhz;
+                States->States[Index].Frequency = Extension->Soc->Opps[Index].Mhz;
             }
             return TRUE;
         }
@@ -674,7 +885,7 @@ CpuFreqNotify(_In_ PEPHANDLE Handle, _In_ ULONG Notification, _Inout_opt_ PVOID 
         {
             PPEP_PPM_PERF_CONSTRAINTS Constraints = Data;
 
-            Constraints->GuaranteedPerformanceLimit = CpuFreqOpps[Extension->ThermalCap].Mhz;
+            Constraints->GuaranteedPerformanceLimit = Extension->Soc->Opps[Extension->ThermalCap].Mhz;
             Constraints->LimitReasons = Extension->ThermalCap ? PERFORMANCE_LIMIT_THERMAL : 0;
             return TRUE;
         }
@@ -702,8 +913,8 @@ CpuFreqNotify(_In_ PEPHANDLE Handle, _In_ ULONG Notification, _Inout_opt_ PVOID 
                 State = Set->MaximumPerformanceState;
             if (State > Set->MinimumPerformanceState)
                 State = Set->MinimumPerformanceState;
-            if (State >= CPUFREQ_OPP_COUNT)
-                State = CPUFREQ_OPP_COUNT - 1;
+            if (State >= Extension->Soc->OppCount)
+                State = Extension->Soc->OppCount - 1;
             if (State < (ULONG)Extension->ThermalCap)
                 State = (ULONG)Extension->ThermalCap;
 
@@ -805,31 +1016,15 @@ MappingOpenByAddress(
 }
 
 static NTSTATUS
-CpuFreqStart(_In_ PCPUFREQ_EXTENSION Extension)
+OpenPwm(_In_ PCPUFREQ_EXTENSION Extension)
+{
+    return MappingOpenByAddress(&Extension->Pwm, Extension->Soc->PwmCompatible, Extension->Soc->PwmAddress, PWM_MIN_SIZE);
+}
+
+static NTSTATUS
+Sm1Open(_In_ PCPUFREQ_EXTENSION Extension)
 {
     NTSTATUS Status;
-    ULONG Index, Mhz, Microvolts, State = CPUFREQ_OPP_COUNT, Count;
-    ULONG64 Found = 0;
-
-    LOG("StartDevice\n");
-    if (CpuFreq != NULL)
-        return STATUS_DEVICE_CONFIGURATION_ERROR;
-
-    RtlZeroMemory(&Extension->Sensor, sizeof(Extension->Sensor));
-    Status = FdtDriverOpen(Extension->PhysicalDevice, &Extension->Sensor.Tree);
-    if (!NT_SUCCESS(Status))
-    {
-        LOG("FdtDriverOpen failed 0x%08lx\n", Status);
-        return Status;
-    }
-    Extension->Sensor.Open = TRUE;
-    Extension->Sensor.Base = FdtDriverMapReg(&Extension->Sensor.Tree, Extension->Sensor.Tree.Node, 0, &Found,
-                                             &Extension->Sensor.Size);
-    if (!Extension->Sensor.Base || Extension->Sensor.Size < TSENSOR_STAT0 + sizeof(ULONG) || Found != TSENSOR_PHYS)
-    {
-        LOG("the temperature sensor is not at the expected address (0x%I64x)\n", Found);
-        return STATUS_DEVICE_CONFIGURATION_ERROR;
-    }
 
     RtlZeroMemory(&Extension->Hhi, sizeof(Extension->Hhi));
     Status = FdtDriverOpenByCompatible("amlogic,meson-gx-hhi-sysctrl", &Extension->Hhi.Tree);
@@ -846,29 +1041,176 @@ CpuFreqStart(_In_ PCPUFREQ_EXTENSION Extension)
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     }
 
-    Status = MappingOpenByAddress(&Extension->Pwm, "amlogic,meson-g12-pwm-v2", PWM_BASE_PHYS, PWM_MIN_SIZE);
+    Status = OpenPwm(Extension);
     if (!NT_SUCCESS(Status))
         return Status;
     Status = MappingOpenByAddress(&Extension->SecAo, "amlogic,meson-gx-ao-secure", SEC_AO_PHYS,
                                   SEC_AO_CPU_TRIM + sizeof(ULONG));
     if (!NT_SUCCESS(Status))
         return Status;
+    RegUpdate(&Extension->Hhi, HHI_TS_CLK_CNTL, TS_CLK_ENABLE, TS_CLK_ENABLE);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+Sc2Open(_In_ PCPUFREQ_EXTENSION Extension)
+{
+    NTSTATUS Status;
+
+    Status = FdtDriverOpenByCompatible("amlogic,sc2-clkc", &Extension->Hhi.Tree);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Extension->Hhi.Open = TRUE;
+    Extension->Hhi.Base = FdtDriverMapReg(&Extension->Hhi.Tree, Extension->Hhi.Tree.Node, SC2_PLL_REGION, NULL,
+                                          &Extension->Hhi.Size);
+    if (!Extension->Hhi.Base || Extension->Hhi.Size < SC2_FIX_PLL_CTRL0 + 2 * sizeof(ULONG))
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+
+    Status = FdtDriverOpen(Extension->PhysicalDevice, &Extension->SecAo.Tree);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Extension->SecAo.Open = TRUE;
+    Extension->SecAo.Base = FdtDriverMapReg(&Extension->SecAo.Tree, Extension->SecAo.Tree.Node, SC2_TRIM_REGION, NULL,
+                                            &Extension->SecAo.Size);
+    if (!Extension->SecAo.Base || Extension->SecAo.Size < sizeof(ULONG))
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+
+    Status = OpenPwm(Extension);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    LOG("SC2 clocks: CPU 0x%08lx, DSU 0x%08lx, cores 0x%08lx, sys_pll 0x%08lx, PWM 0x%08lx/0x%08lx\n",
+        Sc2Read(SC2_READ_CPU), Sc2Read(SC2_READ_DSU), Sc2Read(SC2_READ_CORES),
+        RegRead(&Extension->Hhi, SC2_SYS_PLL_CTRL0), RegRead(&Extension->Pwm, PWM_REG_B),
+        RegRead(&Extension->Pwm, PWM_MISC_AB));
+    return MesonSc2EnableClock(&Extension->Sensor.Tree, Extension->Sensor.Tree.Node, 0);
+}
+
+static const CPUFREQ_SOC CpuFreqSocs[] =
+{
+    {
+        .Compatible = "amlogic,g12a-cpu-thermal",
+        .SensorAddress = TSENSOR_PHYS,
+        .PwmCompatible = "amlogic,meson-g12-pwm-v2",
+        .PwmAddress = PWM_BASE_PHYS,
+        .SysPll = HHI_SYS_PLL_CNTL0,
+        .FixPll = HHI_FIX_PLL_CNTL0,
+        .PllMMin = 128,
+        .TrimOffset = SEC_AO_CPU_TRIM,
+        .PwmEnable = PWM_MISC_B_EN | PWM_MISC_B_CLK_EN,
+        .MinMicrovolts = 720000,
+        .MaxMicrovolts = 1022000,
+        .StepMicrovolts = 1022000,
+        .SettleMicroseconds = 500,
+        .Trip3Millidegrees = 105000,
+        .Opps = Sm1Opps,
+        .OppCount = RTL_NUMBER_OF(Sm1Opps),
+        .Cap1State = 5,
+        .Cap2State = 8,
+        .Open = Sm1Open,
+        .ReadCpuClock = Sm1ReadCpuClock,
+        .ReadCoreClocks = Sm1ReadCoreClocks,
+        .Park = Sm1Park,
+        .ProgramPll = Sm1ProgramPll,
+        .UsePll = Sm1UsePll,
+    },
+    {
+        .Compatible = "amlogic,sc2-cpu-thermal",
+        .SensorAddress = SC2_TSENSOR_PHYS,
+        .PwmCompatible = "amlogic,meson-v2-pwm",
+        .PwmAddress = SC2_PWM_IJ_PHYS,
+        .SysPll = SC2_SYS_PLL_CTRL0,
+        .FixPll = SC2_FIX_PLL_CTRL0,
+        .PllMMin = 125,
+        .PwmEnable = PWM_MISC_B_EN,
+        .PwmCountBias = 1,
+        .MinMicrovolts = 689000,
+        .MaxMicrovolts = 1049000,
+        .StepMicrovolts = 30000,
+        .SettleMicroseconds = 200,
+        .Trip3Millidegrees = 100000,
+        .Opps = Sc2Opps,
+        .OppCount = RTL_NUMBER_OF(Sc2Opps),
+        .Cap1State = 4,
+        .Cap2State = 7,
+        .Open = Sc2Open,
+        .ReadCpuClock = Sc2ReadCpuClock,
+        .ReadCoreClocks = Sc2ReadCoreClocks,
+        .SeparateDsu = Sc2SeparateDsu,
+        .Park = Sc2Park,
+        .ProgramPll = Sc2ProgramPll,
+        .UsePll = Sc2UsePll,
+    },
+};
+
+static const CPUFREQ_SOC *
+FindSoc(_In_ PFDT_DRIVER_TREE Tree)
+{
+    const VOID *List;
+    ULONG Length, Index;
+
+    List = FdtGetProperty(&Tree->Fdt, Tree->Node, "compatible", &Length);
+    for (Index = 0; List != NULL && Index < RTL_NUMBER_OF(CpuFreqSocs); ++Index)
+    {
+        if (FdtStringListContains(List, Length, CpuFreqSocs[Index].Compatible))
+            return &CpuFreqSocs[Index];
+    }
+    return NULL;
+}
+
+static NTSTATUS
+CpuFreqStart(_In_ PCPUFREQ_EXTENSION Extension)
+{
+    NTSTATUS Status;
+    ULONG Index, Mhz, Microvolts, State, Count, Floor;
+    ULONG64 Found = 0;
+
+    LOG("StartDevice\n");
+    if (CpuFreq != NULL)
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+
+    RtlZeroMemory(&Extension->Sensor, sizeof(Extension->Sensor));
+    Status = FdtDriverOpen(Extension->PhysicalDevice, &Extension->Sensor.Tree);
+    if (!NT_SUCCESS(Status))
+    {
+        LOG("FdtDriverOpen failed 0x%08lx\n", Status);
+        return Status;
+    }
+    Extension->Sensor.Open = TRUE;
+    Extension->Soc = FindSoc(&Extension->Sensor.Tree);
+    if (Extension->Soc == NULL)
+        return STATUS_NOT_SUPPORTED;
+    Extension->Sensor.Base = FdtDriverMapReg(&Extension->Sensor.Tree, Extension->Sensor.Tree.Node, 0, &Found,
+                                             &Extension->Sensor.Size);
+    if (!Extension->Sensor.Base || Extension->Sensor.Size < TSENSOR_STAT0 + sizeof(ULONG) ||
+        Found != Extension->Soc->SensorAddress)
+    {
+        LOG("the temperature sensor is not at the expected address (0x%I64x)\n", Found);
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+
+    Status = Extension->Soc->Open(Extension);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     Mhz = FrequencyCurrentMhz(Extension);
     Microvolts = VoltageGet(Extension);
-    for (Index = 0; Index < CPUFREQ_OPP_COUNT; ++Index)
+    /* The loader of the X4 leaves 1512 MHz, which counts as the next faster state */
+    State = Floor = Extension->Soc->OppCount;
+    for (Index = 0; Index < Extension->Soc->OppCount; ++Index)
     {
-        if (CpuFreqOpps[Index].Mhz == Mhz)
+        if (Extension->Soc->Opps[Index].Mhz >= Mhz)
             State = Index;
+        if (Extension->Soc->Opps[Index].Mhz <= Mhz && Floor == Extension->Soc->OppCount)
+            Floor = Index;
     }
     LOG("start: CPU %lu MHz, VDDCPU about %lu uV, fixed PLL %s\n", Mhz, Microvolts,
         FixedPllReady(Extension) ? "ready" : "not ready");
-    if (State == CPUFREQ_OPP_COUNT || Microvolts == 0)
+    if (State == Extension->Soc->OppCount || Floor == Extension->Soc->OppCount || Microvolts == 0)
     {
         LOG("CPU is not on a known operating point or the PWM regulator is not running; not touching clocks\n");
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     }
-    if (Microvolts + VDDCPU_TOLERANCE_UV < CpuFreqOpps[State].Microvolts)
+    if (Microvolts + VDDCPU_TOLERANCE_UV < Extension->Soc->Opps[Floor].Microvolts)
     {
         LOG("VDDCPU is too low for %lu MHz; not touching clocks\n", Mhz);
         return STATUS_DEVICE_CONFIGURATION_ERROR;
@@ -885,7 +1227,12 @@ CpuFreqStart(_In_ PCPUFREQ_EXTENSION Extension)
         LOG("no valid temperature; not starting without thermal protection\n");
         return STATUS_DEVICE_NOT_READY;
     }
-    Extension->ThermalCap = ThermalCapFor(Extension->Millidegrees, 0);
+    if (Extension->Soc->SeparateDsu != NULL && !Extension->Soc->SeparateDsu(Extension))
+    {
+        LOG("the cluster logic keeps the CPU clock; not touching clocks\n");
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+    Extension->ThermalCap = ThermalCapFor(Extension->Soc, Extension->Millidegrees, 0);
     if (Extension->CurrentState < (ULONG)Extension->ThermalCap)
     {
         KIRQL OldIrql;
@@ -925,7 +1272,7 @@ CpuFreqStart(_In_ PCPUFREQ_EXTENSION Extension)
         KeSetTimerEx(&Extension->ThermalTimer, Due, THERMAL_POLL_MS, &Extension->ThermalDpc);
     }
     LOG("registered %lu processors, %lu operating points, thermal cap %lu MHz\n", Count,
-        (ULONG)CPUFREQ_OPP_COUNT, CpuFreqOpps[Extension->ThermalCap].Mhz);
+        (ULONG)Extension->Soc->OppCount, Extension->Soc->Opps[Extension->ThermalCap].Mhz);
     return STATUS_SUCCESS;
 }
 

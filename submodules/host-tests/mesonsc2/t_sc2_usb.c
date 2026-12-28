@@ -172,7 +172,8 @@ static VOID NTAPI HostSleep(ULONG Milliseconds);
 static VOID __cdecl HostPrint(PCSTR Format, ...) { HOST_CHECK(Format != NULL); }
 static const FDT_DRIVER_IO HostIo = { .Map = HostMap, .Unmap = HostUnmap, .Stall = HostStall, .Sleep = HostSleep, .Print = HostPrint };
 
-ULONG64 NTAPI MesonSc2SecureCall(ULONG Function, ULONG Argument0, ULONG Argument1)
+ULONG64 NTAPI MesonSc2SecureCall(ULONG Function, ULONG Argument0, ULONG Argument1, ULONG Argument2,
+                                 ULONG Argument3)
 {
     HOST_CHECK_MSG(Argument0 == 6, "power domain %u", (unsigned)Argument0);
     if (Function == 0x82000095)

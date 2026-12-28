@@ -46,7 +46,9 @@ NTAPI
 MesonSc2SecureCall(
     _In_ ULONG Function,
     _In_ ULONG Argument0,
-    _In_ ULONG Argument1);
+    _In_ ULONG Argument1,
+    _In_ ULONG Argument2,
+    _In_ ULONG Argument3);
 
 #ifdef __cplusplus
 }

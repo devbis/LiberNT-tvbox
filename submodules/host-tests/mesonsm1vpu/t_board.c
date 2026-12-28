@@ -162,7 +162,8 @@ NTSTATUS NTAPI FdtDriverOpenByCompatible(PCSTR Compatible, PFDT_DRIVER_TREE Tree
 }
 
 VOID NTAPI FdtDriverClose(PFDT_DRIVER_TREE Tree) { }
-ULONG64 NTAPI MesonSc2SecureCall(ULONG Function, ULONG Argument0, ULONG Argument1) { return 0; }
+ULONG64 NTAPI MesonSc2SecureCall(ULONG Function, ULONG Argument0, ULONG Argument1, ULONG Argument2,
+                                 ULONG Argument3) { return 0; }
 
 static HOST_CELL *VpuCell(ULONG Register) { return Cell(Board->Vpu + Register * 4); }
 

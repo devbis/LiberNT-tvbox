@@ -13,13 +13,15 @@ NTAPI
 MesonSc2SecureCall(
     _In_ ULONG Function,
     _In_ ULONG Argument0,
-    _In_ ULONG Argument1)
+    _In_ ULONG Argument1,
+    _In_ ULONG Argument2,
+    _In_ ULONG Argument3)
 {
     register ULONG64 X0 __asm__("x0") = Function;
     register ULONG64 X1 __asm__("x1") = Argument0;
     register ULONG64 X2 __asm__("x2") = Argument1;
-    register ULONG64 X3 __asm__("x3") = 0;
-    register ULONG64 X4 __asm__("x4") = 0;
+    register ULONG64 X3 __asm__("x3") = Argument2;
+    register ULONG64 X4 __asm__("x4") = Argument3;
     register ULONG64 X5 __asm__("x5") = 0;
 
     __asm__ __volatile__(

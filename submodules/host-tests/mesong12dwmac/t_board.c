@@ -86,7 +86,8 @@ static VOID HostUnmap(PVOID Address, ULONG Size)
 
 static const FDT_DRIVER_IO HostIo = { .Map = HostMap, .Unmap = HostUnmap };
 
-ULONG64 NTAPI MesonSc2SecureCall(ULONG Function, ULONG Argument0, ULONG Argument1)
+ULONG64 NTAPI MesonSc2SecureCall(ULONG Function, ULONG Argument0, ULONG Argument1, ULONG Argument2,
+                                 ULONG Argument3)
 {
     HOST_CHECK_MSG(Argument0 == Board->PowerDomain, "power domain %u", (unsigned)Argument0);
     if (Function == SC2_SMC_POWER_SET)

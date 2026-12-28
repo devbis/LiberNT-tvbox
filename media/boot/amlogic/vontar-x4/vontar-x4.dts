@@ -201,7 +201,8 @@
 		/* The clock numbers are those of the vendor device tree */
 		clkc: clock-controller@fe000000 {
 			compatible = "amlogic,sc2-clkc";
-			reg = <0x0 0xfe000000 0x0 0x49c>;
+			reg = <0x0 0xfe000000 0x0 0x49c>, <0x0 0xfe008000 0x0 0x2e8>;
+			reg-names = "basic", "pll";
 			clocks = <&xtal>;
 			#clock-cells = <1>;
 		};
@@ -219,6 +220,23 @@
 			#pwm-cells = <3>;
 			pinctrl-0 = <&pwm_e_pins>;
 			pinctrl-names = "default";
+		};
+
+		/* Channel J sets the CPU voltage */
+		pwm_ij: pwm@fe060000 {
+			compatible = "amlogic,meson-v2-pwm";
+			reg = <0x0 0xfe060000 0x0 0x24>;
+			clocks = <&xtal>;
+			#pwm-cells = <3>;
+		};
+
+		/* The second region of each sensor holds its calibration */
+		temperature-sensor@fe020000 {
+			compatible = "amlogic,sc2-cpu-thermal";
+			reg = <0x0 0xfe020000 0x0 0x50>, <0x0 0xfe010328 0x0 0x4>;
+			interrupts = <0 30 4>;
+			clocks = <&clkc 0x8c>;
+			#thermal-sensor-cells = <0>;
 		};
 
 		uart_b: serial@fe07a000 {
