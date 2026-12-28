@@ -76,6 +76,17 @@ The radio hangs on `uart_E` (`0xfe080000`, clock `0x11f`, GPIOX_12 to 15 functio
 `bluetooth.brcm_board`. Checked on the box: the radio starts at 2 Mbaud and a search for devices ends without an error.
 Pairing and sound were not tested.
 
+### Ethernet
+
+The PHY is an external gigabit RTL8211F (ID `001c.c916`) on RGMII at MDIO address 0, reset by GPIOZ_15 (85). The
+internal PHY `0180.3301` is not used. `mesong12dwmac` picks the pins and clocks by the device tree; the receive delay of
+1600 ps is the vendor `cali_val` `0x80000`. Host test `mesong12dwmac.board`.
+
+The efuse of the box holds no MAC address (its first 256 bytes read as zero); Android gets one from the vendor boot
+loader. The driver makes a locally administered address from the serial number of the SoC (SMC `0x82000044`), so it is
+stable but not the one Android uses.
+
+Checked on the box: the driver starts and finds the PHY. No cable was connected, so the link and traffic are not tested.
 
 ### Wi-Fi
 
@@ -163,7 +174,7 @@ Facts read from the tree and the running Android system:
   device.
 - Wi-Fi/BT: SDIO `02d0:4339` (BCM4339, vendor `dhd` driver); the same radio as
   the X3.
-- Ethernet: `amlogic,meson-axg-dwmac` at `0xfdc00000`, PHY ID `0180.3301`.
+- Ethernet: `amlogic,meson-axg-dwmac` at `0xfdc00000`, PHY RTL8211F on RGMII.
 - USB: `amlogic,meson-g12a-dwc3` at `0xfde00000` with `amlogic-new-usb2-v2` and
   `usb3-v2` PHYs at `0xfe03a000`/`0xfe03a080`.
 - Display: `meson-sc2-vpu` at `0xff900000`, `amhdmitx-sc2`; the firmware boots

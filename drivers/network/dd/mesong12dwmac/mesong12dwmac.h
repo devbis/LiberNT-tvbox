@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT ARM64 DWMAC Ethernet Driver
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Amlogic G12A/SM1 and RK3328 DWMAC 3.70a NDIS 6.30 miniport header
+ * PURPOSE:     Amlogic G12A/SM1/SC2 and RK3328 DWMAC 3.70a NDIS 6.30 miniport header
  * COPYRIGHT:   Copyright 2026 LiberNT contributors
  */
 
@@ -12,6 +12,7 @@
 #include <ifdef.h>
 #include <ipifcons.h>
 #include <libernt/drivers/fdtdrv.h>
+#include <libernt/drivers/mesonsc2.h>
 
 #define NDEBUG
 #include <libernt/debug.h>
@@ -169,14 +170,9 @@
 #define MESON_HHI_ETH_PHY_CLK_ENABLE (1u << 4)
 #define MESON_HHI_ETH_POWER_DOWN_MASK (0x3u << 2)
 
-#define MESON_G12A_GPIOZ_COUNT 16u
-#define MESON_G12A_GPIOZ_DIR_OFFSET 0x30u
-#define MESON_G12A_GPIOZ_OUT_OFFSET 0x34u
-#define MESON_G12A_GPIOZ_MUX_BASE_OFFSET 0x18u
-#define MESON_G12A_GPIOZ_MUX_FUNCTION_WIDTH 4u
-#define MESON_G12A_GPIOZ_MUX_FUNCTION_MASK 0x0fu
-#define MESON_G12A_GPIOZ_PULLEN_OFFSET 0x10u
-#define MESON_G12A_GPIOZ_DS_OFFSET 0x14u
+#define MESON_GPIOZ_COUNT 16u
+#define MESON_GPIOZ_MUX_FUNCTION_WIDTH 4u
+#define MESON_GPIOZ_MUX_FUNCTION_MASK 0x0fu
 #include "mesong12dwmac_pins.h"
 #define MESON_PHY_RESET_DEFAULT_ASSERT_US 10000u
 #define MESON_PHY_RESET_DEFAULT_DEASSERT_US 50000u
@@ -185,6 +181,9 @@
 #define MESON_EFUSE_READ_SMC 0x82000030u
 #define MESON_EFUSE_SHMEM_OUT_SMC 0x82000021u
 #define MESON_EFUSE_SHMEM_SIZE 4096u
+#define MESON_CHIP_ID_SMC 0x82000044u
+#define MESON_CHIP_ID_OFFSET 4u
+#define MESON_CHIP_ID_SIZE 12u
 
 #define RK3328_CRU_CLKGATE_BASE 0x200u
 #define RK3328_CRU_SOFTRST_BASE 0x300u
@@ -204,6 +203,19 @@
 #define RK3328_PCLK_MAC2PHY 222u
 #define RK3328_SRST_GMAC2PHY_A 98u
 #define RK3328_SRST_MACPHY 100u
+
+typedef struct _MESON_GPIOZ_LAYOUT
+{
+    PCSTR Compatible;
+    PCSTR PullEnableRegion;
+    PCSTR DriveRegion;
+    ULONG FirstPin;
+    ULONG Direction;
+    ULONG Output;
+    ULONG Mux;
+    ULONG PullEnable;
+    ULONG Drive;
+} MESON_GPIOZ_LAYOUT, *PMESON_GPIOZ_LAYOUT;
 
 typedef struct _MESONG12_DWMAC_DESCRIPTOR
 {
@@ -307,6 +319,7 @@ typedef struct _MESONG12_DWMAC_ADAPTER
     BOOLEAN RkGrfMapped;
     BOOLEAN RkCruMapped;
     BOOLEAN Rockchip;
+    BOOLEAN Sc2;
     BOOLEAN PrgMapped;
     BOOLEAN MdioMuxMapped;
     BOOLEAN EfuseMapped;
@@ -314,6 +327,7 @@ typedef struct _MESONG12_DWMAC_ADAPTER
     BOOLEAN GpioMuxMapped;
     BOOLEAN GpioPullEnableMapped;
     BOOLEAN GpioDriveMapped;
+    const MESON_GPIOZ_LAYOUT *GpioLayout;
     BOOLEAN PhyResetPresent;
     BOOLEAN PhyResetActiveLow;
     BOOLEAN PhyResetOpenDrain;

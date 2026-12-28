@@ -140,6 +140,17 @@
 			};
 		};
 
+		eth_pins: eth {
+			mux {
+				groups = "eth_mdio", "eth_mdc", "eth_rgmii_rx_clk", "eth_rx_dv", "eth_rxd0", "eth_rxd1",
+					 "eth_txen", "eth_txd0", "eth_txd1", "eth_rxd2_rgmii", "eth_rxd3_rgmii",
+					 "eth_rgmii_tx_clk", "eth_txd2_rgmii", "eth_txd3_rgmii";
+				function = "eth";
+				drive-strength-microamp = <4000>;
+				bias-disable;
+			};
+		};
+
 		uart_e_pins: uart-e {
 			mux {
 				groups = "uart_e_tx", "uart_e_rx", "uart_e_cts", "uart_e_rts";
@@ -153,6 +164,17 @@
 				groups = "pwm_e";
 				function = "pwm_e";
 			};
+		};
+	};
+
+	efuse: efuse {
+		compatible = "amlogic,meson-gxbb-efuse";
+		#address-cells = <1>;
+		#size-cells = <1>;
+		read-only;
+
+		eth_mac: eth-mac@0 {
+			reg = <0x0 0x6>;
 		};
 	};
 
@@ -320,8 +342,36 @@
 			interrupt-names = "macirq";
 			clocks = <&clkc 0x11a>;
 			power-domains = <&pwrc 9>;
-			phy-mode = "rmii";
-			status = "disabled";
+			pinctrl-0 = <&eth_pins>;
+			pinctrl-names = "default";
+			phy-mode = "rgmii";
+			phy-handle = <&external_phy>;
+			amlogic,tx-delay-ns = <2>;
+			rx-internal-delay-ps = <1600>;
+			nvmem-cells = <&eth_mac>;
+			nvmem-cell-names = "mac-address";
+		};
+
+		mdio-multiplexer@fe028000 {
+			compatible = "amlogic,g12a-mdio-mux";
+			reg = <0x0 0xfe028000 0x0 0xa4>;
+			clocks = <&clkc 0x10c>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			mdio@0 {
+				reg = <0>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+
+				external_phy: ethernet-phy@0 {
+					compatible = "ethernet-phy-id001c.c916";
+					reg = <0>;
+					reset-gpios = <&gpio 85 7>;
+					reset-assert-us = <20000>;
+					reset-deassert-us = <50000>;
+				};
+			};
 		};
 
 		gpu@fe400000 {

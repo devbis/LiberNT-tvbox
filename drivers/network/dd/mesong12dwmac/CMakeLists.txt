@@ -14,7 +14,7 @@ list(APPEND SOURCE
 add_library(mesong12dwmac MODULE ${SOURCE} mesong12dwmac.rc)
 add_pch(mesong12dwmac mesong12dwmac.h SOURCE)
 set_module_type(mesong12dwmac kernelmodedriver)
-target_link_libraries(mesong12dwmac fdtdrv)
+target_link_libraries(mesong12dwmac mesonsc2 fdtdrv)
 add_importlibs(mesong12dwmac ndis ntoskrnl hal)
 add_cd_file(TARGET mesong12dwmac DESTINATION reactos/system32/drivers NO_CAB FOR all)
 add_driver_inf(mesong12dwmac mesong12dwmac.inf)
