@@ -288,6 +288,7 @@ Msm1ApplyPrimaryLocked(
  * Hot-plug.  Windows is always told the one output is connected (a box that boots with no monitor still gets its
  * desktop), so the watcher only reports arrival: when the sink's hot-plug line rises, the EDID is read again,
  * published, and dxgkrnl is told the child is connected so it asks for the descriptor and rebuilds the topology.
+ * An arrival also wakes the display, as a screen that is switched on should show something.
  * A removal is noted in the log and nothing else; the desktop stays where it is.
  */
 static VOID
@@ -330,6 +331,7 @@ Msm1HpdThread(_In_ PVOID Argument)
         Child.HotPlug.Connected = TRUE;
         if (Context->IndicateChildStatus != NULL)
             (VOID)Context->IndicateChildStatus(Context->DxgkDeviceHandle, &Child);
+        PoSetSystemState(ES_DISPLAY_REQUIRED);
     }
     /* Last use of the Context; Msm1StopHpdWatcher waits for this when it holds no reference to the thread. */
     KeSetEvent(&Context->HpdExited, IO_NO_INCREMENT, FALSE);
