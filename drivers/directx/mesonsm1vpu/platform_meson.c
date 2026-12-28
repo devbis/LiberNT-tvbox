@@ -15,6 +15,8 @@
 #define MSM1_CANVAS_DATA_LOW 0x00
 #define MSM1_CANVAS_DATA_HIGH 0x04
 #define MSM1_CANVAS_ADDRESS 0x08
+#define MSM1_CANVAS_READ_LOW 0x0c
+#define MSM1_CANVAS_READ_HIGH 0x10
 #define MSM1_CANVAS_READ_ENABLE (1UL << 8)
 #define MSM1_CANVAS_WRITE_ENABLE (1UL << 9)
 #define MSM1_OSD1_CTRL_STAT 0x1a10
@@ -136,8 +138,8 @@ Msm1ReadCanvas(
 {
     WRITE_REGISTER_ULONG((PULONG)(Context->Canvas + MSM1_CANVAS_ADDRESS),
                          MSM1_CANVAS_READ_ENABLE | Context->CanvasId);
-    Context->SavedCanvasLow = READ_REGISTER_ULONG((PULONG)(Context->Canvas + MSM1_CANVAS_DATA_LOW));
-    Context->SavedCanvasHigh = READ_REGISTER_ULONG((PULONG)(Context->Canvas + MSM1_CANVAS_DATA_HIGH));
+    Context->SavedCanvasLow = READ_REGISTER_ULONG((PULONG)(Context->Canvas + MSM1_CANVAS_READ_LOW));
+    Context->SavedCanvasHigh = READ_REGISTER_ULONG((PULONG)(Context->Canvas + MSM1_CANVAS_READ_HIGH));
 }
 
 static BOOLEAN
@@ -539,7 +541,7 @@ SoftGpuPlatformQueryStart(
     }
     Context->Canvas = FdtDriverMapReg(&Context->Tree, CanvasNode, 0,
                                      NULL, &Context->CanvasSize);
-    if (Context->Canvas == NULL || Context->CanvasSize < MSM1_CANVAS_ADDRESS + sizeof(ULONG))
+    if (Context->Canvas == NULL || Context->CanvasSize < MSM1_CANVAS_READ_HIGH + sizeof(ULONG))
     {
         Status = STATUS_DEVICE_CONFIGURATION_ERROR;
         goto Failure;
