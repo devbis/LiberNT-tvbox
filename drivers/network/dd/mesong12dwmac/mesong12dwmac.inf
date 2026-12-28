@@ -17,6 +17,7 @@ DefaultDestDir=12
 
 [MesonMfg.NTARM64]
 %MesonDwmac.DeviceDesc%=MesonDwmac_Inst,FDT\amlogic_meson-g12a-dwmac
+%MesonDwmac.DeviceDesc%=MesonDwmac_Inst,FDT\amlogic_meson-axg-dwmac
 %MesonDwmac.DeviceDesc%=MesonDwmac_Inst,FDT\rockchip_rk3328-gmac
 
 [MesonDwmac_Inst.NT]

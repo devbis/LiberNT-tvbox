@@ -30,6 +30,7 @@ typedef struct _SC2_CLOCK_GATE
 
 static const SC2_CLOCK_GATE Sc2ClockGates[] =
 {
+    { 0x10C, SC2_CLOCK_GATES0, 4 },
     { 0x111, SC2_CLOCK_GATES0, 24 },
     { 0x112, SC2_CLOCK_GATES0, 25 },
     { 0x113, SC2_CLOCK_GATES0, 26 },

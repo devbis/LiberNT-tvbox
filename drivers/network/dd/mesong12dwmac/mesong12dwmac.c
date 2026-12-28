@@ -1218,6 +1218,43 @@ MesonGmacReadEfuseMac(
     return NDIS_STATUS_SUCCESS;
 }
 
+/* A board without a programmed address gets a stable, locally administered one from the serial number of the SoC */
+static BOOLEAN
+MesonGmacMakeMacFromChipId(
+    _In_ PMESONG12_DWMAC_ADAPTER Adapter)
+{
+    const UCHAR *ChipId;
+    ULONG64 Hash = 0xCBF29CE484222325ULL;
+    ULONG Index;
+    UCHAR Used = 0;
+
+    if (!Adapter->EfuseMapped)
+        return FALSE;
+    RtlZeroMemory(Adapter->EfuseOutputBase, MESON_CHIP_ID_OFFSET + MESON_CHIP_ID_SIZE);
+    KeMemoryBarrier();
+    if ((LONG)MesonGmacCallSmc(MESON_CHIP_ID_SMC, 2, 0, 0, 0, 0) < 0)
+        return FALSE;
+    KeMemoryBarrier();
+    ChipId = Adapter->EfuseOutputBase + MESON_CHIP_ID_OFFSET;
+    for (Index = 0; Index < MESON_CHIP_ID_SIZE; Index++)
+    {
+        Used |= ChipId[Index];
+        Hash = (Hash ^ ChipId[Index]) * 0x100000001B3ULL;
+    }
+    if (!Used)
+        return FALSE;
+    Adapter->PermanentMacAddress[0] = 0x02;
+    for (Index = 1; Index < ETH_LENGTH_OF_ADDRESS; Index++)
+        Adapter->PermanentMacAddress[Index] = (UCHAR)(Hash >> (Index * 8));
+    return TRUE;
+}
+
+static const MESON_GPIOZ_LAYOUT MesonGpiozLayouts[] =
+{
+    { "amlogic,meson-g12a-periphs-pinctrl", "pull-enable", "ds", 0, 0x30, 0x34, 0x18, 0x10, 0x14 },
+    { "amlogic,meson-sc2-periphs-pinctrl", "gpio", "gpio", 70, 0x08, 0x04, 0x18, 0x0C, 0x1C }
+};
+
 static NDIS_STATUS
 MesonGmacMapPhyReset(
     _In_ PFDT_DRIVER_TREE Tree,
@@ -1230,6 +1267,7 @@ MesonGmacMapPhyReset(
     ULONG GpioRegIndex, MuxRegIndex, PullEnableRegIndex, DriveRegIndex;
     ULONG64 GpioAddress, GpioSize, MuxAddress, MuxSize;
     ULONG64 PullEnableAddress, PullEnableSize, DriveAddress, DriveSize;
+    ULONG Index;
 
     Adapter->PhyResetAssertUs = MESON_PHY_RESET_DEFAULT_ASSERT_US;
     Adapter->PhyResetDeassertUs = MESON_PHY_RESET_DEFAULT_DEASSERT_US;
@@ -1244,7 +1282,7 @@ MesonGmacMapPhyReset(
     Pin = FdtReadBigEndian32(Specifier + sizeof(ULONG));
     Flags = FdtReadBigEndian32(Specifier + 2 * sizeof(ULONG));
     GpioController = FdtDriverFindPhandle(Tree, GpioController);
-    if (GpioController == FDT_NO_NODE || Pin >= MESON_G12A_GPIOZ_COUNT || (Flags & ~7u))
+    if (GpioController == FDT_NO_NODE || (Flags & ~7u))
         return NDIS_STATUS_ADAPTER_NOT_FOUND;
 
     if (!FdtReadU32(&Tree->Fdt, GpioController, "#gpio-cells", &Length) || Length != 2)
@@ -1253,19 +1291,27 @@ MesonGmacMapPhyReset(
     PinctrlNode = FdtDriverFindParentNode(Tree, GpioController);
     Compatible = PinctrlNode == FDT_NO_NODE ? NULL :
                  FdtGetProperty(&Tree->Fdt, PinctrlNode, "compatible", &Length);
-    if (!Compatible ||
-        !FdtStringListContains(Compatible, Length, "amlogic,meson-g12a-periphs-pinctrl"))
+    if (!Compatible)
+        return NDIS_STATUS_ADAPTER_NOT_FOUND;
+    for (Index = 0; Index < RTL_NUMBER_OF(MesonGpiozLayouts); Index++)
+    {
+        if (FdtStringListContains(Compatible, Length, MesonGpiozLayouts[Index].Compatible))
+            Adapter->GpioLayout = &MesonGpiozLayouts[Index];
+    }
+    if (!Adapter->GpioLayout ||
+        Pin < Adapter->GpioLayout->FirstPin || Pin - Adapter->GpioLayout->FirstPin >= MESON_GPIOZ_COUNT)
     {
         return NDIS_STATUS_ADAPTER_NOT_FOUND;
     }
+    Pin -= Adapter->GpioLayout->FirstPin;
 
     GpioRegIndex = FdtDriverFindRegIndex(Tree, GpioController, "gpio");
     MuxRegIndex = FdtDriverFindRegIndex(Tree, GpioController, "mux");
     if (GpioRegIndex == MAXULONG || MuxRegIndex == MAXULONG ||
         !FdtDriverReadReg(Tree, GpioController, GpioRegIndex, &GpioAddress, &GpioSize) ||
-        GpioSize < MESON_G12A_GPIOZ_OUT_OFFSET + sizeof(ULONG) ||
+        GpioSize < max(Adapter->GpioLayout->Direction, Adapter->GpioLayout->Output) + sizeof(ULONG) ||
         !FdtDriverReadReg(Tree, GpioController, MuxRegIndex, &MuxAddress, &MuxSize) ||
-        MuxSize < MESON_G12A_GPIOZ_MUX_BASE_OFFSET + 0x20)
+        MuxSize < Adapter->GpioLayout->Mux + MESON_G12A_GPIOZ_MUX_REGISTER_COUNT * sizeof(ULONG))
     {
         return NDIS_STATUS_ADAPTER_NOT_FOUND;
     }
@@ -1282,20 +1328,20 @@ MesonGmacMapPhyReset(
     Adapter->GpioMuxLength = (ULONG)MuxSize;
     Adapter->GpioMuxMapped = TRUE;
 
-    PullEnableRegIndex = FdtDriverFindRegIndex(Tree, GpioController, "pull-enable");
+    PullEnableRegIndex = FdtDriverFindRegIndex(Tree, GpioController, Adapter->GpioLayout->PullEnableRegion);
     if (PullEnableRegIndex != MAXULONG &&
         FdtDriverReadReg(Tree, GpioController, PullEnableRegIndex, &PullEnableAddress, &PullEnableSize) &&
-        PullEnableSize >= MESON_G12A_GPIOZ_PULLEN_OFFSET + sizeof(ULONG) &&
+        PullEnableSize >= Adapter->GpioLayout->PullEnable + sizeof(ULONG) &&
         MesonGmacMapPhysical(PullEnableAddress, PullEnableSize, &Adapter->GpioPullEnableBase))
     {
         Adapter->GpioPullEnableLength = (ULONG)PullEnableSize;
         Adapter->GpioPullEnableMapped = TRUE;
     }
 
-    DriveRegIndex = FdtDriverFindRegIndex(Tree, GpioController, "ds");
+    DriveRegIndex = FdtDriverFindRegIndex(Tree, GpioController, Adapter->GpioLayout->DriveRegion);
     if (DriveRegIndex != MAXULONG &&
         FdtDriverReadReg(Tree, GpioController, DriveRegIndex, &DriveAddress, &DriveSize) &&
-        DriveSize >= MESON_G12A_GPIOZ_DS_OFFSET + sizeof(ULONG) &&
+        DriveSize >= Adapter->GpioLayout->Drive + sizeof(ULONG) &&
         MesonGmacMapPhysical(DriveAddress, DriveSize, &Adapter->GpioDriveBase))
     {
         Adapter->GpioDriveLength = (ULONG)DriveSize;
@@ -1622,7 +1668,8 @@ MesonGmacReadConfiguration(
         FdtDriverClose(&Tree);
         return NdisStatus;
     }
-    if (!FdtStringListContains(Compatible, Length, "amlogic,meson-g12a-dwmac") ||
+    if ((!FdtStringListContains(Compatible, Length, "amlogic,meson-g12a-dwmac") &&
+         !FdtStringListContains(Compatible, Length, "amlogic,meson-axg-dwmac")) ||
         !FdtDriverReadReg(&Tree, Tree.Node, 0, &Address, &Size) ||
         Address != (ULONG64)Adapter->RegisterPhysical.QuadPart ||
         Size < MESON_DMA_INTERRUPT_ENABLE + sizeof(ULONG) || Size > Adapter->RegisterLength ||
@@ -1635,6 +1682,17 @@ MesonGmacReadConfiguration(
     Adapter->PrgRegisterPhysical.QuadPart = Address;
     Adapter->PrgRegisterLength = (ULONG)Size;
     Adapter->PrgMapped = TRUE;
+
+    Status = MesonSc2PowerOn(&Tree, Tree.Node, 0);
+    if (NT_SUCCESS(Status))
+        Status = MesonSc2EnableClock(&Tree, Tree.Node, 0);
+    if (NT_SUCCESS(Status))
+    {
+        Adapter->Sc2 = TRUE;
+        goto PowerReady;
+    }
+    if (Status != STATUS_NOT_SUPPORTED)
+        goto Done;
 
     Property = FdtGetProperty(&Tree.Fdt, Tree.Node, "clocks", &Length);
     if (!Property || Length < 2 * sizeof(ULONG) ||
@@ -1698,6 +1756,7 @@ MesonGmacReadConfiguration(
         goto Done;
     }
 
+PowerReady:
     if (!FdtReadU32(&Tree.Fdt, Tree.Node, "phy-handle", &Phandle))
     {
         Status = STATUS_DEVICE_CONFIGURATION_ERROR;
@@ -1735,6 +1794,12 @@ MesonGmacReadConfiguration(
         !MesonGmacMapPhysical(Address, Size, &Adapter->MdioMuxBase))
     {
         Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+        goto Done;
+    }
+    if (Adapter->Sc2 && !NT_SUCCESS(Status = MesonSc2EnableClock(&Tree, Node, 0)))
+    {
+        MmUnmapIoSpace(Adapter->MdioMuxBase, (SIZE_T)Size);
+        Adapter->MdioMuxBase = NULL;
         goto Done;
     }
     Adapter->MdioMuxPhysical.QuadPart = Address;
@@ -1803,10 +1868,16 @@ MesonGmacReadConfiguration(
     }
     Address = FdtReadBigEndian32(Cells);
     Size = FdtReadBigEndian32(Cells + sizeof(ULONG));
-    if (Size != ETH_LENGTH_OF_ADDRESS ||
-        MesonGmacReadEfuseMac(Adapter, (ULONG)Address, (ULONG)Size) != NDIS_STATUS_SUCCESS ||
-        !MesonGmacIsValidMacAddress(Adapter->PermanentMacAddress))
+    if (Size != ETH_LENGTH_OF_ADDRESS)
     {
+        Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+        goto Done;
+    }
+    if ((MesonGmacReadEfuseMac(Adapter, (ULONG)Address, (ULONG)Size) != NDIS_STATUS_SUCCESS ||
+         !MesonGmacIsValidMacAddress(Adapter->PermanentMacAddress)) &&
+        !MesonGmacMakeMacFromChipId(Adapter))
+    {
+        DPRINT1("MESONG12_DWMAC: no MAC address and no chip number\n");
         Status = STATUS_DEVICE_CONFIGURATION_ERROR;
         goto Done;
     }
@@ -1829,7 +1900,10 @@ MacReady:
 Done:
     FdtDriverClose(&Tree);
     if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("MESONG12_DWMAC: cannot use the device tree node, 0x%08lx\n", Status);
         return NDIS_STATUS_ADAPTER_NOT_FOUND;
+    }
     return NDIS_STATUS_SUCCESS;
 }
 
@@ -1858,12 +1932,12 @@ MesonGmacResetPhy(
         return;
 
     PinMask = 1u << Adapter->PhyResetPin;
-    DirectionRegister = (volatile ULONG *)(Adapter->GpioRegisterBase + MESON_G12A_GPIOZ_DIR_OFFSET);
-    OutputRegister = (volatile ULONG *)(Adapter->GpioRegisterBase + MESON_G12A_GPIOZ_OUT_OFFSET);
-    MuxOffset = MESON_G12A_GPIOZ_MUX_BASE_OFFSET +
-                ((Adapter->PhyResetPin * MESON_G12A_GPIOZ_MUX_FUNCTION_WIDTH) / 32) * sizeof(ULONG);
-    MuxShift = (Adapter->PhyResetPin * MESON_G12A_GPIOZ_MUX_FUNCTION_WIDTH) % 32;
-    MuxMask = MESON_G12A_GPIOZ_MUX_FUNCTION_MASK << MuxShift;
+    DirectionRegister = (volatile ULONG *)(Adapter->GpioRegisterBase + Adapter->GpioLayout->Direction);
+    OutputRegister = (volatile ULONG *)(Adapter->GpioRegisterBase + Adapter->GpioLayout->Output);
+    MuxOffset = Adapter->GpioLayout->Mux +
+                ((Adapter->PhyResetPin * MESON_GPIOZ_MUX_FUNCTION_WIDTH) / 32) * sizeof(ULONG);
+    MuxShift = (Adapter->PhyResetPin * MESON_GPIOZ_MUX_FUNCTION_WIDTH) % 32;
+    MuxMask = MESON_GPIOZ_MUX_FUNCTION_MASK << MuxShift;
     MuxRegister = (volatile ULONG *)(Adapter->GpioMuxBase + MuxOffset);
     AssertHigh = !Adapter->PhyResetActiveLow;
 
@@ -1982,7 +2056,7 @@ MesonGmacMuxEthernetPins(
     {
         for (Index = 0; Index < MESON_G12A_GPIOZ_MUX_REGISTER_COUNT; Index++)
         {
-            Register = (volatile ULONG *)(Adapter->GpioMuxBase + MESON_G12A_GPIOZ_MUX_BASE_OFFSET +
+            Register = (volatile ULONG *)(Adapter->GpioMuxBase + Adapter->GpioLayout->Mux +
                                           Index * sizeof(ULONG));
             WRITE_REGISTER_ULONG((PULONG)Register,
                                  MesonG12aEthernetMuxValue(Index, READ_REGISTER_ULONG((PULONG)Register)));
@@ -1991,14 +2065,14 @@ MesonGmacMuxEthernetPins(
 
     if (Adapter->GpioPullEnableMapped)
     {
-        Register = (volatile ULONG *)(Adapter->GpioPullEnableBase + MESON_G12A_GPIOZ_PULLEN_OFFSET);
+        Register = (volatile ULONG *)(Adapter->GpioPullEnableBase + Adapter->GpioLayout->PullEnable);
         WRITE_REGISTER_ULONG((PULONG)Register,
                              MesonG12aEthernetPullEnableValue(READ_REGISTER_ULONG((PULONG)Register)));
     }
 
     if (Adapter->GpioDriveMapped)
     {
-        Register = (volatile ULONG *)(Adapter->GpioDriveBase + MESON_G12A_GPIOZ_DS_OFFSET);
+        Register = (volatile ULONG *)(Adapter->GpioDriveBase + Adapter->GpioLayout->Drive);
         WRITE_REGISTER_ULONG((PULONG)Register,
                              MesonG12aEthernetDriveValue(READ_REGISTER_ULONG((PULONG)Register)));
     }
@@ -2014,17 +2088,20 @@ MesonGmacPowerOn(
     if (Adapter->Rockchip)
         return MesonGmacRkPowerOn(Adapter);
 
-    Value = READ_REGISTER_ULONG((PULONG)(Adapter->HhiRegisterBase + MESON_HHI_MEM_PD_REG0));
-    WRITE_REGISTER_ULONG((PULONG)(Adapter->HhiRegisterBase + MESON_HHI_MEM_PD_REG0),
-                         Value & ~MESON_HHI_ETH_POWER_DOWN_MASK);
-    KeStallExecutionProcessor(20);
+    if (!Adapter->Sc2)
+    {
+        Value = READ_REGISTER_ULONG((PULONG)(Adapter->HhiRegisterBase + MESON_HHI_MEM_PD_REG0));
+        WRITE_REGISTER_ULONG((PULONG)(Adapter->HhiRegisterBase + MESON_HHI_MEM_PD_REG0),
+                             Value & ~MESON_HHI_ETH_POWER_DOWN_MASK);
+        KeStallExecutionProcessor(20);
 
-    Value = READ_REGISTER_ULONG((PULONG)(Adapter->HhiRegisterBase + MESON_HHI_GCLK_MPEG1));
-    WRITE_REGISTER_ULONG((PULONG)(Adapter->HhiRegisterBase + MESON_HHI_GCLK_MPEG1),
-                         Value | MESON_HHI_ETH_CLK_ENABLE);
-    Value = READ_REGISTER_ULONG((PULONG)(Adapter->HhiRegisterBase + MESON_HHI_GCLK_MPEG0));
-    WRITE_REGISTER_ULONG((PULONG)(Adapter->HhiRegisterBase + MESON_HHI_GCLK_MPEG0),
-                         Value | MESON_HHI_ETH_PHY_CLK_ENABLE);
+        Value = READ_REGISTER_ULONG((PULONG)(Adapter->HhiRegisterBase + MESON_HHI_GCLK_MPEG1));
+        WRITE_REGISTER_ULONG((PULONG)(Adapter->HhiRegisterBase + MESON_HHI_GCLK_MPEG1),
+                             Value | MESON_HHI_ETH_CLK_ENABLE);
+        Value = READ_REGISTER_ULONG((PULONG)(Adapter->HhiRegisterBase + MESON_HHI_GCLK_MPEG0));
+        WRITE_REGISTER_ULONG((PULONG)(Adapter->HhiRegisterBase + MESON_HHI_GCLK_MPEG0),
+                             Value | MESON_HHI_ETH_PHY_CLK_ENABLE);
+    }
 
     MesonGmacMuxEthernetPins(Adapter);
     WRITE_REGISTER_ULONG((PULONG)(Adapter->MdioMuxBase + MESON_MDIO_MUX_PHY_CNTL2), 0);
@@ -2052,14 +2129,15 @@ MesonGmacInitializeHardware(
 {
     ULONG i, Value;
 
+    /* The reset ends only when the PHY sends its clock, up to 120 ms after its own reset on the Vontar X4 */
     MesonGmacWrite32(Adapter, MESON_DMA_BUS_MODE, MESON_DMA_BUS_MODE_SWR);
-    for (i = 0; i < 10000; i++)
+    for (i = 0; i < 1000; i++)
     {
         if (!(MesonGmacRead32(Adapter, MESON_DMA_BUS_MODE) & MESON_DMA_BUS_MODE_SWR))
             break;
-        KeStallExecutionProcessor(10);
+        MesonGmacDelayMicroseconds(1000);
     }
-    if (i == 10000)
+    if (i == 1000)
     {
         DPRINT1("MESONG12_DWMAC: DMA software reset did not complete\n");
         return NDIS_STATUS_ADAPTER_NOT_FOUND;
@@ -2538,6 +2616,7 @@ MesonGmacInitializeEx(
 
     if (!MesonGmacProbePhy(Adapter))
     {
+        DPRINT1("MESONG12_DWMAC: no PHY answers on the MDIO bus\n");
         Status = NDIS_STATUS_ADAPTER_NOT_FOUND;
         goto Failure;
     }
