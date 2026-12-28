@@ -6,14 +6,13 @@
  */
 
 #include "brcmbtuart.h"
+#include <libernt/drivers/mesonsc2.h>
 
 #define NDEBUG
 #include <debug.h>
 
 #define BRCM_XTAL_HZ 24000000UL
 #define BRCM_MESON_GPIO_FUNCTION 0UL
-#define BRCM_GPIOX_FIRST 65UL
-#define BRCM_GPIOX_COUNT 20UL
 
 typedef struct _BRCM_GPIO_BANK
 {
@@ -24,14 +23,33 @@ typedef struct _BRCM_GPIO_BANK
     ULONG PinMuxRegister;
 } BRCM_GPIO_BANK;
 
-static const BRCM_GPIO_BANK BrcmGpioBanks[] =
+struct _BRCM_PIN_LAYOUT
+{
+    PCSTR Compatible;
+    ULONG GpioxFirst;
+    const BRCM_GPIO_BANK *Banks;
+    ULONG BankCount;
+};
+
+static const BRCM_GPIO_BANK BrcmG12aGpioBanks[] =
 {
     { 0, 16, 12, 13, 6 },
     { 16, 9, 9, 10, 11 },
     { 25, 16, 0, 1, 0 },
     { 41, 8, 3, 4, 9 },
     { 49, 16, 16, 17, 13 },
-    { BRCM_GPIOX_FIRST, BRCM_GPIOX_COUNT, 6, 7, 3 }
+    { 65, 20, 6, 7, 3 }
+};
+
+static const BRCM_GPIO_BANK BrcmSc2GpioBanks[] =
+{
+    { 50, 20, 0x12, 0x11, 0x03 }
+};
+
+static const BRCM_PIN_LAYOUT BrcmPinLayouts[] =
+{
+    { "amlogic,meson-g12a-periphs-pinctrl", 65, BrcmG12aGpioBanks, RTL_NUMBER_OF(BrcmG12aGpioBanks) },
+    { "amlogic,meson-sc2-periphs-pinctrl", 50, BrcmSc2GpioBanks, RTL_NUMBER_OF(BrcmSc2GpioBanks) }
 };
 
 static
@@ -50,16 +68,17 @@ BrcmNodeIsCompatible(
 static
 const BRCM_GPIO_BANK *
 BrcmFindGpioBank(
+    _In_ const BRCM_PIN_LAYOUT *Pins,
     _In_ ULONG Pin)
 {
     ULONG Index;
 
-    for (Index = 0; Index < RTL_NUMBER_OF(BrcmGpioBanks); Index++)
+    for (Index = 0; Index < Pins->BankCount; Index++)
     {
-        if (Pin >= BrcmGpioBanks[Index].FirstPin &&
-            Pin - BrcmGpioBanks[Index].FirstPin < BrcmGpioBanks[Index].PinCount)
+        if (Pin >= Pins->Banks[Index].FirstPin &&
+            Pin - Pins->Banks[Index].FirstPin < Pins->Banks[Index].PinCount)
         {
-            return &BrcmGpioBanks[Index];
+            return &Pins->Banks[Index];
         }
     }
     return NULL;
@@ -114,6 +133,12 @@ BrcmEnableUartClock(
         if (Offset + CellCount * sizeof(ULONG) > Length)
             return STATUS_DEVICE_CONFIGURATION_ERROR;
 
+        if (BrcmNodeIsCompatible(Tree, ClockNode, "amlogic,sc2-clkc"))
+        {
+            if (Offset != sizeof(ULONG))
+                return STATUS_DEVICE_CONFIGURATION_ERROR;
+            return MesonSc2EnableClock(Tree, UartNode, 0);
+        }
         if (BrcmNodeIsCompatible(Tree, ClockNode, "amlogic,sm1-clkc"))
         {
             if (CellCount != 1)
@@ -150,7 +175,7 @@ BrcmMapShutdownGpio(
     _In_ ULONG BluetoothNode)
 {
     ULONG Length, Phandle, Pin, Flags, CellCount, Provider, Pinctrl;
-    ULONG GpioIndex, MuxIndex;
+    ULONG GpioIndex, MuxIndex, Index;
     const UCHAR *Gpios;
 
     Gpios = FdtGetProperty(&Tree->Fdt, BluetoothNode, "shutdown-gpios", &Length);
@@ -161,17 +186,23 @@ BrcmMapShutdownGpio(
     Flags = FdtReadBigEndian32(Gpios + 2 * sizeof(ULONG));
     Provider = FdtDriverFindPhandle(Tree, Phandle);
     if (Provider == FDT_NO_NODE || !FdtReadU32(&Tree->Fdt, Provider, "#gpio-cells", &CellCount) ||
-        CellCount != 2 || (Flags & ~1UL) != 0 || BrcmFindGpioBank(Pin) == NULL)
+        CellCount != 2 || (Flags & ~1UL) != 0)
     {
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     }
 
     Pinctrl = FdtDriverFindParentNode(Tree, Provider);
-    if (Pinctrl == FDT_NO_NODE ||
-        !BrcmNodeIsCompatible(Tree, Pinctrl, "amlogic,meson-g12a-periphs-pinctrl"))
-    {
+    if (Pinctrl == FDT_NO_NODE)
         return STATUS_NOT_SUPPORTED;
+    for (Index = 0; Index < RTL_NUMBER_OF(BrcmPinLayouts); Index++)
+    {
+        if (BrcmNodeIsCompatible(Tree, Pinctrl, BrcmPinLayouts[Index].Compatible))
+            Dev->Pins = &BrcmPinLayouts[Index];
     }
+    if (Dev->Pins == NULL)
+        return STATUS_NOT_SUPPORTED;
+    if (BrcmFindGpioBank(Dev->Pins, Pin) == NULL)
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
     GpioIndex = FdtDriverFindRegIndex(Tree, Provider, "gpio");
     MuxIndex = FdtDriverFindRegIndex(Tree, Provider, "mux");
     if (GpioIndex == MAXULONG || MuxIndex == MAXULONG)
@@ -264,17 +295,19 @@ BrcmWriteRegisterField(
 }
 
 /*
- * Route uart_A to the module: TX/RX/CTS/RTS are GPIOX_12..15, all function 1. The device tree asks for this through
+ * Route the UART to the module: TX/RX/CTS/RTS are GPIOX_12..15, all function 1. The device tree asks for this through
  * pinctrl-0, and nothing applies it for us, so a UART left unmuxed by the earlier boot stage would stay deaf.
  */
 NTSTATUS
 BrcmBtMuxUartPins(
     _In_ PBRCMBT_DEVICE Dev)
 {
-    const BRCM_GPIO_BANK *Bank = BrcmFindGpioBank(BRCM_GPIOX_FIRST);
+    const BRCM_GPIO_BANK *Bank;
     ULONG Pin, RelativePin, MuxRegister, MuxShift;
     NTSTATUS Status = STATUS_SUCCESS;
 
+    ASSERT(Dev->Pins != NULL);
+    Bank = BrcmFindGpioBank(Dev->Pins, Dev->Pins->GpioxFirst);
     if (Bank == NULL)
         return STATUS_NOT_SUPPORTED;
     for (Pin = 12; Pin <= 15 && NT_SUCCESS(Status); Pin++)
@@ -299,7 +332,7 @@ BrcmBtSetShutdown(
 
     if (!Dev->HasShutdown)
         return STATUS_DEVICE_CONFIGURATION_ERROR;
-    Bank = BrcmFindGpioBank(Dev->ShutdownPin);
+    Bank = BrcmFindGpioBank(Dev->Pins, Dev->ShutdownPin);
     if (Bank == NULL)
         return STATUS_NOT_SUPPORTED;
     RelativePin = Dev->ShutdownPin - Bank->FirstPin;

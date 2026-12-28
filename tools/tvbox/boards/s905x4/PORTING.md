@@ -69,6 +69,13 @@ Checked on the box: the boot stick enumerates at SuperSpeed. It reads at 24 MB/s
 **Install the driver before the device tree.** An `arm64dwc3.sys` from before this change refuses a `phys` list with
 three entries, and the system stops with `0x7B`.
 
+### Bluetooth
+
+The radio hangs on `uart_E` (`0xfe080000`, clock `0x11f`, GPIOX_12 to 15 function 1); GPIOX_17 (67) powers it.
+`mesonuart` binds to the UART node and `brcmbtuart` drives the port, with the firmware of the X3. Host test
+`bluetooth.brcm_board`. Checked on the box: the radio starts at 2 Mbaud and a search for devices ends without an error.
+Pairing and sound were not tested.
+
 
 ### Wi-Fi
 

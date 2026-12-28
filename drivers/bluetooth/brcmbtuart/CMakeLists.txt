@@ -13,7 +13,7 @@ list(APPEND SOURCE
 
 add_library(brcmbtuart MODULE ${SOURCE} brcmbtuart.rc)
 set_module_type(brcmbtuart kmdfdriver)
-target_link_libraries(brcmbtuart fdtdrv libcntpr ${PSEH_LIB})
+target_link_libraries(brcmbtuart mesonsc2 fdtdrv libcntpr ${PSEH_LIB})
 add_importlibs(brcmbtuart ntoskrnl hal)
 add_cd_file(TARGET brcmbtuart DESTINATION reactos/system32/drivers NO_CAB FOR all)
 add_driver_inf(brcmbtuart brcmbtuart.inf)
