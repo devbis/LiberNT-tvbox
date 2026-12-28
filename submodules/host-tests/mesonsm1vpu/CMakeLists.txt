@@ -21,3 +21,8 @@ host_c_test(NAME mesonsm1vpu.board SOURCE t_board.c
     INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/stub ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/mesonsm1vpu
     DEFINES UNIT_TEST VONTAR_X3_DTB="${REACTOS_HOST_SOURCE_ROOT}/media/boot/amlogic/meson-sm1-hk1box-vontar-x3.dtb"
             VONTAR_X4_DTB="${REACTOS_HOST_SOURCE_ROOT}/media/boot/amlogic/vontar-x4/vontar-x4.dtb")
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/hotplug_thread.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/mesonsm1vpu/platform_meson.c FUNCTIONS Msm1HpdThread)
+host_c_test(NAME mesonsm1vpu.hotplug SOURCE t_hotplug.c SOURCES ${CMAKE_CURRENT_BINARY_DIR}/hotplug_thread.h
+    INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
