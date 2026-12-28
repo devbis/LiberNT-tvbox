@@ -247,7 +247,7 @@ PwmRunning(_In_ PCPUFREQ_EXTENSION Extension)
 
     return (Misc & (PWM_MISC_B_EN | PWM_MISC_B_CLK_EN)) == (PWM_MISC_B_EN | PWM_MISC_B_CLK_EN) &&
            !(Misc & PWM_MISC_B_CONSTANT) &&
-           (Value & PWM_COUNT_MASK) != 0 && (Value >> PWM_HIGH_SHIFT) != 0;
+           (Value & PWM_COUNT_MASK) != 0;
 }
 
 static ULONG
@@ -273,7 +273,7 @@ VoltageSet(_In_ PCPUFREQ_EXTENSION Extension, _In_ ULONG Microvolts)
     Value = RegRead(&Extension->Pwm, PWM_REG_B);
     Total = (Value >> PWM_HIGH_SHIFT) + (Value & PWM_COUNT_MASK);
     High = (ULONG)(((ULONGLONG)Total * (VDDCPU_MAX_UV - Microvolts)) / (VDDCPU_MAX_UV - VDDCPU_MIN_UV));
-    if (High == 0 || High >= Total)
+    if (High >= Total)
         return FALSE;
     ASSERT(High < Total && Total <= 0xffff * 2);
     RegWrite(&Extension->Pwm, PWM_REG_B, (High << PWM_HIGH_SHIFT) | (Total - High));
