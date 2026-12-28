@@ -140,6 +140,14 @@
 			};
 		};
 
+		remote_pins: remote {
+			mux {
+				groups = "remote_input_d5";
+				function = "remote_input";
+				bias-disable;
+			};
+		};
+
 		eth_pins: eth {
 			mux {
 				groups = "eth_mdio", "eth_mdc", "eth_rgmii_rx_clk", "eth_rx_dv", "eth_rxd0", "eth_rxd1",
@@ -440,7 +448,9 @@
 			compatible = "amlogic,meson-sc2-ir";
 			reg = <0x0 0xfe084040 0x0 0xa4>;
 			interrupts = <0 22 1>;
-			status = "disabled";
+			clocks = <&clkc 0x118>;
+			pinctrl-0 = <&remote_pins>;
+			pinctrl-names = "default";
 		};
 
 		rng@fe440788 {

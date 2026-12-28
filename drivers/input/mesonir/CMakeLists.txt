@@ -5,7 +5,7 @@
 
 add_library(mesonir MODULE mesonir.c mesonir.rc)
 set_module_type(mesonir kernelmodedriver)
-target_link_libraries(mesonir fdtdrv libcntpr ${PSEH_LIB})
+target_link_libraries(mesonir fdtdrv mesonsc2 libcntpr ${PSEH_LIB})
 add_importlibs(mesonir ntoskrnl hal)
 add_cd_file(TARGET mesonir DESTINATION reactos/system32/drivers NO_CAB FOR all)
 add_driver_inf(mesonir mesonir.inf)

@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Amlogic Meson infrared receiver driver
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Keys of the remote controls known to the stock firmware of the S905X3 boxes, as set 1 scan codes
+ * PURPOSE:     Keys of the remote controls known to the stock firmware of the S905X3 and S905X4 boxes, as set 1 scan codes
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -80,6 +80,13 @@ static const MESONIR_KEY MesonIrKeys7788[] =
     { 0x67, 0x3E }, { 0x68, 0x3F }, { 0x0F, 0x57 }, { 0x74, 0x58 },
 };
 
+static const MESONIR_KEY MesonIrKeysDF00[] =
+{
+    { 0x1C, MESONIR_E0 | 0x5E }, { 0x1A, MESONIR_E0 | 0x48 }, { 0x48, MESONIR_E0 | 0x50 }, { 0x47, MESONIR_E0 | 0x4B },
+    { 0x07, MESONIR_E0 | 0x4D }, { 0x06, 0x1C }, { 0x0A, 0x01 }, { 0x74, MESONIR_E0 | 0x20 },
+    { 0x18, MESONIR_E0 | 0x5D }, { 0x4B, MESONIR_E0 | 0x30 }, { 0x4F, MESONIR_E0 | 0x2E }, { 0x03, MESONIR_E0 | 0x5B },
+};
+
 static const MESONIR_KEYMAP MesonIrKeymaps[] =
 {
     { 0xFB04, RTL_NUMBER_OF(MesonIrKeysFB04), MesonIrKeysFB04 },
@@ -88,6 +95,7 @@ static const MESONIR_KEYMAP MesonIrKeymaps[] =
     { 0x7F80, RTL_NUMBER_OF(MesonIrKeys7F80), MesonIrKeys7F80 },
     { 0xDD22, RTL_NUMBER_OF(MesonIrKeysDD22), MesonIrKeysDD22 },
     { 0x7788, RTL_NUMBER_OF(MesonIrKeys7788), MesonIrKeys7788 },
+    { 0xDF00, RTL_NUMBER_OF(MesonIrKeysDF00), MesonIrKeysDF00 },
 };
 
 static USHORT

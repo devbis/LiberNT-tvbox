@@ -8,7 +8,7 @@ Class = Keyboard
 ClassGUID = {4D36E96B-E325-11CE-BFC1-08002BE10318}
 Provider = %LiberNT%
 CatalogFile = mesonir.cat
-DriverVer = 12/24/2026,1.0.0.0
+DriverVer = 12/28/2026,1.1.0.0
 
 [DestinationDirs]
 DefaultDestDir = 12
@@ -18,6 +18,7 @@ DefaultDestDir = 12
 
 [LiberNT.NTARM64]
 %MesonIr.DeviceDesc% = MesonIr_Inst,FDT\amlogic_meson-gxbb-ir
+%MesonIr.DeviceDesc% = MesonIr_Inst,FDT\amlogic_meson-sc2-ir
 
 [MesonIr_Inst.NT]
 CopyFiles = MesonIr_CopyFiles
