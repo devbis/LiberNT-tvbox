@@ -179,12 +179,9 @@ both volumes before the restart.
 
 ## Device tree source
 
-`../vontar-x4/selected.dts` was produced from `/proc/device-tree` on a running
-unit over `adb` (no root; `/sys/firmware/fdt` is root-only). It is a vendor
-Android tree (kernel 5.4.125), not a mainline one, converted from the
-file-per-property view, so `selected-rebuilt.dtb` carries no labels and may
-differ byte-for-byte from the tree U-Boot passes. Capture the original blob with
-root before relying on it for a final image.
+`../vontar-x4/vendor-dump/vendor-fdt.dtb` is the original blob, read as root from `/sys/firmware/fdt` of the vendor
+Android (kernel 5.4.125); `vendor-fdt.dts` is its decompiled form. It carries no labels and it does hold the serial
+number and MAC addresses of the box, so do not publish it.
 
 Facts read from the tree and the running Android system:
 
