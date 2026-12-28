@@ -12,6 +12,12 @@
 #include <portcls.h>
 #include <ksmedia.h>
 #include <libernt/drivers/fdtdrv.h>
+#include <libernt/drivers/mesonsc2.h>
+
+extern "C"
+{
+#include "audiopath.h"
+}
 
 #define TAG_MESON_SM1_HDMI 'aSmH'
 #define MESON_SM1_HDMI_SAMPLE_RATE 48000
@@ -78,23 +84,17 @@ class CMesonSm1HdmiAdapter : public CUnknownImpl<IUnknown>
     static VOID NTAPI PeriodDpc(PRKDPC Dpc, PVOID DeferredContext, PVOID SystemArgument1, PVOID SystemArgument2);
     NTSTATUS OpenHardware(PDEVICE_OBJECT PhysicalDeviceObject);
     VOID CloseHardware();
-    NTSTATUS ProgramMpll2();
-    NTSTATUS ProgramClocks();
-    VOID ProgramAudioPath();
+    NTSTATUS OpenSc2();
     VOID DisableAudioPath();
+    VOID StartPolling(ULONG IntervalMs);
+    VOID ReadGain(PUCHAR Gain);
     VOID ApplyGain();
-    ULONG ReadFrddr(ULONG Offset) const;
-    VOID WriteFrddr(ULONG Offset, ULONG Value) const;
-    VOID WriteTdmout(ULONG Offset, ULONG Value) const;
-    VOID WriteToHdmi(ULONG Value) const;
-    UCHAR ReadHdmi(ULONG Offset) const;
-    VOID WriteHdmi(UCHAR Value, ULONG Offset) const;
     static ULONG FindChildNamed(PFDT_DRIVER_TREE Tree, ULONG Parent, PCSTR Name);
     static ULONG ReadSoundDai(PFDT_DRIVER_TREE Tree, ULONG Node, PCSTR Property);
-    static VOID SetClockBits(PVOID Registers, ULONG Offset, ULONG Mask, ULONG Value);
 
     FDT_DRIVER_TREE m_Tree;
     BOOLEAN m_TreeOpen;
+    MESON_AUDIO_PATH m_Path;
     PVOID m_Frddr;
     ULONG m_FrddrSize;
     PVOID m_Tdmout;

@@ -414,11 +414,19 @@
 			amlogic,canvas = <&canvas>;
 		};
 
-		hdmi-tx@fe300000 {
+		hdmi_tx: hdmi-tx@fe300000 {
 			compatible = "amlogic,meson-sc2-dw-hdmi";
 			reg = <0x0 0xfe300000 0x0 0x10000>;
 			interrupts = <0 204 1>;
 			clocks = <&clkc 0x12f>;
+		};
+
+		audio@fe330000 {
+			compatible = "amlogic,sc2-hdmi-audio";
+			reg = <0x0 0xfe330000 0x0 0x3000>;
+			clocks = <&clkc 0x119>;
+			power-domains = <&pwrc 10>;
+			sound-dai = <&hdmi_tx>;
 		};
 
 		gpu@fe400000 {
