@@ -73,3 +73,13 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/wow64_pointer_info_code.h SOURCE ${LIBE
     FUNCTIONS get_pointer_info_sizes put_pointer_info wow64_NtUserGetPointerInfoList)
 host_c_test(NAME win32k.wow64_pointer_info SOURCE t_wow64_pointer_info.c COMPONENT user32
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/wow64_pointer_info_code.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/expected_status_calls.h
+    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/drivers/wddm/wddm_bridge.c
+    BLOCKS "#define IOCTL_D3DKMT_QUERYSTATISTICS" "    CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x1B3")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/expected_status.h
+    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/drivers/wddm/wddm_bridge.c
+    FUNCTIONS WddmBridgeIsExpectedControlStatus)
+host_c_test(NAME win32k.expected_status SOURCE t_expected_status.c COMPONENT win32k
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/expected_status.h ${CMAKE_CURRENT_BINARY_DIR}/expected_status_calls.h
+    INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
