@@ -25,7 +25,7 @@ interrupts. After changing the source, compile it and commit both files:
 
     dtc -I dts -O dtb -o vontar-x4.dtb vontar-x4.dts
 
-The tree enables the USB host, the SDIO slot of the Wi-Fi radio and the GPU. SD card, eMMC, Ethernet,
+The tree enables the USB host, the SDIO slot of the Wi-Fi radio, Bluetooth, Ethernet, the display and the GPU. SD card, eMMC,
 infrared and RNG are described but `disabled`, so LiberNT does not touch the eMMC. The clock numbers
 are those of the vendor tree.
 
@@ -116,12 +116,31 @@ driver picks the SC2 registers when the root of the tree says `amlogic,sc2`; hos
 - There is no power domain to switch: the vendor driver says these SoCs feed the GPU from `vdd_ee`, which stays on.
 
 The GPU composes the desktop: `mali_g31.inf` sets `ComposeOnRenderAdapter=1` under
-`HKLM\SOFTWARE\Microsoft\Windows\DWM` for the X4. There is no display driver yet, so `BasicDisplay` presents a copy of
-every frame. Checked on the box: the driver starts, the log says `compositor initialized on Arm Mali-G31 GPU`, and
+`HKLM\SOFTWARE\Microsoft\Windows\DWM` for the X4, and `mesonsm1vpu` shows a copy of every frame. Checked on the box: the driver starts, the log says `compositor initialized on Arm Mali-G31 GPU`, and
 window frames, shadows and transparency are drawn correctly. For that check the value was set by hand; the INF has not
 installed it on the box yet. Speed and long runs were not measured.
 
-### Screen
+### Display
+
+`mesonsm1vpu`, the display driver of the X3, drives the X4 too; `Msm1Socs` in `hdmi_meson.c` holds the differences. Host
+tests `mesonsm1vpu.board` and `mesonsm1vpu.hdmi_signal`.
+
+- The VPU is at `0xff000000`, size `0x40000`. **The vendor tree also names `0xff900000`, which belongs to another chip:
+  a read there hangs the CPU.**
+- The HDMI transmitter is at `0xfe300000`, its PHY at `0xfe008200`, the canvas table at `0xfe036048`. A read of the
+  transmitter without its clock (`0x12f`, `0xfe00004c` bit 4) hangs the CPU as well.
+- There is no driver for the video clocks, so only the mode of the boot loader is offered. The loader leaves the
+  1882x1060 overscan area of Android in the VPP registers; the driver takes the size from the encoder and corrects them.
+- With the display off the PHY control register holds `0x000b4242`, as in the vendor `hdmitx_phy_bandgap_en_sc2`. With
+  zero there no program started any more. The USB3 port of the boot stick may share that supply; this is a guess.
+
+Checked on the box: 1920x1080 at 60 Hz on a TV, the EDID, and the TV reports no signal after the display timeout. After
+a mouse move the log and a screenshot show the desktop again; nobody has looked at the TV at that moment. HDMI sound
+has no driver here.
+
+When the driver is installed for the first time, it may start only after the next restart.
+
+### Screen in the boot loader
 
 The LiberNT loader and kernel draw 32-bit pixels only, and the vendor U-Boot opens the screen with 16.
 Patch 0084 makes `aml_autoscript` set `display_bpp=32` and `display_color_index=32` (`COLOR_INDEX_32_ARGB`
@@ -154,6 +173,10 @@ The stick can stay in the box. Android needs `adb` over the network and `su`; `/
 3. Read the same number of MiB back and compare the MD5 before Android writes to the stick again.
 4. `adb reboot update` starts from the stick. A plain restart starts Android.
 
+Single files can be replaced on the mounted volumes instead: drivers under `Windows/system32/drivers` on the NTFS volume,
+and `esp.img`, which holds the device tree, on the FAT volume. Keep the old copy, call `sync`, compare the MD5 and unmount
+both volumes before the restart.
+
 ## Device tree source
 
 `../vontar-x4/selected.dts` was produced from `/proc/device-tree` on a running
@@ -177,7 +200,7 @@ Facts read from the tree and the running Android system:
 - Ethernet: `amlogic,meson-axg-dwmac` at `0xfdc00000`, PHY RTL8211F on RGMII.
 - USB: `amlogic,meson-g12a-dwc3` at `0xfde00000` with `amlogic-new-usb2-v2` and
   `usb3-v2` PHYs at `0xfe03a000`/`0xfe03a080`.
-- Display: `meson-sc2-vpu` at `0xff900000`, `amhdmitx-sc2`; the firmware boots
+- Display: `meson-sc2-vpu` at `0xff000000`, `amhdmitx-sc2`; the firmware boots
   in 1080p60, 8-bit 4:4:4.
 
 ## Open questions
@@ -187,9 +210,7 @@ Facts read from the tree and the running Android system:
   Confirm over UART (921600 baud).
 - Whether `kernel_addr_r`/`fdt_addr_r` exist there. `boot.cmd` sets 0x08000000
   and 0x0a000000 only when they are empty; neither is verified.
-- Every SoC peripheral driver (SD/eMMC, USB glue and PHY, Ethernet glue, VPU/HDMI,
-  CPU frequency) needs SC2 clock, reset and pinctrl support before it can run.
-  USB and SDIO have it and work.
+- SD card, eMMC, other display modes and CPU frequency need SC2 clock, reset and pinctrl support before their drivers can run.
 
 ## boot.scr format note
 

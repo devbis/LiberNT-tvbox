@@ -7,6 +7,29 @@
 
 #pragma once
 
+/* What differs between the chips the driver runs on. */
+typedef struct _MSM1_SOC
+{
+    PCSTR Vpu;                      /* compatible of the display node */
+    PCSTR Transmitter;              /* compatible of the HDMI transmitter node */
+    ULONG64 TransmitterPhys;
+    ULONG PhyControl;               /* first PHY register in the second region of the display node */
+    ULONG PhyIdle;                  /* its value while the signal is off */
+    ULONG PhyRegionSize;
+    BOOLEAN KeepsLoaderTiming;      /* the video clocks have no driver, so only the loader's mode is offered */
+    BOOLEAN ClockGated;             /* the transmitter needs the clock its node names */
+    PCWSTR ChipType;
+} MSM1_SOC, *PMSM1_SOC;
+
+const MSM1_SOC *
+Msm1FindSoc(_In_ PFDT_DRIVER_TREE Tree);
+
+NTSTATUS
+Msm1OpenDisplayNode(_Out_ PFDT_DRIVER_TREE Tree);
+
+NTSTATUS
+Msm1HdmiPrepare(_In_ PFDT_DRIVER_TREE VpuTree);
+
 NTSTATUS
 Msm1HdmiColdStart(
     _In_ PFDT_DRIVER_TREE VpuTree,
@@ -17,7 +40,7 @@ Msm1HdmiColdStart(
 
 /* The timings the driver can drive; a mode change re-times the live output (see Msm1HdmiSetMode). */
 BOOLEAN
-Msm1HdmiModeSupported(_In_ ULONG Width, _In_ ULONG Height);
+Msm1HdmiModeSupported(_In_ PFDT_DRIVER_TREE VpuTree, _In_ ULONG Width, _In_ ULONG Height);
 
 BOOLEAN
 Msm1HdmiEdidAllowsMode(
