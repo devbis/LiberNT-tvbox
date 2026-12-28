@@ -16,7 +16,9 @@ typedef struct _MSM1_SOC
     ULONG PhyControl;               /* first PHY register in the second region of the display node */
     ULONG PhyIdle;                  /* its value while the signal is off */
     ULONG PhyRegionSize;
-    BOOLEAN KeepsLoaderTiming;      /* the video clocks have no driver, so only the loader's mode is offered */
+    ULONG PhyRunning;               /* and while it is on, for up to 1.485 Gbit/s a lane */
+    ULONG PllBase, PllLoop;         /* what the HDMI PLL registers 0 and 5 hold besides the rate */
+    BOOLEAN LiveSwitch;             /* the loader starts the output; a mode change does not reset the transmitter */
     BOOLEAN ClockGated;             /* the transmitter needs the clock its node names */
     PCWSTR ChipType;
 } MSM1_SOC, *PMSM1_SOC;

@@ -130,8 +130,13 @@ tests `mesonsm1vpu.board` and `mesonsm1vpu.hdmi_signal`.
   a read there hangs the CPU.**
 - The HDMI transmitter is at `0xfe300000`, its PHY at `0xfe008200`, the canvas table at `0xfe036048`. A read of the
   transmitter without its clock (`0x12f`, `0xfe00004c` bit 4) hangs the CPU as well.
-- There is no driver for the video clocks, so only the mode of the boot loader is offered. The loader leaves the
-  1882x1060 overscan area of Android in the VPP registers; the driver takes the size from the encoder and corrects them.
+- The driver keeps the mode of the boot loader at start. The loader leaves the 1882x1060 overscan area of Android in the
+  VPP registers; the driver takes the size from the encoder and corrects them.
+- 1920x1080 and 1280x720 at 60 Hz can be selected when the EDID names them. Checked on the box in both
+  directions. The video clocks are at `0xfe0000c0`-`0xfe0000e4`, the HDMI PLL at `0xfe0081c0`; `HdmiSc2Registers` maps them to the
+  registers of the X3. The values are those of the vendor `hw_sc2.c` and `hw_clk.c`. The transmitter is not reset, and
+  when the PLL does not lock, the driver puts the old setting back. A change from a 4K mode of the loader is not
+  handled: nothing turns off the scrambling of 4K at 60 Hz.
 - With the display off the PHY control register holds `0x000b4242`, as in the vendor `hdmitx_phy_bandgap_en_sc2`. With
   zero there no program started any more. The USB3 port of the boot stick may share that supply; this is a guess.
 
@@ -248,7 +253,7 @@ Facts read from the tree and the running Android system:
   Confirm over UART (921600 baud).
 - Whether `kernel_addr_r`/`fdt_addr_r` exist there. `boot.cmd` sets 0x08000000
   and 0x0a000000 only when they are empty; neither is verified.
-- SD card, eMMC and other display modes need SC2 clock, reset and pinctrl support before their drivers can run.
+- SD card and eMMC need SC2 clock, reset and pinctrl support before their drivers can run.
 
 ## boot.scr format note
 

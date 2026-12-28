@@ -4,7 +4,7 @@
  * PURPOSE:     HDMI cold start: 1920x1080p60 from the VPU encoder through the DesignWare HDMI transmitter
  * COPYRIGHT:   Copyright 2026 LiberNT contributors
  *
- * The vendor loader leaves only a CVBS framebuffer running. This module
+ * The vendor loader of the S905X3 leaves only a CVBS framebuffer running. This module
  * brings up the HDMI output with a fixed CEA mode (VIC 16, 148.5 MHz, RGB
  * 8 bit on the wire, YCbCr 4:4:4 from the VPU): HDMI PLL and video clocks,
  * ENCP timing, the Amlogic HDMI TX wrapper and PHY, and the DesignWare
@@ -38,6 +38,7 @@
 #define HHI_HDMI_PHY_CNTL1     0x3a4
 #define HHI_HDMI_PHY_CNTL3     0x3ac
 #define HHI_HDMI_PHY_CNTL5     0x3b4
+#define HHI_HDMI_PLL_COUNT     7
 #define HHI_MIN_SIZE           (HHI_HDMI_PHY_CNTL5 + sizeof(ULONG))
 
 #define GCLK_MPEG2_HTX_PCLK    (1UL << 4)
@@ -51,6 +52,7 @@
 #define HDMI_PLL_M             0x7b
 #define HDMI_PLL_FRAC          0x18000
 #define HDMI_PLL_BASE          0x0b3a0400
+#define HDMI_PLL_LOOP          0x39270000
 #define HDMI_PLL_ENABLE_RESET  (3UL << 28)
 #define HDMI_PLL_RESET         (1UL << 29)
 #define HDMI_PLL_LOCK          (3UL << 30)
@@ -76,6 +78,8 @@
 #define VID_CLK_ENCP_SEL_MASK  (0xfUL << 24)
 #define VID_CLK2_ENCP_EN       (1UL << 2)
 #define VID_CLK2_HDMI_TX_EN    (1UL << 5)
+#define VID_CLK2_HDMI_FE_EN    (1UL << 9)
+#define HDMI_CLK_FE_SEL        (0xfUL << 20)
 
 #define PHY_CNTL1_INIT         0x03900000
 #define PHY_CNTL0_INIT         0x000b4242
@@ -165,6 +169,7 @@
 #define MC_CLKDIS_ALL          0x7f
 #define MC_CLKDIS_PIXEL        0x01
 #define MC_CLKDIS_TMDS         0x02
+#define MC_CLKDIS_AUDIO        0x08
 #define MC_CLKDIS_CSC          0x10
 #define MC_SWRSTZ_TMDS_REQ     0x02
 #define DATAUTO3_GCP_AUTO      0x04
@@ -247,6 +252,14 @@
 #define HDMI_TX_PHYS           0xff600000ULL
 #define SC2_HDMI_TX_PHYS       0xfe300000ULL
 #define SC2_HDMI_PHY_BANDGAP   0x000b4242 /* vendor hdmitx_phy_bandgap_en_sc2 */
+#define SC2_HDMI_PHY_1485      0x33eb4252 /* vendor set_phy_by_mode_sc2 */
+#define SC2_HDMI_PLL_BASE      0x0b000400 /* vendor set_hpll_clk_out_sc2, 2.97 GHz */
+#define SC2_HDMI_PLL_LOOP      0x39270008
+#define SC2_CLOCK_PHYS         0xfe000000ULL
+#define SC2_CLOCK_MIN_SIZE     0xe8
+#define SC2_PLL_PHYS           0xfe008000ULL
+#define SC2_PLL_MIN_SIZE       0x218
+#define TOP_CLK_VIDEO          0x33 /* vendor config_hdmi20_tx */
 #define HDMI_RESET_PHYS        0xffd01004ULL
 #define HDMI_TX_MIN_SIZE       0x10000
 
@@ -295,9 +308,10 @@ static const HDMI_TIMING HdmiTimings[] =
 static const MSM1_SOC Msm1Socs[] =
 {
     { "amlogic,meson-g12a-vpu", "amlogic,meson-g12a-dw-hdmi", HDMI_TX_PHYS, HHI_HDMI_PHY_CNTL0, 0, HHI_MIN_SIZE,
-      FALSE, FALSE, L"Amlogic S905X3 (SM1) VPU" },
-    { "amlogic,meson-sc2-vpu", "amlogic,meson-sc2-dw-hdmi", SC2_HDMI_TX_PHYS, 0, SC2_HDMI_PHY_BANDGAP, 2 * sizeof(ULONG),
-      TRUE, TRUE, L"Amlogic S905X4 (SC2) VPU" },
+      PHY_CNTL0_1485, HDMI_PLL_BASE, HDMI_PLL_LOOP, FALSE, FALSE, L"Amlogic S905X3 (SM1) VPU" },
+    { "amlogic,meson-sc2-vpu", "amlogic,meson-sc2-dw-hdmi", SC2_HDMI_TX_PHYS, 0, SC2_HDMI_PHY_BANDGAP,
+      2 * sizeof(ULONG), SC2_HDMI_PHY_1485, SC2_HDMI_PLL_BASE, SC2_HDMI_PLL_LOOP, TRUE, TRUE,
+      L"Amlogic S905X4 (SC2) VPU" },
 };
 
 typedef struct _HDMI_ENV
@@ -316,7 +330,49 @@ typedef struct _HDMI_ENV
     BOOLEAN ResetOpen;
     PUCHAR Reset;
     ULONG ResetSize;
+    FDT_DRIVER_TREE ClockTree;
+    BOOLEAN ClockOpen;
+    PUCHAR Clock;
+    ULONG ClockSize;
+    PUCHAR Pll;
+    ULONG PllSize;
 } HDMI_ENV, *PHDMI_ENV;
+
+/* The S905X4 has the registers of the older HHI block in two blocks, clocks and PLLs, with the same bits. */
+typedef struct _HDMI_MOVED_REGISTER
+{
+    USHORT Hhi;
+    BOOLEAN InPll;
+    USHORT Offset;
+} HDMI_MOVED_REGISTER;
+
+static const HDMI_MOVED_REGISTER HdmiSc2Registers[] =
+{
+    { HHI_VID_CLK_CNTL, FALSE, 0x0c0 },
+    { HHI_VID_CLK_CNTL2, FALSE, 0x0c4 },
+    { HHI_VID_CLK_DIV, FALSE, 0x0c8 },
+    { HHI_HDMI_CLK_CNTL, FALSE, 0x0e0 },
+    { HHI_VID_PLL_CLK_DIV, FALSE, 0x0e4 },
+    { HHI_HDMI_PLL_CNTL, TRUE, 0x1c0 },
+    { HHI_HDMI_PLL_CNTL2, TRUE, 0x1c4 },
+    { HHI_HDMI_PLL_CNTL3, TRUE, 0x1c8 },
+    { HHI_HDMI_PLL_CNTL4, TRUE, 0x1cc },
+    { HHI_HDMI_PLL_CNTL5, TRUE, 0x1d0 },
+    { HHI_HDMI_PLL_CNTL6, TRUE, 0x1d4 },
+    { HHI_HDMI_PLL_CNTL7, TRUE, 0x1d8 },
+    { HHI_HDMI_PHY_CNTL0, TRUE, 0x200 },
+    { HHI_HDMI_PHY_CNTL1, TRUE, 0x204 },
+    { HHI_HDMI_PHY_CNTL3, TRUE, 0x20c },
+    { HHI_HDMI_PHY_CNTL5, TRUE, 0x214 },
+};
+
+/* What a mode change needs to bring the old picture back */
+typedef struct _HDMI_SAVED_OUTPUT
+{
+    ULONG Pll[HHI_HDMI_PLL_COUNT];
+    ULONG Phy;
+    ULONG Route;
+} HDMI_SAVED_OUTPUT, *PHDMI_SAVED_OUTPUT;
 
 typedef struct _HDMI_COEFF_ROW
 {
@@ -398,18 +454,28 @@ VpuUpdate(_In_ PHDMI_ENV Env, _In_ ULONG Register, _In_ ULONG Mask, _In_ ULONG V
     VpuWrite(Env, Register, (VpuRead(Env, Register) & ~Mask) | (Value & Mask));
 }
 
+static PULONG
+HhiRegister(_In_ PHDMI_ENV Env, _In_ ULONG Offset)
+{
+    ULONG Index;
+
+    for (Index = 0; Env->Clock != NULL && Index < RTL_NUMBER_OF(HdmiSc2Registers); ++Index)
+        if (HdmiSc2Registers[Index].Hhi == Offset)
+            return (PULONG)((HdmiSc2Registers[Index].InPll ? Env->Pll : Env->Clock) + HdmiSc2Registers[Index].Offset);
+    ASSERT(Offset + sizeof(ULONG) <= Env->HhiSize);
+    return (PULONG)(Env->Hhi + Offset);
+}
+
 static ULONG
 HhiRead(_In_ PHDMI_ENV Env, _In_ ULONG Offset)
 {
-    ASSERT(Offset + sizeof(ULONG) <= Env->HhiSize);
-    return READ_REGISTER_ULONG((PULONG)(Env->Hhi + Offset));
+    return READ_REGISTER_ULONG(HhiRegister(Env, Offset));
 }
 
 static VOID
 HhiWrite(_In_ PHDMI_ENV Env, _In_ ULONG Offset, _In_ ULONG Value)
 {
-    ASSERT(Offset + sizeof(ULONG) <= Env->HhiSize);
-    WRITE_REGISTER_ULONG((PULONG)(Env->Hhi + Offset), Value);
+    WRITE_REGISTER_ULONG(HhiRegister(Env, Offset), Value);
     KeMemoryBarrier();
 }
 
@@ -470,6 +536,14 @@ HdmiReleaseEnv(_Inout_ PHDMI_ENV Env)
             Env->ResetTree.Io->Unmap(Env->Reset, Env->ResetSize);
         FdtDriverClose(&Env->ResetTree);
     }
+    if (Env->ClockOpen)
+    {
+        if (Env->Pll != NULL)
+            Env->ClockTree.Io->Unmap(Env->Pll, Env->PllSize);
+        if (Env->Clock != NULL)
+            Env->ClockTree.Io->Unmap(Env->Clock, Env->ClockSize);
+        FdtDriverClose(&Env->ClockTree);
+    }
 }
 
 static NTSTATUS
@@ -505,6 +579,22 @@ HdmiMapTransmitter(_Inout_ PHDMI_ENV Env)
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     return HdmiMapBlock(&Env->TxTree, &Env->TxOpen, &Env->Tx, &Env->TxSize,
                         Env->Soc->Transmitter, Env->Soc->TransmitterPhys, HDMI_TX_MIN_SIZE);
+}
+
+static NTSTATUS
+HdmiMapClocks(_Inout_ PHDMI_ENV Env)
+{
+    ULONG64 Found = 0;
+    NTSTATUS Status;
+
+    Status = HdmiMapBlock(&Env->ClockTree, &Env->ClockOpen, &Env->Clock, &Env->ClockSize,
+                          "amlogic,sc2-clkc", SC2_CLOCK_PHYS, SC2_CLOCK_MIN_SIZE);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Env->Pll = FdtDriverMapReg(&Env->ClockTree, Env->ClockTree.Node, 1, &Found, &Env->PllSize);
+    if (Env->Pll == NULL || Env->PllSize < SC2_PLL_MIN_SIZE || Found != SC2_PLL_PHYS)
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    return STATUS_SUCCESS;
 }
 
 /* A read of the transmitter without its clock hangs the CPU, so this comes before any other call. */
@@ -559,19 +649,10 @@ HdmiPowerClocks(_In_ PHDMI_ENV Env)
     HhiUpdate(Env, HHI_MEM_PD_REG0, 0xffUL << 8, 0);
 }
 
-static NTSTATUS
-HdmiPllStart(_In_ PHDMI_ENV Env, _In_ const HDMI_TIMING *T)
+static BOOLEAN
+HdmiPllLock(_In_ PHDMI_ENV Env)
 {
     ULONG Try, Waited;
-
-    HhiWrite(Env, HHI_HDMI_PLL_CNTL, HDMI_PLL_BASE | HDMI_PLL_M);
-    HhiUpdate(Env, HHI_HDMI_PLL_CNTL, HDMI_PLL_ENABLE_RESET, HDMI_PLL_ENABLE_RESET);
-    HhiWrite(Env, HHI_HDMI_PLL_CNTL2, HDMI_PLL_FRAC);
-    HhiWrite(Env, HHI_HDMI_PLL_CNTL3, 0);
-    HhiWrite(Env, HHI_HDMI_PLL_CNTL4, 0x0a691c00);
-    HhiWrite(Env, HHI_HDMI_PLL_CNTL5, 0x33771290);
-    HhiWrite(Env, HHI_HDMI_PLL_CNTL6, 0x39270000);
-    HhiWrite(Env, HHI_HDMI_PLL_CNTL7, 0x50540000);
 
     for (Try = 0; Try < HDMI_PLL_LOCK_TRIES; ++Try)
     {
@@ -580,13 +661,28 @@ HdmiPllStart(_In_ PHDMI_ENV Env, _In_ const HDMI_TIMING *T)
         for (Waited = 0; Waited < HDMI_PLL_LOCK_US; Waited += 10)
         {
             if ((HhiRead(Env, HHI_HDMI_PLL_CNTL) & HDMI_PLL_LOCK) == HDMI_PLL_LOCK)
-                goto Locked;
+                return TRUE;
             KeStallExecutionProcessor(10);
         }
     }
-    return STATUS_IO_TIMEOUT;
+    return FALSE;
+}
 
-Locked:
+static NTSTATUS
+HdmiPllStart(_In_ PHDMI_ENV Env, _In_ const HDMI_TIMING *T)
+{
+    HhiWrite(Env, HHI_HDMI_PLL_CNTL, Env->Soc->PllBase | HDMI_PLL_M);
+    HhiUpdate(Env, HHI_HDMI_PLL_CNTL, HDMI_PLL_ENABLE_RESET, HDMI_PLL_ENABLE_RESET);
+    HhiWrite(Env, HHI_HDMI_PLL_CNTL2, HDMI_PLL_FRAC);
+    HhiWrite(Env, HHI_HDMI_PLL_CNTL3, 0);
+    HhiWrite(Env, HHI_HDMI_PLL_CNTL4, 0x0a691c00);
+    HhiWrite(Env, HHI_HDMI_PLL_CNTL5, 0x33771290);
+    HhiWrite(Env, HHI_HDMI_PLL_CNTL6, Env->Soc->PllLoop);
+    HhiWrite(Env, HHI_HDMI_PLL_CNTL7, 0x50540000);
+
+    if (!HdmiPllLock(Env))
+        return STATUS_IO_TIMEOUT;
+
     HhiUpdate(Env, HHI_HDMI_PLL_CNTL, HDMI_PLL_OD_MASK << HDMI_PLL_OD1_SHIFT,
               T->PllOd1 << HDMI_PLL_OD1_SHIFT);
     HhiUpdate(Env, HHI_HDMI_PLL_CNTL, HDMI_PLL_OD_MASK << HDMI_PLL_OD2_SHIFT,
@@ -632,6 +728,11 @@ HdmiVclkRoute(_In_ PHDMI_ENV Env)
     HhiUpdate(Env, HHI_VID_CLK_DIV, VID_CLK_ENCP_SEL_MASK, 0);
     HhiUpdate(Env, HHI_VID_CLK_CNTL2, VID_CLK2_ENCP_EN, VID_CLK2_ENCP_EN);
     HhiUpdate(Env, HHI_VID_CLK_CNTL, VID_CLK_EN, VID_CLK_EN);
+    if (Env->Soc->LiveSwitch)
+    {
+        HhiUpdate(Env, HHI_VID_CLK_CNTL2, VID_CLK2_HDMI_FE_EN, VID_CLK2_HDMI_FE_EN);
+        HhiUpdate(Env, HHI_HDMI_CLK_CNTL, HDMI_CLK_FE_SEL, 0);
+    }
 }
 
 /*
@@ -1089,7 +1190,7 @@ HdmiPhyStart(_In_ PHDMI_ENV Env)
     HdmiDelayMs(20);
     TopWrite(Env, TOP_TMDS_CLK_PTTN_CNTL, 0x2);
 
-    HhiWrite(Env, HHI_HDMI_PHY_CNTL0, PHY_CNTL0_1485);
+    HhiWrite(Env, HHI_HDMI_PHY_CNTL0, Env->Soc->PhyRunning);
     HhiWrite(Env, HHI_HDMI_PHY_CNTL3, PHY_CNTL3_1485);
     HhiWrite(Env, HHI_HDMI_PHY_CNTL5, PHY_CNTL5_1485);
     HhiUpdate(Env, HHI_HDMI_PHY_CNTL1, 0xf, 0);
@@ -1103,6 +1204,42 @@ HdmiPhyStart(_In_ PHDMI_ENV Env)
     VpuWrite(Env, ENCP_VIDEO_EN, 1);
     VpuUpdate(Env, VPU_HDMI_SETTING, VPU_HDMI_WR_CLK_MASK, WrClk & VPU_HDMI_WR_CLK_MASK);
     VpuUpdate(Env, VPU_HDMI_SETTING, 0x3, 2);
+}
+
+/* Signal, encoder and link stop in the order of the vendor driver, before the PLL loses its rate. */
+static VOID
+HdmiOutputStop(_In_ PHDMI_ENV Env, _Out_ PHDMI_SAVED_OUTPUT Saved)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < HHI_HDMI_PLL_COUNT; ++Index)
+        Saved->Pll[Index] = HhiRead(Env, HHI_HDMI_PLL_CNTL + Index * sizeof(ULONG));
+    Saved->Phy = HhiRead(Env, HHI_HDMI_PHY_CNTL0);
+    Saved->Route = VpuRead(Env, VPU_HDMI_SETTING);
+
+    HhiWrite(Env, HHI_HDMI_PHY_CNTL0, Env->Soc->PhyIdle);
+    VpuWrite(Env, ENCP_VIDEO_EN, 0);
+    HdmiDelayMs(1);
+    VpuUpdate(Env, VPU_HDMI_SETTING, 0x3, 0);
+}
+
+static VOID
+HdmiOutputResume(_In_ PHDMI_ENV Env, _In_ const HDMI_SAVED_OUTPUT *Saved)
+{
+    ULONG Index;
+
+    HhiWrite(Env, HHI_HDMI_PLL_CNTL, (Saved->Pll[0] & ~HDMI_PLL_LOCK) | HDMI_PLL_RESET);
+    for (Index = 1; Index < HHI_HDMI_PLL_COUNT; ++Index)
+        HhiWrite(Env, HHI_HDMI_PLL_CNTL + Index * sizeof(ULONG), Saved->Pll[Index]);
+    if (!HdmiPllLock(Env))
+        DbgPrintEx(101, 0, "MESONSM1VPU: the old HDMI PLL setting does not lock either\n");
+
+    VpuWrite(Env, VPU_HDMI_SETTING, Saved->Route);
+    VpuWrite(Env, ENCP_VIDEO_EN, 1);
+    HhiWrite(Env, HHI_HDMI_PHY_CNTL0, Saved->Phy);
+    HdmiDelayMs(2);
+    for (Index = 0; Index < 3; ++Index)
+        HdmiPhyReset(Env);
 }
 
 static VOID
@@ -1147,6 +1284,8 @@ HdmiDwVideoPath(_In_ PHDMI_ENV Env, _In_ const HDMI_TIMING *T)
     DwWrite(Env, DW_FC_CH1PREAM, 0x16);
     DwWrite(Env, DW_FC_CH2PREAM, 0x21);
 
+    if (Env->Soc->LiveSwitch && !(DwRead(Env, DW_MC_CLKDIS) & MC_CLKDIS_AUDIO))
+        ClkDis &= ~MC_CLKDIS_AUDIO;
     ClkDis &= ~MC_CLKDIS_PIXEL;
     DwWrite(Env, DW_MC_CLKDIS, ClkDis);
     ClkDis &= ~MC_CLKDIS_TMDS;
@@ -1220,6 +1359,7 @@ HdmiStart(
     _Out_ PULONG Height)
 {
     HDMI_ENV Env;
+    HDMI_SAVED_OUTPUT Saved;
     ULONG64 Found = 0;
     ULONG Id0;
     NTSTATUS Status;
@@ -1242,7 +1382,7 @@ HdmiStart(
     {
         ULONG Out;
 
-        if (Env.Soc->KeepsLoaderTiming)
+        if (Env.Soc->LiveSwitch)
             HdmiFixLoaderSize(&Env);
         Out = VpuRead(&Env, VPP_OUT_H_V_SIZE);
         *Width = Out >> 16;
@@ -1251,26 +1391,32 @@ HdmiStart(
         return STATUS_SUCCESS;
     }
 
-    if (Env.Soc->KeepsLoaderTiming)
+    if (KeepLoaderMode && Env.Soc->LiveSwitch)
         return STATUS_NOT_SUPPORTED;
 
     Env.Hhi = FdtDriverMapReg(VpuTree, VpuTree->Node, 1, &Found, &Env.HhiSize);
-    if (Env.Hhi == NULL || Env.HhiSize < HHI_MIN_SIZE)
+    if (Env.Hhi == NULL || Env.HhiSize < Env.Soc->PhyRegionSize)
     {
-        Env.Hhi = NULL;
-        return STATUS_DEVICE_CONFIGURATION_ERROR;
+        Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+        goto Done;
     }
 
     Status = HdmiMapTransmitter(&Env);
     if (!NT_SUCCESS(Status))
         goto Done;
-    Status = HdmiMapBlock(&Env.ResetTree, &Env.ResetOpen, &Env.Reset, &Env.ResetSize,
-                          "amlogic,meson-axg-reset", HDMI_RESET_PHYS, RESET_MIN_SIZE);
+    if (Env.Soc->LiveSwitch)
+        Status = HdmiMapClocks(&Env);
+    else
+        Status = HdmiMapBlock(&Env.ResetTree, &Env.ResetOpen, &Env.Reset, &Env.ResetSize,
+                              "amlogic,meson-axg-reset", HDMI_RESET_PHYS, RESET_MIN_SIZE);
     if (!NT_SUCCESS(Status))
         goto Done;
 
-    HdmiPowerClocks(&Env);
-    HdmiTxWrapperInit(&Env);
+    if (!Env.Soc->LiveSwitch)
+    {
+        HdmiPowerClocks(&Env);
+        HdmiTxWrapperInit(&Env);
+    }
 
     Id0 = DwRead(&Env, DW_DESIGN_ID);
     DbgPrintEx(101, 0, "MESONSM1VPU: HDMI TX design 0x%02lx revision 0x%02lx, HPD %s\n", Id0,
@@ -1281,11 +1427,18 @@ HdmiStart(
         goto Done;
     }
 
+    if (Env.Soc->LiveSwitch)
+    {
+        HdmiOutputStop(&Env, &Saved);
+        TopWrite(&Env, TOP_CLK_CNTL, TopRead(&Env, TOP_CLK_CNTL) | TOP_CLK_VIDEO);
+    }
     HdmiVideoClocks(&Env);
     Status = HdmiPllStart(&Env, T);
     if (!NT_SUCCESS(Status))
     {
         DbgPrintEx(101, 0, "MESONSM1VPU: HDMI PLL did not lock\n");
+        if (Env.Soc->LiveSwitch)
+            HdmiOutputResume(&Env, &Saved);
         goto Done;
     }
     HdmiVidPllDivider(&Env);
@@ -1399,7 +1552,7 @@ Msm1HdmiModeSupported(_In_ PFDT_DRIVER_TREE VpuTree, _In_ ULONG Width, _In_ ULON
 {
     const MSM1_SOC *Soc = Msm1FindSoc(VpuTree);
 
-    return Soc != NULL && !Soc->KeepsLoaderTiming && HdmiFindTiming(Width, Height) != NULL;
+    return Soc != NULL && HdmiFindTiming(Width, Height) != NULL;
 }
 
 NTSTATUS
