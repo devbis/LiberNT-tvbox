@@ -9,6 +9,7 @@
 #include <initguid.h>
 #include <poclass.h>
 #include <libernt/drivers/fdtdrv.h>
+#include <libernt/drivers/mesonsc2.h>
 
 #include "tsensor.h"
 
@@ -30,6 +31,8 @@
 #define DDRTHERMAL_STEP_TENTHS      20
 #define DDRTHERMAL_KELVIN(Tenths)   ((ULONG)((Tenths) + 2732))
 #define DDRTHERMAL_CRITICAL_TENTHS  1100
+#define DDRTHERMAL_SC2_CRITICAL     1050
+#define DDRTHERMAL_SC2_TRIM_REGION  1
 #define DDRTHERMAL_NO_TRIP          MAXULONG
 
 typedef struct _DDRTHERMAL_EXTENSION
@@ -39,6 +42,7 @@ typedef struct _DDRTHERMAL_EXTENSION
     IO_REMOVE_LOCK RemoveLock;
     PUCHAR Registers;
     ULONG Trim;
+    LONG CriticalTenths;
     UNICODE_STRING InterfaceName;
     KTIMER Timer;
     KDPC Dpc;
@@ -140,7 +144,7 @@ DdrThermalSample(
     Extension->Tenths = Tenths;
     if (Tenths < Extension->ReportedTenths + DDRTHERMAL_STEP_TENTHS &&
         Tenths > Extension->ReportedTenths - DDRTHERMAL_STEP_TENTHS &&
-        (Tenths >= DDRTHERMAL_CRITICAL_TENTHS) == (Extension->ReportedTenths >= DDRTHERMAL_CRITICAL_TENTHS))
+        (Tenths >= Extension->CriticalTenths) == (Extension->ReportedTenths >= Extension->CriticalTenths))
     {
         return FALSE;
     }
@@ -161,7 +165,7 @@ DdrThermalAnswer(
     ASSERT(IoGetCurrentIrpStackLocation(Irp)->Parameters.DeviceIoControl.OutputBufferLength >= sizeof(*Information));
     RtlZeroMemory(Information, sizeof(*Information));
     Information->PassiveTripPoint = DDRTHERMAL_NO_TRIP;
-    Information->CriticalTripPoint = DDRTHERMAL_KELVIN(DDRTHERMAL_CRITICAL_TENTHS);
+    Information->CriticalTripPoint = DDRTHERMAL_KELVIN(Extension->CriticalTenths);
     KeAcquireSpinLock(&Extension->Lock, &OldIrql);
     Information->ThermalStamp = Extension->Stamp;
     Information->CurrentTemperature = DDRTHERMAL_KELVIN(Extension->Tenths);
@@ -273,6 +277,55 @@ DdrThermalAccess(
 }
 
 static NTSTATUS
+DdrThermalPrepareSc2(
+    _In_ PFDT_DRIVER_TREE Tree,
+    _Out_ PULONG Trim)
+{
+    PULONG Register;
+    ULONG Length;
+
+    PAGED_CODE();
+    *Trim = 0;
+    Register = (PULONG)FdtDriverMapReg(Tree, Tree->Node, DDRTHERMAL_SC2_TRIM_REGION, NULL, &Length);
+    if (Register == NULL)
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    if (Length >= sizeof(ULONG))
+        *Trim = READ_REGISTER_ULONG(Register);
+    Tree->Io->Unmap(Register, Length);
+    return MesonSc2EnableClock(Tree, Tree->Node, 0);
+}
+
+static NTSTATUS
+DdrThermalPrepare(
+    _Inout_ PDDRTHERMAL_EXTENSION Extension)
+{
+    FDT_DRIVER_TREE Tree;
+    const VOID *List;
+    ULONG Length, Clock;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    Status = FdtDriverOpen(Extension->Pdo, &Tree);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    List = FdtGetProperty(&Tree.Fdt, Tree.Node, "compatible", &Length);
+    if (List != NULL && FdtStringListContains(List, Length, "amlogic,sc2-ddr-thermal"))
+    {
+        Extension->CriticalTenths = DDRTHERMAL_SC2_CRITICAL;
+        Status = DdrThermalPrepareSc2(&Tree, &Extension->Trim);
+        FdtDriverClose(&Tree);
+        return Status;
+    }
+    FdtDriverClose(&Tree);
+
+    Extension->CriticalTenths = DDRTHERMAL_CRITICAL_TENTHS;
+    Status = DdrThermalAccess("amlogic,meson-gx-ao-secure", DDRTHERMAL_TRIM, 0, &Extension->Trim);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    return DdrThermalAccess("amlogic,meson-gx-hhi-sysctrl", HHI_TS_CLK_CNTL, HHI_TS_CLK_ENABLE, &Clock);
+}
+
+static NTSTATUS
 DdrThermalStart(
     _In_ PDDRTHERMAL_EXTENSION Extension,
     _In_opt_ PCM_RESOURCE_LIST Resources)
@@ -281,7 +334,7 @@ DdrThermalStart(
     LARGE_INTEGER DueTime;
     PULONG Config;
     LARGE_INTEGER Delay;
-    ULONG Index, Clock;
+    ULONG Index;
     KIRQL OldIrql;
     NTSTATUS Status;
 
@@ -298,7 +351,7 @@ DdrThermalStart(
     if (Memory == NULL)
         return STATUS_DEVICE_CONFIGURATION_ERROR;
 
-    Status = DdrThermalAccess("amlogic,meson-gx-ao-secure", DDRTHERMAL_TRIM, 0, &Extension->Trim);
+    Status = DdrThermalPrepare(Extension);
     if (!NT_SUCCESS(Status))
         return Status;
     if (!(Extension->Trim & TSENSOR_TRIM_CALIBRATED))
@@ -306,9 +359,6 @@ DdrThermalStart(
         DPRINT1("DDRTHERMAL: the sensor is not calibrated (0x%08lx)\n", Extension->Trim);
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     }
-    Status = DdrThermalAccess("amlogic,meson-gx-hhi-sysctrl", HHI_TS_CLK_CNTL, HHI_TS_CLK_ENABLE, &Clock);
-    if (!NT_SUCCESS(Status))
-        return Status;
 
     Extension->Registers = MmMapIoSpace(Memory->u.Memory.Start, DDRTHERMAL_LENGTH, MmNonCached);
     if (Extension->Registers == NULL)

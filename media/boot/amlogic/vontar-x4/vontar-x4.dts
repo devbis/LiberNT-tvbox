@@ -239,6 +239,14 @@
 			#thermal-sensor-cells = <0>;
 		};
 
+		temperature-sensor@fe022000 {
+			compatible = "amlogic,sc2-ddr-thermal";
+			reg = <0x0 0xfe022000 0x0 0x50>, <0x0 0xfe010370 0x0 0x4>;
+			interrupts = <0 31 4>;
+			clocks = <&clkc 0x8c>;
+			#thermal-sensor-cells = <0>;
+		};
+
 		uart_b: serial@fe07a000 {
 			compatible = "amlogic,meson-uart";
 			reg = <0x0 0xfe07a000 0x0 0x18>;
