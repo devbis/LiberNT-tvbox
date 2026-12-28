@@ -21,3 +21,12 @@ target_link_options(win32k_mouse_accel PRIVATE -fsanitize=undefined)
 target_include_directories(win32k_mouse_accel PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME win32k.mouse_accel COMMAND win32k_mouse_accel)
 set_tests_properties(win32k.mouse_accel PROPERTIES TIMEOUT 30)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/expected_status_calls.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/drivers/wddm/wddm_bridge.c
+    BLOCKS "#define IOCTL_D3DKMT_QUERYSTATISTICS" "    CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x1B3")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/expected_status.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/drivers/wddm/wddm_bridge.c
+    FUNCTIONS WddmBridgeIsExpectedControlStatus)
+host_c_test(NAME win32k.expected_status SOURCE t_expected_status.c COMPONENT win32k
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/expected_status.h ${CMAKE_CURRENT_BINARY_DIR}/expected_status_calls.h
+    INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
