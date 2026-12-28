@@ -477,7 +477,7 @@ jobs:
           echo "- Vontar X3 (S905X3, experimental): write to a USB drive. Insert it into the USB 3 port and hold reset in the AV jack while powering on." >> release-notes.md
         fi
         if [[ "${{ needs.usb-image-x4.result }}" == success ]]; then
-          echo "- Vontar X4 (S905X4, early test build): write to a USB drive, insert it into the box and run 'adb reboot update' from Android. The desktop works with a USB keyboard and mouse; Wi-Fi works. Ethernet, the card slot, the eMMC and graphics acceleration do not work yet." >> release-notes.md
+          echo "- Vontar X4 (S905X4, early test build): write to a USB drive, insert it into the box and run 'adb reboot update' from Android. The desktop works with a USB keyboard and mouse; Wi-Fi, graphics acceleration and the remote control work too. Ethernet is not tested with a cable. Sound, the card slot and the eMMC do not work yet." >> release-notes.md
         fi
         if [[ "${{ needs.flash-tools.result }}" == success ]]; then
           echo "- Vontar X3, optional: LiberNT-Vontar-X3-eMMC-tools-*.tar.xz installs our U-Boot into the box's eMMC (Android by default, USB drive by the AV button). It replaces the box's own bootloader: back up first and read FLASHING.md in the archive." >> release-notes.md
