@@ -456,7 +456,6 @@
 		rng@fe440788 {
 			compatible = "amlogic,meson-s4-rng";
 			reg = <0x0 0xfe440788 0x0 0xc>;
-			status = "disabled";
 		};
 	};
 };

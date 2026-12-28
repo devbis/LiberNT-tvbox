@@ -17,6 +17,12 @@
 #define MESONRNG_WORD_INTERVAL_US   10
 #define MESONRNG_PERIOD_SECONDS     300
 
+#define MESONRNG_S4_CONFIG          0x00
+#define MESONRNG_S4_START           (1UL << 31)
+#define MESONRNG_S4_BUSY            (1UL << 0)
+#define MESONRNG_S4_DATA            0x08
+#define MESONRNG_S4_POLLS           100
+
 #define HHI_GCLK_MPEG0              0x140
 #define HHI_GCLK_MPEG0_RNG0         (1UL << 12)
 
@@ -27,6 +33,7 @@ typedef struct _MESONRNG_EXTENSION
     FDT_DRIVER_TREE Tree;
     PULONG Register;
     ULONG Length;
+    BOOLEAN S4;
     PKTHREAD Thread;
     KEVENT StopEvent;
 } MESONRNG_EXTENSION, *PMESONRNG_EXTENSION;
@@ -67,6 +74,44 @@ MesonRngEnableClock(VOID)
     return Status;
 }
 
+static BOOLEAN
+MesonRngWaitClear(
+    _In_ PULONG Register,
+    _In_ ULONG Bit)
+{
+    ULONG Poll;
+
+    PAGED_CODE();
+    for (Poll = 0; Poll < MESONRNG_S4_POLLS; ++Poll)
+    {
+        if (!(READ_REGISTER_ULONG(Register) & Bit))
+            return TRUE;
+        KeStallExecutionProcessor(1);
+    }
+    return FALSE;
+}
+
+static BOOLEAN
+MesonRngReadWord(
+    _In_ PMESONRNG_EXTENSION Extension,
+    _Out_ PULONG Word)
+{
+    PULONG Config = Extension->Register + MESONRNG_S4_CONFIG / sizeof(ULONG);
+
+    PAGED_CODE();
+    *Word = 0;
+    if (!Extension->S4)
+    {
+        *Word = READ_REGISTER_ULONG(Extension->Register);
+        return TRUE;
+    }
+    WRITE_REGISTER_ULONG(Config, READ_REGISTER_ULONG(Config) | MESONRNG_S4_START);
+    if (!MesonRngWaitClear(Config, MESONRNG_S4_START) || !MesonRngWaitClear(Config, MESONRNG_S4_BUSY))
+        return FALSE;
+    *Word = READ_REGISTER_ULONG(Extension->Register + MESONRNG_S4_DATA / sizeof(ULONG));
+    return TRUE;
+}
+
 static NTSTATUS
 MesonRngFeed(
     _In_ PMESONRNG_EXTENSION Extension)
@@ -82,7 +127,8 @@ MesonRngFeed(
     PAGED_CODE();
     for (Index = 0; Index < MESONRNG_WORDS; Index++)
     {
-        Words[Index] = READ_REGISTER_ULONG(Extension->Register);
+        if (!MesonRngReadWord(Extension, &Words[Index]))
+            return STATUS_IO_TIMEOUT;
         KeStallExecutionProcessor(MESONRNG_WORD_INTERVAL_US);
     }
     if (!MesonRngIsHealthy(Words, MESONRNG_WORDS))
@@ -152,12 +198,15 @@ MesonRngStart(
 
     PAGED_CODE();
     ASSERT(Extension->Register == NULL && Extension->Thread == NULL);
-    Status = MesonRngEnableClock();
-    if (!NT_SUCCESS(Status))
-        return Status;
-
     /* FIXME: the HAL translates the address in the resources through one bus only, the generator is behind two */
-    Status = FdtDriverOpenByCompatible("amlogic,meson-rng", &Extension->Tree);
+    Status = FdtDriverOpenByCompatible("amlogic,meson-s4-rng", &Extension->Tree);
+    Extension->S4 = NT_SUCCESS(Status);
+    if (!Extension->S4)
+    {
+        Status = MesonRngEnableClock();
+        if (NT_SUCCESS(Status))
+            Status = FdtDriverOpenByCompatible("amlogic,meson-rng", &Extension->Tree);
+    }
     if (!NT_SUCCESS(Status))
         return Status;
     Extension->Register = (PULONG)FdtDriverMapReg(&Extension->Tree, Extension->Tree.Node, 0, NULL, &Extension->Length);
@@ -166,7 +215,7 @@ MesonRngStart(
         FdtDriverClose(&Extension->Tree);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
-    if (Extension->Length < sizeof(ULONG))
+    if (Extension->Length < (Extension->S4 ? MESONRNG_S4_DATA : 0) + sizeof(ULONG))
     {
         MesonRngStop(Extension);
         return STATUS_DEVICE_CONFIGURATION_ERROR;
