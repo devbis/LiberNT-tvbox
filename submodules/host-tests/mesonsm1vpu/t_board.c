@@ -34,24 +34,36 @@ static VOID HostWrite(PULONG Register, ULONG Value);
 #include "drivers/directx/mesonsm1vpu/hdmi_meson.c"
 
 #define LIVE 0x33eb4252
+#define IDLE 0x000b4242
+#define PLL_ENABLE (1UL << 28)
+#define PLL_RUN (3UL << 28)
+#define PLL_LOCK (3UL << 30)
+#define ENCODER_ENABLE 0x1b80
+#define ENCODER_ROUTE 0x271b
+#define AUDIO_CLOCK_OFF 0x08
 
 typedef struct _HOST_BOARD
 {
     PCSTR File;
     ULONG64 Vpu, Phy, HotPlug, Clock;
     ULONG ClockBit;
-    BOOLEAN Retimes;
+    BOOLEAN Resets;
+    ULONG64 Pll;
 } HOST_BOARD;
 
 typedef struct _HOST_WINDOW { ULONG64 Physical; ULONG Size; PUCHAR Registers; } HOST_WINDOW;
 typedef struct _HOST_CELL { ULONG64 Physical; ULONG Value; BOOLEAN Written; } HOST_CELL;
 
 static HOST_WINDOW Windows[64];
-static HOST_CELL Cells[64];
+static HOST_CELL Cells[1024];
 static ULONG WindowCount, CellCount;
 static const HOST_BOARD *Board;
 static UCHAR Blob[131072];
 static ULONG BlobSize;
+static BOOLEAN PllBroken, Switching;
+static ULONG PllStarts, BrokenStarts;
+
+static HOST_CELL *VpuCell(ULONG Register);
 
 static HOST_CELL *Cell(ULONG64 Physical)
 {
@@ -83,6 +95,8 @@ static ULONG HostRead(PULONG Register)
 
     HOST_CHECK_MSG(Board->Clock == 0 || Read->Physical >> 16 != Board->HotPlug >> 16 ||
                    (Cell(Board->Clock)->Value & (1UL << Board->ClockBit)), "reads the transmitter without its clock");
+    if (Board->Pll != 0 && Read->Physical == Board->Pll)
+        return Read->Value | (!PllBroken && (Read->Value & PLL_RUN) == PLL_ENABLE ? PLL_LOCK : 0);
     return Read->Value;
 }
 
@@ -90,6 +104,16 @@ static VOID HostWrite(PULONG Register, ULONG Value)
 {
     HOST_CELL *Write = CellOf(Register);
 
+    if (Switching && Write->Physical == Board->Phy)
+        HOST_CHECK_MSG(Value != 0, "the PHY loses the supply it shares");
+    if (Switching && Write->Physical == Board->Pll && (Value & PLL_RUN) == PLL_ENABLE &&
+        (Write->Value & PLL_RUN) == PLL_RUN)
+    {
+        HOST_CHECK_MSG(Cell(Board->Phy)->Value == IDLE, "the TV sees the PLL start");
+        HOST_CHECK_MSG(VpuCell(ENCODER_ENABLE)->Value == 0, "the encoder runs without a clock");
+        if (++PllStarts == BrokenStarts)
+            PllBroken = FALSE;
+    }
     Write->Value = Value;
     Write->Written = TRUE;
 }
@@ -193,6 +217,90 @@ static VOID CheckLoaderSize(PFDT_DRIVER_TREE Tree, PUCHAR Vpu, ULONG Size)
     HOST_CHECK(Width == 3840 && Height == 2160);
 }
 
+/* Register values of the vendor driver: set_hpll_clk_out_sc2, set_phy_by_mode_sc2 and hdmitx_set_clk_ */
+static VOID CheckRunning(ULONG Dividers)
+{
+    static const ULONG Pll[] = { 0x00018000, 0, 0x0a691c00, 0x33771290, 0x39270008, 0x50540000 };
+    ULONG Index;
+
+    HOST_CHECK_MSG((Cell(Board->Pll)->Value & ~PLL_LOCK) == (0x1b00047b | Dividers), "PLL %08x", Cell(Board->Pll)->Value);
+    for (Index = 0; Index < RTL_NUMBER_OF(Pll); ++Index)
+        HOST_CHECK_MSG(Cell(Board->Pll + 4 + Index * 4)->Value == Pll[Index], "PLL register %u", Index + 1);
+    HOST_CHECK(Cell(Board->Phy)->Value == LIVE);
+    HOST_CHECK(Cell(Board->Phy + 0x04)->Value == 0x0390000e);
+    HOST_CHECK(Cell(Board->Phy + 0x0c)->Value == 0x2ab0ff3b);
+    HOST_CHECK(Cell(Board->Phy + 0x14)->Value == 0x00000003);
+    HOST_CHECK((Cell(0xFE0000E4)->Value & 0xfffff) == (0x80000 | (2 << 16) | 0x739c));
+    HOST_CHECK((Cell(0xFE0000C0)->Value & 0xf0001) == 0x80001);
+    HOST_CHECK((Cell(0xFE0000C4)->Value & 0x224) == 0x224);
+    HOST_CHECK((Cell(0xFE0000C8)->Value & 0x0f0000ff) == 0);
+    HOST_CHECK((Cell(0xFE0000E0)->Value & 0x00ff0fff) == 0x100);
+    HOST_CHECK(VpuCell(ENCODER_ENABLE)->Value == 1 && (VpuCell(ENCODER_ROUTE)->Value & 0xff) == 0x8e);
+}
+
+static VOID CheckSwitch(PFDT_DRIVER_TREE Tree, PUCHAR Vpu, ULONG Size)
+{
+    static const ULONG Allowed[] = { 0x00c0, 0x00c4, 0x00c8, 0x00e0, 0x00e4, 0x81c0, 0x81c4, 0x81c8, 0x81cc, 0x81d0,
+                                     0x81d4, 0x81d8, 0x8200, 0x8204, 0x820c, 0x8214 };
+    const ULONG64 Transmitter = Board->HotPlug & ~0xffffULL;
+    static HOST_CELL Before[RTL_NUMBER_OF(Cells)];
+    ULONG Index, Entry, Count, Attempt;
+
+    for (Index = 0; Index < CellCount; ++Index)
+        Cells[Index].Written = FALSE;
+    Cell(Transmitter)->Value = 0x21;
+    Cell(Transmitter + 0x8004)->Value = 0x2000;
+    Cell(0xFE0000C4)->Value = 0x80000000;
+    Switching = TRUE;
+
+    HOST_CHECK(NT_SUCCESS(Msm1HdmiSetMode(Tree, Vpu, Size, 1280, 720)));
+    CheckRunning((1 << 16) | (1 << 18) | (1 << 20));
+    HOST_CHECK(VpuCell(0x1da5)->Value == ((1280 << 16) | 720));
+    HOST_CHECK(VpuCell(0x1b97)->Value == 1649 && VpuCell(0x1bae)->Value == 749);
+    HOST_CHECK(Cell(Transmitter + 0x101c)->Value == 4);
+    HOST_CHECK_MSG(!(Cell(Transmitter + 0x4001)->Value & AUDIO_CLOCK_OFF), "the sound stops");
+    HOST_CHECK_MSG(Cell(Transmitter + 0x8004)->Value == 0x2033, "the other transmitter clocks change");
+    HOST_CHECK_MSG(Cell(0xFE0000C4)->Value & 0x80000000, "the other video clocks change");
+
+    Cell(Transmitter + 0x4001)->Value |= AUDIO_CLOCK_OFF;
+    HOST_CHECK(NT_SUCCESS(Msm1HdmiSetMode(Tree, Vpu, Size, 1920, 1080)));
+    CheckRunning((1 << 18) | (1 << 20));
+    HOST_CHECK(VpuCell(0x1da5)->Value == ((1920 << 16) | 1080));
+    HOST_CHECK(Cell(Transmitter + 0x101c)->Value == 16);
+    HOST_CHECK(Cell(Transmitter + 0x4001)->Value & AUDIO_CLOCK_OFF);
+
+    /* The loader's own PLL setting comes back when the new one does not lock */
+    for (Index = 0; Index < 7; ++Index)
+        Cell(Board->Pll + Index * 4)->Value = 0x1b0104f7 + (Index ? 0x01000000 * Index : 0);
+    for (Attempt = 0; Attempt < 2; ++Attempt)
+    {
+        RtlCopyMemory(Before, Cells, sizeof(Cells));
+        Count = CellCount;
+        PllBroken = TRUE;
+        PllStarts = 0;
+        BrokenStarts = Attempt == 0 ? HDMI_PLL_LOCK_TRIES + 1 : 0;
+        HOST_CHECK(!NT_SUCCESS(Msm1HdmiSetMode(Tree, Vpu, Size, 1280, 720)));
+        HOST_CHECK(CellCount == Count);
+        for (Index = 0; Index < Count; ++Index)
+            HOST_CHECK_MSG(Cells[Index].Value == Before[Index].Value, "0x%llx is left at %08x, not %08x",
+                           (unsigned long long)Cells[Index].Physical, Cells[Index].Value, Before[Index].Value);
+        PllBroken = FALSE;
+    }
+    Switching = FALSE;
+
+    for (Index = 0; Index < CellCount; ++Index)
+    {
+        if (!Cells[Index].Written || Cells[Index].Physical >> 18 == Board->Vpu >> 18 ||
+            Cells[Index].Physical >> 16 == Transmitter >> 16)
+            continue;
+        for (Entry = 0; Entry < RTL_NUMBER_OF(Allowed) && Cells[Index].Physical != 0xFE000000 + Allowed[Entry];)
+            ++Entry;
+        HOST_CHECK_MSG(Entry < RTL_NUMBER_OF(Allowed), "%s: a mode change writes 0x%llx", Board->File,
+                       (unsigned long long)Cells[Index].Physical);
+    }
+    HOST_CHECK(NT_SUCCESS(Msm1HdmiSetMode(Tree, Vpu, Size, 1920, 1080)));
+}
+
 static VOID Check(const HOST_BOARD *Tested)
 {
     FDT_DRIVER_TREE Tree;
@@ -224,18 +332,19 @@ static VOID Check(const HOST_BOARD *Tested)
     Cell(Board->Phy)->Value = LIVE;
     Cell(Board->Phy + 4)->Value = 0x0390000e;
     HOST_CHECK(NT_SUCCESS(Msm1HdmiSetSignal(&Tree, &Saved, FALSE)));
-    HOST_CHECK_MSG(Cell(Board->Phy)->Value == (Board->Retimes ? 0 : 0x000b4242) && Saved == LIVE, "%s: the signal stays on", Board->File);
+    HOST_CHECK_MSG(Cell(Board->Phy)->Value == (Board->Resets ? 0 : IDLE) && Saved == LIVE, "%s: the signal stays on",
+                   Board->File);
     HOST_CHECK(NT_SUCCESS(Msm1HdmiSetSignal(&Tree, &Saved, TRUE)));
     HOST_CHECK_MSG(Cell(Board->Phy)->Value == LIVE && Saved == 0, "%s: the signal stays off", Board->File);
     HOST_CHECK(Cell(Board->Phy + 4)->Value == 0x0390000e);
 
-    HOST_CHECK(Msm1HdmiModeSupported(&Tree, 1920, 1080) == Board->Retimes);
-    HOST_CHECK(Msm1HdmiModeSupported(&Tree, 1280, 720) == Board->Retimes);
-    if (!Board->Retimes)
+    HOST_CHECK(Msm1HdmiModeSupported(&Tree, 1920, 1080));
+    HOST_CHECK(Msm1HdmiModeSupported(&Tree, 1280, 720));
+    HOST_CHECK(!Msm1HdmiModeSupported(&Tree, 1024, 768));
+    if (!Board->Resets)
     {
         Vpu = FdtDriverMapReg(&Tree, Tree.Node, 0, NULL, &Size);
         HOST_CHECK(Vpu != NULL);
-        HOST_CHECK(Msm1HdmiSetMode(&Tree, Vpu, Size, 1280, 720) == STATUS_NOT_SUPPORTED);
         HOST_CHECK(Msm1HdmiColdStart(&Tree, Vpu, Size, &Width, &Height) == STATUS_NOT_SUPPORTED);
         CheckLoaderSize(&Tree, Vpu, Size);
         HostUnmap(Vpu, Size);
@@ -245,6 +354,12 @@ static VOID Check(const HOST_BOARD *Tested)
         HOST_CHECK_MSG(!Cells[Index].Written || Cells[Index].Physical == Board->Phy ||
                        Cells[Index].Physical == Board->Phy + 4 || Cells[Index].Physical == Board->Clock,
                        "%s: writes 0x%llx", Board->File, (unsigned long long)Cells[Index].Physical);
+    if (!Board->Resets)
+    {
+        Vpu = FdtDriverMapReg(&Tree, Tree.Node, 0, NULL, &Size);
+        CheckSwitch(&Tree, Vpu, Size);
+        HostUnmap(Vpu, Size);
+    }
     for (Index = 0; Index < WindowCount; ++Index)
         HOST_CHECK(Windows[Index].Registers == NULL);
 }
@@ -253,8 +368,8 @@ int main(void)
 {
     static const HOST_BOARD Boards[] =
     {
-        { VONTAR_X3_DTB, 0xFF900000, 0xFF63C3A0, 0xFF608038, 0, 0, TRUE },
-        { VONTAR_X4_DTB, 0xFF000000, 0xFE008200, 0xFE308038, 0xFE00004C, 4, FALSE },
+        { VONTAR_X3_DTB, 0xFF900000, 0xFF63C3A0, 0xFF608038, 0, 0, TRUE, 0 },
+        { VONTAR_X4_DTB, 0xFF000000, 0xFE008200, 0xFE308038, 0xFE00004C, 4, FALSE, 0xFE0081C0 },
     };
     ULONG Index;
 
