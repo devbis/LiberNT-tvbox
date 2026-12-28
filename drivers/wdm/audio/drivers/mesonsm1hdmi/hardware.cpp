@@ -7,117 +7,9 @@
 
 #include "private.h"
 
-#define FRDDR_CTRL0             0x00
-#define FRDDR_CTRL1             0x04
-#define FRDDR_START_ADDR        0x08
-#define FRDDR_FINISH_ADDR       0x0c
-#define FRDDR_INT_ADDR          0x10
-#define FRDDR_STATUS2           0x18
-#define FRDDR_INIT_ADDR         0x24
-#define FRDDR_CTRL2             0x28
-#define FRDDR_DMA_ENABLE        (1u << 31)
-#define FRDDR_PP_MODE           (1u << 30)
-#define FRDDR_CTRL0_INT_MASK    (0xffu << 16)
-#define FRDDR_STATUS2_SEL_MASK  (0xfu << 8)
-#define FRDDR_FORCE_FINISH      (1u << 12)
-#define FRDDR_DEPTH_MASK        (0xffu << 24)
-#define FRDDR_OUT1_SELECT_MASK  0x1fu
-#define FRDDR_OUT1_ENABLE       (1u << 4)
-
-#define TDMOUT_CTRL0            0x00
-#define TDMOUT_CTRL1            0x04
-#define TDMOUT_SWAP             0x08
-#define TDMOUT_MASK0            0x0c
-#define TDMOUT_MASK1            0x10
-#define TDMOUT_MASK2            0x14
-#define TDMOUT_MASK3            0x18
-#define TDMOUT_GAIN0            0x20
-#define TDMOUT_ENABLE           (1u << 31)
-#define TDMOUT_RESET_OUT        (1u << 29)
-#define TDMOUT_RESET_IN         (1u << 28)
-#define TDMOUT_WS_INVERT         (1u << 28)
-#define TDMOUT_GAIN_ENABLE      (1u << 26)
-#define TDMOUT_CTRL0_FORMAT_MASK 0x000fffffu
-
-#define TOHDMITX_CTRL0          0x00
-#define TOHDMITX_ENABLE         (1u << 31)
-#define TOHDMITX_I2S_DATA_SEL   (3u << 12)
-#define TOHDMITX_I2S_LRCLK_SEL  (3u << 8)
-#define TOHDMITX_I2S_BLOCK_INV  (1u << 7)
-#define TOHDMITX_I2S_BCLK_SEL   (3u << 4)
-
-#define HHI_MPLL_CNTL5          0x28c
-#define HHI_MPLL_CNTL6          0x290
-#define HHI_FIX_PLL_CNTL0       0x2a0
-#define HHI_FIX_PLL_ENABLE      (1u << 28)
-#define HHI_FIX_PLL_LOCKED      (1u << 31)
-#define MPLL_CNTL6_INIT         0x40000033u
-#define MPLL_SDM_MASK           0x3fffu
-#define MPLL_N2_SHIFT           20
-#define MPLL_N2_MASK            (0x1ffu << MPLL_N2_SHIFT)
-#define MPLL_SSEN               (1u << 29)
-#define MPLL_SDM_ENABLE         (1u << 30)
-#define MPLL_GATE               (1u << 31)
-#define MPLL2_N2                6u
-#define MPLL2_SDM               12807u
-#define MPLL2_SETTLE_US         100
-
-#define AUDIO_CLK_GATE_EN       0x00
-#define AUDIO_MCLK_B_CTRL       0x0c
-#define AUDIO_MST_B_SCLK_CTRL0  0x48
-#define AUDIO_MST_B_SCLK_CTRL1  0x4c
-#define AUDIO_TDMOUT_B_CTRL     0x94
-
-#define AUDIO_CLK_DDR_ARB       (1u << 0)
-#define AUDIO_CLK_TDMOUT_B      (1u << 7)
-#define AUDIO_CLK_FRDDR_A       (1u << 9)
-#define AUDIO_MCLK_ENABLE       (1u << 31)
-#define AUDIO_MCLK_PARENT_MASK  (7u << 24)
-#define AUDIO_MCLK_DIV_MASK     0xffffu
-#define AUDIO_SCLK_PRE_ENABLE   (1u << 31)
-#define AUDIO_SCLK_POST_ENABLE  (1u << 30)
-#define AUDIO_SCLK_DIV_MASK     (0x3ffu << 20)
-#define AUDIO_LRCLK_DIV_MASK    0x000fffffu
-#define AUDIO_TDM_SCLK_PARENT   (0xfu << 24)
-#define AUDIO_TDM_LRCLK_PARENT  (0xfu << 20)
-#define AUDIO_TDM_SCLK_ENABLE   (1u << 31)
-#define AUDIO_TDM_LRCLK_ENABLE  (1u << 30)
-
-#define HDMI_PHY_STAT0          0x3004
-#define HDMI_PHY_HPD            0x02
-#define HDMI_AUD_CONF0          0x3100
-#define HDMI_AUD_CONF1          0x3101
-#define HDMI_AUD_N1             0x3200
-#define HDMI_AUD_N2             0x3201
-#define HDMI_AUD_N3             0x3202
-#define HDMI_AUD_CTS1           0x3203
-#define HDMI_AUD_CTS2           0x3204
-#define HDMI_AUD_CTS3           0x3205
-#define HDMI_AUD_INPUTCLKFS     0x3206
-#define HDMI_AUD_I2S_ENABLE0    0x01
-#define HDMI_AUD_WIDTH_16       0x10
-#define HDMI_AUD_INPUTCLKFS_64  0x04
-#define HDMI_FC_AUDICONF0       0x1025
-#define HDMI_FC_AUDICONF1       0x1026
-#define HDMI_FC_AUDICONF2       0x1027
-#define HDMI_FC_AUDICONF3       0x1028
-#define HDMI_FC_AUDSCHNLS0      0x1067
-#define HDMI_FC_AUDSCHNLS2      0x1069
-#define HDMI_FC_AUDSCHNLS3      0x106a
-#define HDMI_FC_AUDSCHNLS4      0x106b
-#define HDMI_FC_AUDSCHNLS5      0x106c
-#define HDMI_FC_AUDSCHNLS6      0x106d
-#define HDMI_FC_AUDSCHNLS7      0x106e
-#define HDMI_FC_AUDSCHNLS8      0x106f
-#define HDMI_FC_DATAUTO3        0x10b7
-#define HDMI_MC_CLKDIS          0x4001
-#define HDMI_MC_AUDCLK_DISABLE  0x08
-#define HDMI_FC_AUDIO_AUTO_MASK 0x03
-#define HDMI_AUDIO_N_48KHZ      6144u
-
-#define MESON_SM1_HDMI_PERIOD_MS 10
-#define MESON_SM1_HDMI_FIFO_BYTES 256
-#define MESON_SM1_HDMI_GAIN_ENABLE (1u << 26)
+#define MESON_SM1_HDMI_TICK     10000
+#define HDMI_TX_BYTES           0x4002
+#define SC2_AUDIO_BUS_BYTES     0xaf4
 
 static BOOLEAN
 NodeHasCompatible(PFDT_DRIVER_TREE Tree, ULONG Node, PCSTR Compatible)
@@ -171,6 +63,7 @@ CMesonSm1HdmiAdapter::CMesonSm1HdmiAdapter()
       m_Shutdown(0)
 {
     RtlZeroMemory(&m_Tree, sizeof(m_Tree));
+    RtlZeroMemory(&m_Path, sizeof(m_Path));
     m_AudioBufferPhysical.QuadPart = 0;
     KeInitializeSpinLock(&m_EventLock);
     KeInitializeTimer(&m_PeriodTimer);
@@ -205,7 +98,6 @@ CMesonSm1HdmiAdapter::QueryInterface(REFIID InterfaceId, PVOID *Interface)
 NTSTATUS
 CMesonSm1HdmiAdapter::Initialize(PDEVICE_OBJECT DeviceObject, PDEVICE_OBJECT PhysicalDeviceObject)
 {
-    LARGE_INTEGER DueTime;
     NTSTATUS Status;
 
     UNREFERENCED_PARAMETER(DeviceObject);
@@ -217,9 +109,17 @@ CMesonSm1HdmiAdapter::Initialize(PDEVICE_OBJECT DeviceObject, PDEVICE_OBJECT Phy
         return Status;
 
     m_SinkConnected = IsSinkConnected();
-    DueTime.QuadPart = -static_cast<LONGLONG>(MESON_SM1_HDMI_PERIOD_MS) * 10000;
-    KeSetTimerEx(&m_PeriodTimer, DueTime, MESON_SM1_HDMI_PERIOD_MS, &m_PeriodTimerDpc);
+    StartPolling(MESON_AUDIO_IDLE_POLL_MS);
     return STATUS_SUCCESS;
+}
+
+VOID
+CMesonSm1HdmiAdapter::StartPolling(ULONG IntervalMs)
+{
+    LARGE_INTEGER DueTime;
+
+    DueTime.QuadPart = -static_cast<LONGLONG>(IntervalMs) * 10000;
+    KeSetTimerEx(&m_PeriodTimer, DueTime, IntervalMs, &m_PeriodTimerDpc);
 }
 
 ULONG
@@ -261,6 +161,14 @@ CMesonSm1HdmiAdapter::OpenHardware(PDEVICE_OBJECT PhysicalDeviceObject)
     if (!NT_SUCCESS(Status))
         return Status;
     m_TreeOpen = TRUE;
+
+    if (NodeHasCompatible(&m_Tree, m_Tree.Node, "amlogic,sc2-hdmi-audio"))
+    {
+        Status = OpenSc2();
+        if (NT_SUCCESS(Status))
+            return Status;
+        goto Failure;
+    }
 
     Aux = FdtGetProperty(&m_Tree.Fdt, m_Tree.Node, "audio-aux-devs", &AuxLength);
     if (!Aux || !FdtReadCells(Aux, AuxLength, 0, 1, &Phandle))
@@ -339,7 +247,7 @@ CMesonSm1HdmiAdapter::OpenHardware(PDEVICE_OBJECT PhysicalDeviceObject)
     }
     m_Hhi = FdtDriverMapReg(&m_Tree, HhiNode, 0, NULL, &RegSize);
     m_HhiSize = RegSize;
-    if (m_HhiSize < HHI_FIX_PLL_CNTL0 + sizeof(ULONG))
+    if (m_HhiSize < MesonAudioSm1.FixPll + sizeof(ULONG))
     {
         Status = STATUS_DEVICE_CONFIGURATION_ERROR;
         goto Failure;
@@ -347,17 +255,73 @@ CMesonSm1HdmiAdapter::OpenHardware(PDEVICE_OBJECT PhysicalDeviceObject)
 
     m_HdmiTx = FdtDriverMapReg(&m_Tree, HdmiNode, 0, NULL, &RegSize);
     m_HdmiTxSize = RegSize;
-    if (m_HdmiTxSize <= HDMI_MC_CLKDIS)
+    if (m_HdmiTxSize < HDMI_TX_BYTES)
     {
         Status = STATUS_DEVICE_CONFIGURATION_ERROR;
         goto Failure;
     }
 
+    m_Path.Clock = static_cast<PUCHAR>(m_AudioClock);
+    m_Path.Frddr = static_cast<PUCHAR>(m_Frddr);
+    m_Path.Tdmout = static_cast<PUCHAR>(m_Tdmout);
+    m_Path.ToHdmiTx = static_cast<PUCHAR>(m_ToHdmiTx);
+    m_Path.Pll = static_cast<PUCHAR>(m_Hhi);
+    m_Path.HdmiTx = static_cast<PUCHAR>(m_HdmiTx);
+    m_Path.Soc = &MesonAudioSm1;
     return STATUS_SUCCESS;
 
 Failure:
     CloseHardware();
     return Status;
+}
+
+NTSTATUS
+CMesonSm1HdmiAdapter::OpenSc2()
+{
+    ULONG HdmiNode, ClkcNode, Length;
+    const VOID *Property;
+    PUCHAR Bus;
+    NTSTATUS Status;
+
+    Property = FdtGetProperty(&m_Tree.Fdt, m_Tree.Node, "sound-dai", &Length);
+    HdmiNode = ReadPhandleNode(&m_Tree, Property, Length);
+    Property = FdtGetProperty(&m_Tree.Fdt, m_Tree.Node, "clocks", &Length);
+    ClkcNode = ReadPhandleNode(&m_Tree, Property, Length);
+    if (!NodeHasCompatible(&m_Tree, HdmiNode, "amlogic,meson-sc2-dw-hdmi") ||
+        !NodeHasCompatible(&m_Tree, ClkcNode, "amlogic,sc2-clkc"))
+    {
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+
+    Status = MesonSc2PowerOn(&m_Tree, m_Tree.Node, 0);
+    if (NT_SUCCESS(Status))
+        Status = MesonSc2EnableClock(&m_Tree, m_Tree.Node, 0);
+    if (NT_SUCCESS(Status))
+        Status = MesonSc2EnableClock(&m_Tree, HdmiNode, 0);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    m_AudioClock = FdtDriverMapReg(&m_Tree, m_Tree.Node, 0, NULL, &m_AudioClockSize);
+    m_Hhi = FdtDriverMapReg(&m_Tree, ClkcNode, 1, NULL, &m_HhiSize);
+    m_HdmiTx = FdtDriverMapReg(&m_Tree, HdmiNode, 0, NULL, &m_HdmiTxSize);
+    if (!m_AudioClock || m_AudioClockSize < SC2_AUDIO_BUS_BYTES ||
+        !m_Hhi || m_HhiSize < MesonAudioSc2.Mpll + 2 * sizeof(ULONG) ||
+        !m_HdmiTx || m_HdmiTxSize < MesonAudioSc2.HotPlugStatus + sizeof(ULONG))
+    {
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+
+    Bus = static_cast<PUCHAR>(m_AudioClock);
+    m_Path.Clock = Bus;
+    m_Path.Frddr = Bus + 0x1c0;
+    m_Path.Arbiter = Bus + 0x280;
+    m_Path.Tdmout = Bus + 0x540;
+    m_Path.ToHdmiTx = Bus + 0x744;
+    m_Path.GainEnable = Bus + 0xaf0;
+    m_Path.Pll = static_cast<PUCHAR>(m_Hhi);
+    m_Path.HdmiTx = static_cast<PUCHAR>(m_HdmiTx);
+    m_Path.Soc = &MesonAudioSc2;
+    return STATUS_SUCCESS;
 }
 
 VOID
@@ -379,6 +343,7 @@ CMesonSm1HdmiAdapter::CloseHardware()
             m_Tree.Io->Unmap(m_Frddr, m_FrddrSize);
     }
 
+    RtlZeroMemory(&m_Path, sizeof(m_Path));
     m_HdmiTx = NULL;
     m_HdmiTxSize = 0;
     m_Hhi = NULL;
@@ -398,133 +363,11 @@ CMesonSm1HdmiAdapter::CloseHardware()
     }
 }
 
-ULONG
-CMesonSm1HdmiAdapter::ReadFrddr(ULONG Offset) const
-{
-    if (!m_Frddr || Offset + sizeof(ULONG) > m_FrddrSize)
-        return 0;
-    return READ_REGISTER_ULONG(reinterpret_cast<PULONG>(reinterpret_cast<PUCHAR>(m_Frddr) + Offset));
-}
-
 VOID
-CMesonSm1HdmiAdapter::WriteFrddr(ULONG Offset, ULONG Value) const
-{
-    if (m_Frddr && Offset + sizeof(ULONG) <= m_FrddrSize)
-        WRITE_REGISTER_ULONG(reinterpret_cast<PULONG>(reinterpret_cast<PUCHAR>(m_Frddr) + Offset), Value);
-}
-
-VOID
-CMesonSm1HdmiAdapter::WriteTdmout(ULONG Offset, ULONG Value) const
-{
-    if (m_Tdmout && Offset + sizeof(ULONG) <= m_TdmoutSize)
-        WRITE_REGISTER_ULONG(reinterpret_cast<PULONG>(reinterpret_cast<PUCHAR>(m_Tdmout) + Offset), Value);
-}
-
-VOID
-CMesonSm1HdmiAdapter::WriteToHdmi(ULONG Value) const
-{
-    if (m_ToHdmiTx && sizeof(ULONG) <= m_ToHdmiTxSize)
-        WRITE_REGISTER_ULONG(reinterpret_cast<PULONG>(m_ToHdmiTx), Value);
-}
-
-UCHAR
-CMesonSm1HdmiAdapter::ReadHdmi(ULONG Offset) const
-{
-    if (!m_HdmiTx || Offset >= m_HdmiTxSize)
-        return 0;
-    return READ_REGISTER_UCHAR(reinterpret_cast<PUCHAR>(m_HdmiTx) + Offset);
-}
-
-VOID
-CMesonSm1HdmiAdapter::WriteHdmi(UCHAR Value, ULONG Offset) const
-{
-    if (m_HdmiTx && Offset < m_HdmiTxSize)
-        WRITE_REGISTER_UCHAR(reinterpret_cast<PUCHAR>(m_HdmiTx) + Offset, Value);
-}
-
-VOID
-CMesonSm1HdmiAdapter::SetClockBits(PVOID Registers, ULONG Offset, ULONG Mask, ULONG Value)
-{
-    PUCHAR Address = reinterpret_cast<PUCHAR>(Registers) + Offset;
-    ULONG Current = READ_REGISTER_ULONG(reinterpret_cast<PULONG>(Address));
-    WRITE_REGISTER_ULONG(reinterpret_cast<PULONG>(Address), (Current & ~Mask) | (Value & Mask));
-}
-
-NTSTATUS
-CMesonSm1HdmiAdapter::ProgramMpll2()
-{
-    PUCHAR Hhi = reinterpret_cast<PUCHAR>(m_Hhi);
-    ULONG Fixed, Current, Config, Mask;
-
-    if (!Hhi)
-        return STATUS_DEVICE_NOT_READY;
-
-    Fixed = READ_REGISTER_ULONG(reinterpret_cast<PULONG>(Hhi + HHI_FIX_PLL_CNTL0));
-    if ((Fixed & (HHI_FIX_PLL_ENABLE | HHI_FIX_PLL_LOCKED)) != (HHI_FIX_PLL_ENABLE | HHI_FIX_PLL_LOCKED))
-        return STATUS_DEVICE_NOT_READY;
-
-    Config = MPLL_SDM_ENABLE | (MPLL2_N2 << MPLL_N2_SHIFT) | MPLL2_SDM;
-    Mask = MPLL_GATE | MPLL_SSEN | MPLL_SDM_ENABLE | MPLL_N2_MASK | MPLL_SDM_MASK;
-    Current = READ_REGISTER_ULONG(reinterpret_cast<PULONG>(Hhi + HHI_MPLL_CNTL5));
-    if ((Current & Mask) == (MPLL_GATE | Config))
-        return STATUS_SUCCESS;
-
-    WRITE_REGISTER_ULONG(reinterpret_cast<PULONG>(Hhi + HHI_MPLL_CNTL5), Current & ~Mask);
-    WRITE_REGISTER_ULONG(reinterpret_cast<PULONG>(Hhi + HHI_MPLL_CNTL6), MPLL_CNTL6_INIT);
-    WRITE_REGISTER_ULONG(reinterpret_cast<PULONG>(Hhi + HHI_MPLL_CNTL5), (Current & ~Mask) | Config);
-    KeMemoryBarrier();
-    WRITE_REGISTER_ULONG(reinterpret_cast<PULONG>(Hhi + HHI_MPLL_CNTL5),
-                         (Current & ~Mask) | Config | MPLL_GATE);
-    KeMemoryBarrier();
-    KeStallExecutionProcessor(MPLL2_SETTLE_US);
-    return STATUS_SUCCESS;
-}
-
-NTSTATUS
-CMesonSm1HdmiAdapter::ProgramClocks()
-{
-    NTSTATUS Status;
-
-    Status = ProgramMpll2();
-    if (!NT_SUCCESS(Status))
-        return Status;
-
-    /* SM1 audio clocks use MPLL2 (294.912 MHz) for a 12.288 MHz MCLK. */
-    SetClockBits(m_AudioClock, AUDIO_CLK_GATE_EN,
-                 AUDIO_CLK_DDR_ARB | AUDIO_CLK_TDMOUT_B | AUDIO_CLK_FRDDR_A,
-                 AUDIO_CLK_DDR_ARB | AUDIO_CLK_TDMOUT_B | AUDIO_CLK_FRDDR_A);
-    SetClockBits(m_AudioClock, AUDIO_MCLK_B_CTRL,
-                 AUDIO_MCLK_ENABLE | AUDIO_MCLK_PARENT_MASK | AUDIO_MCLK_DIV_MASK,
-                 AUDIO_MCLK_ENABLE | (2u << 24) | 23u);
-
-    /* 48 kHz stereo I2S: 64-bit frame, 3.072 MHz SCLK and 48 kHz LRCLK. */
-    SetClockBits(m_AudioClock, AUDIO_MST_B_SCLK_CTRL0,
-                 AUDIO_SCLK_PRE_ENABLE | AUDIO_SCLK_POST_ENABLE | AUDIO_SCLK_DIV_MASK |
-                     AUDIO_LRCLK_DIV_MASK,
-                 AUDIO_SCLK_PRE_ENABLE | AUDIO_SCLK_POST_ENABLE | (3u << 20) |
-                     (31u << 10) | 63u);
-    SetClockBits(m_AudioClock, AUDIO_MST_B_SCLK_CTRL1,
-                 (1u << 0) | (1u << 2) | (1u << 4),
-                 (1u << 0) | (1u << 2) | (1u << 4));
-
-    /* TDMOUT_B takes the B master SCLK/LRCLK pair. */
-    SetClockBits(m_AudioClock, AUDIO_TDMOUT_B_CTRL,
-                 AUDIO_TDM_SCLK_ENABLE | AUDIO_TDM_LRCLK_ENABLE |
-                     AUDIO_TDM_SCLK_PARENT | AUDIO_TDM_LRCLK_PARENT,
-                 AUDIO_TDM_SCLK_ENABLE | AUDIO_TDM_LRCLK_ENABLE |
-                     (1u << 24) | (1u << 20));
-    return STATUS_SUCCESS;
-}
-
-VOID
-CMesonSm1HdmiAdapter::ApplyGain()
+CMesonSm1HdmiAdapter::ReadGain(PUCHAR Gain)
 {
     static const UCHAR GainBySixDb[17] =
         {0, 0, 0, 0, 0, 0, 0, 1, 1, 2, 4, 8, 16, 32, 64, 128, 255};
-    ULONG Gain[2];
-
-    if (!m_Tdmout)
-        return;
 
     for (ULONG Channel = 0; Channel < MESON_SM1_HDMI_CHANNELS; ++Channel)
     {
@@ -537,130 +380,28 @@ CMesonSm1HdmiAdapter::ApplyGain()
             Index = 16;
         Gain[Channel] = (InterlockedCompareExchange(&m_Mute, 0, 0) != 0) ? 0 : GainBySixDb[Index];
     }
-
-    WriteTdmout(TDMOUT_GAIN0, Gain[0] | (Gain[1] << 8));
-    ULONG Control = READ_REGISTER_ULONG(
-        reinterpret_cast<PULONG>(reinterpret_cast<PUCHAR>(m_Tdmout) + TDMOUT_CTRL1));
-    WRITE_REGISTER_ULONG(
-        reinterpret_cast<PULONG>(reinterpret_cast<PUCHAR>(m_Tdmout) + TDMOUT_CTRL1),
-        Control | TDMOUT_GAIN_ENABLE);
 }
 
 VOID
-CMesonSm1HdmiAdapter::ProgramAudioPath()
+CMesonSm1HdmiAdapter::ApplyGain()
 {
-    ULONG PeriodUnits, Control, TdmControl, FrddrControl0;
-    ULONGLONG Physical;
+    UCHAR Gain[MESON_SM1_HDMI_CHANNELS];
 
-    if (!m_AudioBuffer || !m_AudioBufferMdl || !m_AudioBufferSize || !m_PeriodBytes)
-        return;
-
-    Physical = static_cast<ULONGLONG>(m_AudioBufferPhysical.QuadPart);
-
-    /* Configure FRDDR_A for its single-buffer mode and TDMOUT_B input 0. */
-    FrddrControl0 = ReadFrddr(FRDDR_CTRL0) &
-                    ~(FRDDR_DMA_ENABLE | FRDDR_PP_MODE | FRDDR_CTRL0_INT_MASK);
-    WriteFrddr(FRDDR_CTRL0, FrddrControl0);
-    Control = ReadFrddr(FRDDR_CTRL2) & ~FRDDR_OUT1_SELECT_MASK;
-    Control |= 1u | FRDDR_OUT1_ENABLE;
-    WriteFrddr(FRDDR_CTRL2, Control);
-
-    PeriodUnits = min(m_PeriodBytes, MESON_SM1_HDMI_FIFO_BYTES) / 8;
-    if (!PeriodUnits)
-        PeriodUnits = 1;
-    Control = ReadFrddr(FRDDR_CTRL1) & ~(FRDDR_STATUS2_SEL_MASK | FRDDR_DEPTH_MASK | FRDDR_FORCE_FINISH);
-    Control |= ((PeriodUnits - 1) << 24);
-    WriteFrddr(FRDDR_CTRL1, Control);
-    WriteFrddr(FRDDR_START_ADDR, static_cast<ULONG>(Physical));
-    WriteFrddr(FRDDR_FINISH_ADDR, static_cast<ULONG>(Physical + m_AudioBufferSize - 8));
-    WriteFrddr(FRDDR_INT_ADDR, static_cast<ULONG>(Physical + m_PeriodBytes - 8));
-    WriteFrddr(FRDDR_INIT_ADDR, static_cast<ULONG>(Physical));
-    WriteFrddr(FRDDR_CTRL1, Control | FRDDR_FORCE_FINISH);
-    WriteFrddr(FRDDR_CTRL1, Control);
-
-    /* TDMOUT_B formats signed 16-bit samples in two 32-bit I2S slots. */
-    TdmControl = READ_REGISTER_ULONG(reinterpret_cast<PULONG>(m_Tdmout));
-    TdmControl &= ~(TDMOUT_ENABLE | TDMOUT_RESET_OUT | TDMOUT_RESET_IN);
-    TdmControl = (TdmControl & ~TDMOUT_CTRL0_FORMAT_MASK) |
-                 (31u) | (1u << 5) | (2u << 15);
-    WriteTdmout(TDMOUT_CTRL0, TdmControl);
-    WriteTdmout(TDMOUT_CTRL1, (2u << 4) | (15u << 8) | TDMOUT_WS_INVERT);
-    WriteTdmout(TDMOUT_SWAP, 0x76543210u);
-    WriteTdmout(TDMOUT_MASK0, 0x3u);
-    WriteTdmout(TDMOUT_MASK1, 0);
-    WriteTdmout(TDMOUT_MASK2, 0);
-    WriteTdmout(TDMOUT_MASK3, 0);
-
-    /* The Linux SM1 path releases output reset before input reset. */
-    WriteTdmout(TDMOUT_CTRL0, TdmControl | TDMOUT_RESET_OUT);
-    WriteTdmout(TDMOUT_CTRL0, TdmControl | TDMOUT_RESET_OUT | TDMOUT_RESET_IN);
-
-    /* The board routes TOHDMITX I2S input B to the DesignWare HDMI block. */
-    WriteToHdmi(TOHDMITX_I2S_BLOCK_INV | (1u << 12) | (1u << 8) | (1u << 4));
-
-    /* Configure 48 kHz LPCM and let the HDMI block derive CTS from TMDS. */
-    WriteHdmi(0, HDMI_AUD_CONF0);
-    WriteHdmi(HDMI_AUD_WIDTH_16, HDMI_AUD_CONF1);
-    WriteHdmi(HDMI_AUD_INPUTCLKFS_64, HDMI_AUD_INPUTCLKFS);
-    WriteHdmi(0, HDMI_AUD_CTS3);
-    WriteHdmi(0, HDMI_AUD_CTS2);
-    WriteHdmi(0, HDMI_AUD_CTS1);
-    WriteHdmi((UCHAR)((HDMI_AUDIO_N_48KHZ >> 16) & 0x0f), HDMI_AUD_N3);
-    WriteHdmi((UCHAR)((HDMI_AUDIO_N_48KHZ >> 8) & 0xff), HDMI_AUD_N2);
-    WriteHdmi((UCHAR)(HDMI_AUDIO_N_48KHZ & 0xff), HDMI_AUD_N1);
-
-    WriteHdmi(0x10, HDMI_FC_AUDICONF0); /* two channels */
-    WriteHdmi(0x0d, HDMI_FC_AUDICONF1); /* 48 kHz, 16-bit LPCM */
-    WriteHdmi(0, HDMI_FC_AUDICONF2);    /* stereo channel allocation */
-    WriteHdmi(0, HDMI_FC_AUDICONF3);
-    WriteHdmi(0x01, HDMI_FC_AUDSCHNLS0);
-    WriteHdmi(0x02, HDMI_FC_AUDSCHNLS2);
-    WriteHdmi(0x22, HDMI_FC_AUDSCHNLS3);
-    WriteHdmi(0x22, HDMI_FC_AUDSCHNLS4);
-    WriteHdmi(0x11, HDMI_FC_AUDSCHNLS5);
-    WriteHdmi(0x11, HDMI_FC_AUDSCHNLS6);
-    WriteHdmi(0x32, HDMI_FC_AUDSCHNLS7);
-    WriteHdmi(0xdb, HDMI_FC_AUDSCHNLS8);
-    WriteHdmi(ReadHdmi(HDMI_FC_DATAUTO3) & ~HDMI_FC_AUDIO_AUTO_MASK, HDMI_FC_DATAUTO3);
-    WriteHdmi(ReadHdmi(HDMI_MC_CLKDIS) | HDMI_MC_AUDCLK_DISABLE, HDMI_MC_CLKDIS);
-
-    ApplyGain();
-    WriteTdmout(TDMOUT_CTRL0, TdmControl | TDMOUT_RESET_OUT | TDMOUT_RESET_IN | TDMOUT_ENABLE);
-    WriteToHdmi(TOHDMITX_ENABLE | TOHDMITX_I2S_BLOCK_INV |
-                (1u << 12) | (1u << 8) | (1u << 4));
-
-    /* Start DMA last so the HDMI sampler sees valid PCM data from its first frame. */
-    WriteFrddr(FRDDR_CTRL0, FrddrControl0 | FRDDR_DMA_ENABLE);
-    WriteHdmi(ReadHdmi(HDMI_MC_CLKDIS) & ~HDMI_MC_AUDCLK_DISABLE, HDMI_MC_CLKDIS);
-    WriteHdmi(ReadHdmi(HDMI_FC_DATAUTO3) | HDMI_FC_AUDIO_AUTO_MASK, HDMI_FC_DATAUTO3);
-    WriteHdmi(HDMI_AUD_I2S_ENABLE0, HDMI_AUD_CONF0);
-    m_LastNotifiedPeriod = MAXULONG;
+    ReadGain(Gain);
+    MesonAudioSetGain(&m_Path, Gain);
 }
 
 VOID
 CMesonSm1HdmiAdapter::DisableAudioPath()
 {
-    if (m_HdmiTx)
+    if (m_Path.Soc)
+        MesonAudioStop(&m_Path);
+    if (InterlockedExchange(&m_Running, 0))
     {
-        WriteHdmi(0, HDMI_AUD_CONF0);
-        WriteHdmi(ReadHdmi(HDMI_FC_DATAUTO3) & ~HDMI_FC_AUDIO_AUTO_MASK, HDMI_FC_DATAUTO3);
-        WriteHdmi(ReadHdmi(HDMI_MC_CLKDIS) | HDMI_MC_AUDCLK_DISABLE, HDMI_MC_CLKDIS);
+        ExSetTimerResolution(0, FALSE);
+        if (!InterlockedCompareExchange(&m_Shutdown, 0, 0))
+            StartPolling(MESON_AUDIO_IDLE_POLL_MS);
     }
-    if (m_Frddr)
-        WriteFrddr(FRDDR_CTRL0, ReadFrddr(FRDDR_CTRL0) & ~FRDDR_DMA_ENABLE);
-    if (m_Tdmout)
-        WriteTdmout(TDMOUT_CTRL0, READ_REGISTER_ULONG(reinterpret_cast<PULONG>(m_Tdmout)) & ~TDMOUT_ENABLE);
-    if (m_ToHdmiTx)
-        WriteToHdmi(READ_REGISTER_ULONG(reinterpret_cast<PULONG>(m_ToHdmiTx)) & ~TOHDMITX_ENABLE);
-    if (m_AudioClock)
-    {
-        SetClockBits(m_AudioClock, AUDIO_TDMOUT_B_CTRL,
-                     AUDIO_TDM_SCLK_ENABLE | AUDIO_TDM_LRCLK_ENABLE, 0);
-        SetClockBits(m_AudioClock, AUDIO_MST_B_SCLK_CTRL0,
-                     AUDIO_SCLK_PRE_ENABLE | AUDIO_SCLK_POST_ENABLE, 0);
-        SetClockBits(m_AudioClock, AUDIO_MCLK_B_CTRL, AUDIO_MCLK_ENABLE, 0);
-    }
-    InterlockedExchange(&m_Running, 0);
 }
 
 NTSTATUS
@@ -783,6 +524,7 @@ CMesonSm1HdmiAdapter::FreeBuffer(PPORTWAVERTSTREAM PortStream, PMDL AudioBufferM
 NTSTATUS
 CMesonSm1HdmiAdapter::SetStreamState(KSSTATE State)
 {
+    UCHAR Gain[MESON_SM1_HDMI_CHANNELS];
     NTSTATUS Status;
 
     if (State < KSSTATE_STOP || State > KSSTATE_RUN)
@@ -802,11 +544,15 @@ CMesonSm1HdmiAdapter::SetStreamState(KSSTATE State)
     if (InterlockedCompareExchange(&m_Running, 0, 0))
         return STATUS_SUCCESS;
 
-    Status = ProgramClocks();
+    Status = MesonAudioStartClocks(&m_Path);
     if (!NT_SUCCESS(Status))
         return Status;
-    ProgramAudioPath();
+    ReadGain(Gain);
+    MesonAudioStart(&m_Path, m_AudioBufferPhysical.LowPart, m_AudioBufferSize, m_PeriodBytes, Gain);
+    m_LastNotifiedPeriod = MAXULONG;
     InterlockedExchange(&m_Running, 1);
+    ExSetTimerResolution(MESON_SM1_HDMI_TICK, TRUE);
+    StartPolling(MesonAudioPollMs(m_PeriodBytes));
     return STATUS_SUCCESS;
 }
 
@@ -818,7 +564,7 @@ CMesonSm1HdmiAdapter::GetPosition(PKSAUDIO_POSITION Position)
 
     if (!Position)
         return STATUS_INVALID_PARAMETER;
-    if (!m_AudioBufferSize || !m_Frddr)
+    if (!m_AudioBufferSize || !m_Path.Soc)
     {
         Position->PlayOffset = 0;
         Position->WriteOffset = 0;
@@ -826,7 +572,7 @@ CMesonSm1HdmiAdapter::GetPosition(PKSAUDIO_POSITION Position)
     }
 
     Base = static_cast<ULONGLONG>(m_AudioBufferPhysical.QuadPart);
-    Current = ReadFrddr(FRDDR_STATUS2);
+    Current = MesonAudioPosition(&m_Path);
     if (static_cast<ULONGLONG>(Current) < Base ||
         static_cast<ULONGLONG>(Current) >= Base + m_AudioBufferSize)
         Offset = 0;
@@ -910,7 +656,7 @@ CMesonSm1HdmiAdapter::SetMute(BOOLEAN Mute)
 BOOLEAN
 CMesonSm1HdmiAdapter::IsSinkConnected()
 {
-    return m_HdmiTx && ((ReadHdmi(HDMI_PHY_STAT0) & HDMI_PHY_HPD) != 0);
+    return m_Path.Soc && MesonAudioSinkConnected(&m_Path);
 }
 
 VOID

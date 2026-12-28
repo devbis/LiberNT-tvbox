@@ -25,8 +25,8 @@ interrupts. After changing the source, compile it and commit both files:
 
     dtc -I dts -O dtb -o vontar-x4.dtb vontar-x4.dts
 
-The tree enables the USB host, the SDIO slot of the Wi-Fi radio, Bluetooth, Ethernet, the display, the GPU and the
-temperature sensors.
+The tree enables the USB host, the SDIO slot of the Wi-Fi radio, Bluetooth, Ethernet, the display, the GPU, HDMI
+sound and the temperature sensors.
 SD card, eMMC, infrared and RNG are described but `disabled`, so LiberNT does not touch the eMMC. The clock numbers
 are those of the vendor tree.
 
@@ -136,8 +136,7 @@ tests `mesonsm1vpu.board` and `mesonsm1vpu.hdmi_signal`.
   zero there no program started any more. The USB3 port of the boot stick may share that supply; this is a guess.
 
 Checked on the box: 1920x1080 at 60 Hz on a TV, the EDID, and the TV reports no signal after the display timeout. After
-a mouse move the log and a screenshot show the desktop again; nobody has looked at the TV at that moment. HDMI sound
-has no driver here.
+a mouse move the log and a screenshot show the desktop again; nobody has looked at the TV at that moment.
 
 When the driver is installed for the first time, it may start only after the next restart.
 
@@ -161,6 +160,19 @@ The driver changes nothing when the clock, the voltage or the sensor is not as e
 Checked on the box: the loader leaves 1512 MHz at 939 mV, then the clock changes between 1000 and 2004 MHz with the load.
 After two minutes of load on all four cores the memory sensor showed 78 C, below the first limit. Slowing down when hot
 is checked in the host test only.
+
+### HDMI sound
+
+`mesonsm1hdmi`, the sound driver of the X3, drives the X4 too; `MesonAudioSc2` in `audiopath.c` holds the differences. Host
+test `audio.meson_path`. The registers come from the vendor `auge` driver.
+
+- The audio blocks are at `0xfe330000`, behind clock `0x119` and power domain 10. The path is FRDDR_A, TDMOUT_B, TOHDMITX.
+- The master clock is MPLL2 (`0xfe008194`) at 294.912 MHz, for 48 kHz.
+- The cable is detected in the top registers of the HDMI transmitter (`0xfe308038`), as in the display driver. The status
+  register of the X3 (`0x3004`) does not report it here, and Windows programs then see no sound device.
+
+Checked on the box: the sound device appears and a five second tone plays at 48.0 kHz by the position of the hardware.
+Nobody has listened to it yet.
 
 ### Screen in the boot loader
 

@@ -40,6 +40,7 @@ static const SC2_CLOCK_GATE Sc2ClockGates[] =
     { 0x111, SC2_CLOCK_GATES0, 24 },
     { 0x112, SC2_CLOCK_GATES0, 25 },
     { 0x113, SC2_CLOCK_GATES0, 26 },
+    { 0x119, SC2_CLOCK_GATES1, 0 },
     { 0x11A, SC2_CLOCK_GATES1, 3 },
     { 0x11F, SC2_CLOCK_GATES1, 9 },
     { 0x127, SC2_CLOCK_GATES1, 26 },
