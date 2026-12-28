@@ -25,6 +25,8 @@ static VOID HostWrite(PULONG Register, ULONG Value);
 #define PHY0   0xFE03C000ULL
 #define PHY1   0xFE03E000ULL
 #define CORE   0xFDE00000ULL
+#define PHY3   0xFE02A000ULL
+#define REFPLL 0xFE008140ULL
 
 typedef struct _HOST_BLOCK { ULONG64 Physical; ULONG Size; ULONG Mapped; PULONG Registers; } HOST_BLOCK;
 typedef struct _HOST_WRITE { ULONG64 Physical; ULONG Value; } HOST_WRITE;
@@ -32,11 +34,14 @@ typedef struct _HOST_WRITE { ULONG64 Physical; ULONG Value; } HOST_WRITE;
 static HOST_BLOCK Blocks[] =
 {
     { CLOCKS, 0x49C }, { RESETS, 0x98 }, { GLUE, 0xA0 }, { PHY0, 0x2000 }, { PHY1, 0x2000 }, { CORE, 0x100000 },
+    { PHY3, 0x2000 }, { REFPLL, 0x1C },
 };
 static HOST_WRITE Writes[256];
 static ULONG WriteCount, PowerSets;
 static LONG PowerIsOff;
-static BOOLEAN PowerObeys, PhysReady;
+static BOOLEAN PowerObeys, PhysReady, PllLocks, LaneAnswers;
+static ULONG LaneAddress, LaneData;
+static USHORT Lane[0x1100];
 static UCHAR Tree[16384];
 
 static ULONG64 PhysicalOf(PULONG Register)
@@ -64,6 +69,25 @@ static PULONG At(ULONG64 Physical)
 
 static ULONG HostRead(PULONG Register) { PhysicalOf(Register); return *Register; }
 
+static VOID HostLane(ULONG Value)
+{
+    ULONG Data = (Value >> 2) & 0xFFFF, Reply = 0;
+
+    if (!LaneAnswers)
+        return;
+    HOST_CHECK_MSG(*At(REFPLL) & (1UL << 31), "the lane is used without its clock");
+    if (Value & (1UL << 19))
+        LaneAddress = Data;
+    if (Value & (1UL << 18))
+        LaneData = Data;
+    HOST_CHECK(LaneAddress < RTL_NUMBER_OF(Lane));
+    if (Value & (1UL << 0))
+        Lane[LaneAddress] = (USHORT)LaneData;
+    if (Value & (1UL << 1))
+        Reply = Lane[LaneAddress];
+    *At(PHY3 + 0x14) = Reply | ((Value & ((3UL << 18) | 3UL)) ? 1UL << 16 : 0);
+}
+
 static VOID HostWrite(PULONG Register, ULONG Value)
 {
     ULONG64 Physical = PhysicalOf(Register);
@@ -80,6 +104,10 @@ static VOID HostWrite(PULONG Register, ULONG Value)
         return;
     }
     *Register = Value;
+    if (Physical == REFPLL && PllLocks && Value == 0x140C04C8)
+        *Register |= 1UL << 31;
+    if (Physical == PHY3 + 0x10)
+        HostLane(Value);
 }
 
 #define CORE_RESET (1UL << 11)
@@ -180,7 +208,10 @@ static VOID Open(PFDT_DRIVER_TREE Device)
     }
     WriteCount = PowerSets = 0;
     PowerIsOff = 0;
-    PowerObeys = PhysReady = TRUE;
+    PowerObeys = PhysReady = PllLocks = LaneAnswers = TRUE;
+    LaneAddress = LaneData = 0;
+    for (ULONG Index = 0; Index < RTL_NUMBER_OF(Lane); ++Index)
+        Lane[Index] = 0xFFFF;
 }
 
 static VOID CheckUnmapped(VOID)
@@ -199,7 +230,8 @@ static VOID TestStart(VOID)
     *At(RESETS + 0x40) = 0x80000001;
     *At(GLUE + 0x00) = 0x00000008;
     *At(GLUE + 0x20) = 0x00000008;
-    *At(GLUE + 0x84) = 0x00800003;
+    *At(GLUE + 0x84) = 0x00818003;
+    *At(PHY3) = 0x1D;
     *At(PHY0 + 0x08) = 0xABCDE1FF;
     *At(PHY0 + 0x10) = 0x04000000;
     HOST_CHECK(Sc2UsbInitializePhys(&Device) == STATUS_SUCCESS);
@@ -210,7 +242,14 @@ static VOID TestStart(VOID)
     HOST_CHECK(*At(RESETS + 0x40) == 0x80000301);
     HOST_CHECK(*At(GLUE + 0x00) == 0x00000001);
     HOST_CHECK(*At(GLUE + 0x20) == 0x00000031);
-    HOST_CHECK_MSG(*At(GLUE + 0x84) == 0x01010003, "the USB3 port without a PHY stays on");
+    HOST_CHECK_MSG(*At(GLUE + 0x84) == 0xFF020003, "the USB3 port stays off: 0x%08x", (unsigned)*At(GLUE + 0x84));
+    HOST_CHECK(*At(GLUE + 0x88) == 0x81500000 && *At(GLUE + 0x8C) == 0x00002005);
+    HOST_CHECK(*At(PHY3) == 0x7C && *At(PHY3 + 0x04) == 0x00890000 && *At(PHY3 + 0x08) == 0x00100000);
+    HOST_CHECK(*At(REFPLL + 0x04) == 0x30000000 && *At(REFPLL + 0x08) == 0x1000 && *At(REFPLL + 0x0C) == 0x10058E00);
+    HOST_CHECK(*At(REFPLL + 0x10) == 0x008100C0 && *At(REFPLL + 0x14) == 0x68000060);
+    HOST_CHECK(FindWrite(PHY3, 0x7C) < FindWrite(REFPLL, 0x200C04C8));
+    HOST_CHECK(Lane[0x102D] == 0xFFFF && Lane[0x1010] == 0xF02F && Lane[0x1006] == 0xFBBF);
+    HOST_CHECK(Lane[0x1002] == 0xCB7F && Lane[0x30] == 0xFF8F);
     HOST_CHECK(*At(PHY0 + 0x10) == 0x040001FF);
     HOST_CHECK(*At(PHY1 + 0x10) == 0x0800001F);
     for (Port = 0; Port < 2; ++Port)
@@ -248,11 +287,13 @@ static VOID TestStart(VOID)
     *At(CORE + 0xC200) = 0x40101548;
     *At(CORE + 0xC204) = 0x40101548;
     *At(CORE + 0xC11C) = 0x00000001;
+    *At(CORE + 0xC2C0) = 0x010E0002;
     HOST_CHECK(Sc2UsbConfigureCore(&Device, Core) == STATUS_SUCCESS);
     CheckUnmapped();
     HOST_CHECK(*At(CORE + 0xC200) == 0x00102400);
     HOST_CHECK(*At(CORE + 0xC204) == 0x00102400);
     HOST_CHECK(*At(CORE + 0xC11C) == 0x10000001);
+    HOST_CHECK(*At(CORE + 0xC2C0) == 0x01080002);
 }
 
 static VOID TestPower(VOID)
@@ -281,6 +322,22 @@ static VOID TestSilentPhy(VOID)
     HOST_CHECK(Sc2UsbInitializePhys(&Device) == STATUS_SUCCESS);
     CheckUnmapped();
     FindWrite(PHY1 + 0x40, 0x19400414);
+}
+
+static VOID TestSilentUsb3(VOID)
+{
+    FDT_DRIVER_TREE Device;
+
+    for (ULONG Silent = 0; Silent < 2; ++Silent)
+    {
+        Open(&Device);
+        *At(GLUE + 0x84) = 0x00800003;
+        PllLocks = Silent != 0;
+        LaneAnswers = FALSE;
+        HOST_CHECK_MSG(Sc2UsbInitializePhys(&Device) == STATUS_SUCCESS, "USB2 stops without USB3");
+        HOST_CHECK_MSG(*At(GLUE + 0x84) & (1UL << 16), "the USB3 port without a PHY stays on");
+        CheckUnmapped();
+    }
 }
 
 static VOID TestSpecifiers(VOID)
@@ -320,6 +377,7 @@ int main(void)
     TestStart();
     TestPower();
     TestSilentPhy();
+    TestSilentUsb3();
     TestSpecifiers();
     TestStorageStaysOff();
     return HOST_CHECK_DONE();

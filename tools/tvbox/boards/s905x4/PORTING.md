@@ -54,10 +54,21 @@ display driver with software rendering, USB keyboard and mouse. The first boot s
 Earlier runs stopped with `0x7B`: the hub driver saw the stick, but the port reset timed out and the port ignored
 every register write. Two changes in `sc2usb.c` went in together and fixed it; which one matters is not known:
 
-- `USB_R1` bit 16 (`0xfe03a084`) switches off the USB3 port, whose PHY has no driver. The X3 path does the same.
+- `USB_R1` bit 16 (`0xfe03a084`) switched off the USB3 port, whose PHY had no driver then. The X3 path does the same.
 - `Sc2UsbResetCore` resets the DWC3 core together with its PHYs before the xHCI driver starts. U-Boot does the same.
 
-A stick in the USB 3.0 socket therefore runs at USB2 speed.
+### USB 3.0
+
+`sc2usb.c` starts the USB3 PHY (`0xfe02a000`) as the vendor `phy-aml-new-usb3-v2.c` does: the 100 MHz reference PLL that
+PCIe shares (`0xfe008140`), the wrapper registers `USB_R1` to `USB_R3`, then five lane registers over the internal bus of
+the PHY. When the PLL does not lock or the lane does not answer, bit 16 of `USB_R1` keeps the port off and USB2 goes on.
+Host test `mesonsc2.usb` covers both cases.
+
+Checked on the box: the boot stick enumerates at SuperSpeed. It reads at 24 MB/s, and at 35 MB/s in Android.
+
+**Install the driver before the device tree.** An `arm64dwc3.sys` from before this change refuses a `phys` list with
+three entries, and the system stops with `0x7B`.
+
 
 ### Wi-Fi
 
