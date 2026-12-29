@@ -92,6 +92,7 @@ option(HOST_TEST_CYW43455 "Build native CYW43xx Wi-Fi driver tests" ON)
 option(HOST_TEST_MESONIR "Build native Amlogic infrared receiver tests" ON)
 option(HOST_TEST_MESONSM1VPU "Build native Amlogic display driver tests" ON)
 option(HOST_TEST_MALI_G31 "Build native Mali-G31 driver tests" ON)
+option(HOST_TEST_MESA "Build native OpenGL window system tests" ON)
 option(HOST_TEST_MESONDDRTHERMAL "Build native Amlogic memory temperature sensor tests" ON)
 option(HOST_TEST_MESONSC2 "Build native Amlogic SC2 support tests" ON)
 option(HOST_TEST_MESONG12DWMAC "Build native Amlogic Ethernet driver tests" ON)
@@ -293,6 +294,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_MALI_G31)
     add_subdirectory(mali-g31)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_MESA AND EXISTS ${REACTOS_HOST_SOURCE_ROOT}/submodules/mesa/src)
+    add_subdirectory(mesa)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_MESONDDRTHERMAL)
