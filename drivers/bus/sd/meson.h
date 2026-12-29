@@ -36,6 +36,21 @@ NTSTATUS
 MesonMmcReset(_In_ PFDO_EXTENSION FdoExtension);
 
 NTSTATUS
+MesonMmcEnableFastTiming(
+    _In_ PFDO_EXTENSION FdoExtension,
+    _Inout_updates_bytes_(512) PUCHAR ExtCsd,
+    _In_ ULONG Rca);
+
+NTSTATUS
+MesonMmcVerifyFastTiming(
+    _In_ PFDO_EXTENSION FdoExtension,
+    _Inout_updates_bytes_(512) PUCHAR ExtCsd,
+    _In_ ULONG Rca);
+
+NTSTATUS
+MesonMmcVerifyReads(_In_ PFDO_EXTENSION FdoExtension, _In_reads_bytes_(512) const UCHAR *ExtCsd);
+
+NTSTATUS
 MesonMmcSetClock(_In_ PFDO_EXTENSION FdoExtension, _In_ ULONG TargetClockKhz);
 
 VOID

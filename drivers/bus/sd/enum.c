@@ -2198,7 +2198,14 @@ SdBusEnumerateCard(
                     SdBusLeaveEmmcHs200(FdoExtension, PdoExtension, Rca);
             }
 
-            if (Hs200)
+            if (FdoExtension->HostType == SdBusHostMeson && IsHighCapacity &&
+                NT_SUCCESS(MesonMmcEnableFastTiming(FdoExtension, PdoExtension->ExtCsd, Rca)))
+            {
+                SdBusSetHostHighSpeed(FdoExtension, TRUE);
+                DPRINT1("SdBusEnumerateCard: eMMC timing %u at %ld kHz\n",
+                        PdoExtension->ExtCsd[EMMC_EXT_CSD_HS_TIMING], FdoExtension->CurrentClockKhz);
+            }
+            else if (Hs200)
             {
                 DPRINT1("SdBusEnumerateCard: eMMC HS200 enabled\n");
             }
@@ -2277,6 +2284,10 @@ SdBusEnumerateCard(
         default:
             PdoExtension->WriteProtected = FALSE;
             break;
+    }
+    if (FdoExtension->ReadOnly)
+    {
+        PdoExtension->WriteProtected = TRUE;
     }
 
     PdoExtension->BytesPerSector = SD_DEFAULT_BLOCK_SIZE;
@@ -2671,7 +2682,12 @@ SdBusSetTransferClock(
     if (PdoExtension->CardType == SdCardTypeEmmc ||
         PdoExtension->CardType == SdCardTypeMmc)
     {
-        if (PdoExtension->ExtCsd[EMMC_EXT_CSD_HS_TIMING] == EMMC_TIMING_HS200)
+        if (FdoExtension->HostType == SdBusHostMeson)
+        {
+            if (NT_SUCCESS(MesonMmcVerifyFastTiming(FdoExtension, PdoExtension->ExtCsd, PdoExtension->RelativeAddress)))
+                return STATUS_SUCCESS;
+        }
+        else if (PdoExtension->ExtCsd[EMMC_EXT_CSD_HS_TIMING] == EMMC_TIMING_HS200)
         {
             if (NT_SUCCESS(SdBusVerifyCardResponds(FdoExtension, PdoExtension)))
                 return STATUS_SUCCESS;
@@ -2728,6 +2744,11 @@ SdBusSetTransferClock(
     if (NT_SUCCESS(Status))
     {
         Status = SdBusVerifyCardResponds(FdoExtension, PdoExtension);
+        if (NT_SUCCESS(Status) && HighSpeed && FdoExtension->HostType == SdBusHostMeson &&
+            (PdoExtension->CardType == SdCardTypeEmmc || PdoExtension->CardType == SdCardTypeMmc))
+        {
+            Status = MesonMmcVerifyReads(FdoExtension, PdoExtension->ExtCsd);
+        }
         if (NT_SUCCESS(Status))
         {
             return STATUS_SUCCESS;

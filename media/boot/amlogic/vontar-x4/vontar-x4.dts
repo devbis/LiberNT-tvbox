@@ -140,6 +140,30 @@
 			};
 		};
 
+		emmc_pins: emmc {
+			mux-0 {
+				groups = "emmc_nand_d0", "emmc_nand_d1", "emmc_nand_d2", "emmc_nand_d3", "emmc_nand_d4",
+					 "emmc_nand_d5", "emmc_nand_d6", "emmc_nand_d7", "emmc_cmd";
+				function = "emmc";
+				bias-pull-up;
+				drive-strength-microamp = <4000>;
+			};
+
+			mux-1 {
+				groups = "emmc_clk";
+				function = "emmc";
+				bias-disable;
+				drive-strength-microamp = <4000>;
+			};
+
+			mux-2 {
+				groups = "emmc_nand_dqs";
+				function = "emmc";
+				bias-pull-down;
+				drive-strength-microamp = <4000>;
+			};
+		};
+
 		remote_pins: remote {
 			mux {
 				groups = "remote_input_d5";
@@ -348,7 +372,7 @@
 			};
 		};
 
-		/* TODO: the devices below have no SC2 driver support yet */
+		/* TODO: the pins of the card slot are not described yet */
 		sd: mmc@fe08a000 {
 			compatible = "amlogic,meson-axg-mmc";
 			reg = <0x0 0xfe08a000 0x0 0x800>;
@@ -359,13 +383,23 @@
 			status = "disabled";
 		};
 
+		/* Holds the vendor boot loader and Android: read-only makes the driver refuse every command that writes */
 		emmc: mmc@fe08c000 {
 			compatible = "amlogic,meson-axg-mmc";
 			reg = <0x0 0xfe08c000 0x0 0x800>;
 			interrupts = <0 178 1>;
-			clocks = <&clkc 0x113>;
+			clocks = <&clkc 0x113>, <&clkc 0xd9>;
+			clock-names = "core", "clkin0";
+			pinctrl-0 = <&emmc_pins>;
+			pinctrl-names = "default";
 			bus-width = <8>;
+			cap-mmc-highspeed;
+			mmc-hs200-1_8v;
+			mmc-hs400-1_8v;
+			max-frequency = <150000000>;
+			tx_delay = <10>;
 			non-removable;
+			read-only;
 			status = "disabled";
 		};
 
