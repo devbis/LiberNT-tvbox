@@ -92,7 +92,7 @@ Checked on the box: the driver starts and finds the PHY. No cable was connected,
 
 Works since 2026-12-27: the radio starts, joins a WPA2 network and gets an address by DHCP. Speed and long runs are
 not tested. `drivers/bus/sd/meson.c` knows the SC2 pins, clocks and the 32 kHz clock of the radio
-(PWM_E on GPIOX_16), and host test `sdbus.meson_platform` checks every register it writes. It refuses the eMMC clock.
+(PWM_E on GPIOX_16), and host test `sdbus.meson_platform` checks every register it writes.
 
 The input clock register of SD and SDIO is `0xfe00016c`: the vendor clock driver and mainline Linux for the S4 use it.
 The vendor device tree names `0xfe000164`, which the vendor `sc2.h` calls the Ethernet clock, and so does our U-Boot
@@ -105,6 +105,46 @@ The radio is the BCM4339 of the X3 with another power calibration. `cyw43455` lo
 `brcmfmac4339-sdio.vontar-x4.txt` when the device tree says `vontar,x4`. The file is `blobs/nvram_4339.txt`, copied
 from `/vendor/etc/wifi/6335/nvram_ap6335.txt` of the box, without its fixed MAC address and with `ccode=XS`,
 `regrev=0` as Android's `config.txt` sets them. The firmware is the one of the X3.
+
+### eMMC
+
+`sdbus` knows the eMMC controller (`0xfe08c000`). The node is `disabled`, so LiberNT does not touch the eMMC. With the
+node enabled and `read-only`, the box reads the card (122142720 sectors, 8 bits) without errors. Writing was never tried.
+Host test `sdbus.meson_platform` checks the registers, the sampling, the read path and the read-only guard.
+
+Random reads of 1 MiB on the box, 30 seconds each, no errors and the same data in every mode:
+
+| Bus | Through a copy | Straight into the caller's memory |
+|---|---|---|
+| 50 MHz | 26.8 MB/s | not measured |
+| HS200, 143 MHz | 41.5 MB/s | not measured |
+| HS400, 125 MHz | 44.7 MB/s | 105.9 MB/s |
+
+One of the first starts with the eMMC enabled hung after 2.3 seconds. The cause is unknown; it has not happened again.
+
+- Android's eMMC has neither an MBR nor a GPT; its partitions are known only to the vendor kernel. The disk therefore
+  gets no drive letter in LiberNT. Do not let LiberNT initialise it.
+
+- Gate bit 26 of `0xfe000044`, input clock `0xfe000168`, pins GPIOB_0-8, 10 and 13, from the vendor `sc2.c` and
+  `pinctrl-meson-sc2.c`. The vendor tree has no reset line, so the driver starts the card with CMD0.
+- The vendor boot loader reads the eMMC at high speed and may leave its sampling delays. The driver clears them
+  (`0x04`, `0x08`, `0x0c`, `0x38`), as the vendor `meson_mmc_check_resampling` does.
+- The bus runs with 8 bits at 50 MHz. As in the vendor driver, sampling at this speed goes through `0x0c` (bit 13,
+  delay 0). The driver then reads known blocks and goes back to 25 MHz if that fails.
+- `mmc-hs200-1_8v` and `mmc-hs400-1_8v` in the node allow the fast modes. HS200 runs at 143 MHz and HS400 at
+  125 MHz with two transfers per clock: both divide the fixed 1 GHz clock, while the vendor uses a PLL at 1152 MHz.
+- On this eMMC the card writes straight into the memory of the caller, one descriptor per contiguous piece. The driver
+  copies through its own buffer when a block crosses a page, when a page lies above 4 GiB, and for writes. The X3 always
+  copies.
+- If the search for the delays fails, the driver goes from HS400 to HS200 and then to 50 MHz. It does not search again
+  when reads start to fail later.
+- `tx_delay` and the 150 MHz limit are from the vendor tree. The other HS400 settings follow the vendor driver.
+- The tree of the X3 names `mmc-hs200-1_8v` too. The driver ignores it there, because nobody has tried it.
+- **`read-only` in the node protects Android and the boot loader.** With it the driver sends only commands that read, and
+  CMD6 only for bus width and timing, which the next reset undoes. The disk reports itself write-protected.
+
+To try it, change `status` to `okay`, keep `read-only`, and build the DTB again. The node must stay `read-only` until
+the owner of the box agrees to writes.
 
 ### GPU
 
@@ -268,7 +308,7 @@ Facts read from the tree and the running Android system:
   Confirm over UART (921600 baud).
 - Whether `kernel_addr_r`/`fdt_addr_r` exist there. `boot.cmd` sets 0x08000000
   and 0x0a000000 only when they are empty; neither is verified.
-- SD card and eMMC need SC2 clock, reset and pinctrl support before their drivers can run.
+- The SD card slot needs its pins in the device tree before the driver can run. The eMMC was only read, see above.
 
 ## boot.scr format note
 

@@ -2336,7 +2336,14 @@ SdBusIdentifyCard(
                     DPRINT1("SdBusEnumerateCard: eMMC using legacy timing after HS200 failure\n");
             }
 
-            if (Hs200)
+            if (FdoExtension->HostType == SdBusHostMeson && IsHighCapacity &&
+                NT_SUCCESS(MesonMmcEnableFastTiming(FdoExtension, PdoExtension->ExtCsd, Rca)))
+            {
+                SdBusSetHostHighSpeed(FdoExtension, TRUE);
+                DPRINT1("SdBusEnumerateCard: eMMC timing %u at %ld kHz\n",
+                        PdoExtension->ExtCsd[EMMC_EXT_CSD_HS_TIMING], FdoExtension->CurrentClockKhz);
+            }
+            else if (Hs200)
             {
                 DPRINT1("SdBusEnumerateCard: eMMC HS200 enabled\n");
             }
@@ -2433,6 +2440,10 @@ SdBusIdentifyCard(
         default:
             PdoExtension->WriteProtected = FALSE;
             break;
+    }
+    if (FdoExtension->ReadOnly)
+    {
+        PdoExtension->WriteProtected = TRUE;
     }
 
     PdoExtension->BytesPerSector = SD_DEFAULT_BLOCK_SIZE;
@@ -2828,6 +2839,11 @@ SdBusSetTransferClock(
     if (PdoExtension->CardType == SdCardTypeEmmc ||
         PdoExtension->CardType == SdCardTypeMmc)
     {
+        if (FdoExtension->HostType == SdBusHostMeson &&
+            NT_SUCCESS(MesonMmcVerifyFastTiming(FdoExtension, PdoExtension->ExtCsd, PdoExtension->RelativeAddress)))
+        {
+            return STATUS_SUCCESS;
+        }
         if (PdoExtension->ExtCsd[EMMC_EXT_CSD_HS_TIMING] == EMMC_TIMING_HS400 &&
             NT_SUCCESS(SdBusSetEmmcHs400Clock(FdoExtension, PdoExtension)))
         {
@@ -2889,6 +2905,11 @@ SdBusSetTransferClock(
     if (NT_SUCCESS(Status))
     {
         Status = SdBusVerifyCardResponds(FdoExtension, PdoExtension);
+        if (NT_SUCCESS(Status) && HighSpeed && FdoExtension->HostType == SdBusHostMeson &&
+            (PdoExtension->CardType == SdCardTypeEmmc || PdoExtension->CardType == SdCardTypeMmc))
+        {
+            Status = MesonMmcVerifyReads(FdoExtension, PdoExtension->ExtCsd);
+        }
         if (NT_SUCCESS(Status))
         {
             return STATUS_SUCCESS;
