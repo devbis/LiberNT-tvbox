@@ -366,19 +366,13 @@ CMesonSm1HdmiAdapter::CloseHardware()
 VOID
 CMesonSm1HdmiAdapter::ReadGain(PUCHAR Gain)
 {
-    static const UCHAR GainBySixDb[17] =
-        {0, 0, 0, 0, 0, 0, 0, 1, 1, 2, 4, 8, 16, 32, 64, 128, 255};
-
     for (ULONG Channel = 0; Channel < MESON_SM1_HDMI_CHANNELS; ++Channel)
     {
         LONG Level = InterlockedCompareExchange(&m_VolumeLevel[Channel], 0, 0);
-        LONG Index = (Level - MESON_SM1_HDMI_VOLUME_MINIMUM +
-                      MESON_SM1_HDMI_VOLUME_STEP / 2) / MESON_SM1_HDMI_VOLUME_STEP;
-        if (Index < 0)
-            Index = 0;
-        if (Index > 16)
-            Index = 16;
-        Gain[Channel] = (InterlockedCompareExchange(&m_Mute, 0, 0) != 0) ? 0 : GainBySixDb[Index];
+        ULONG Steps = (ULONG)(MESON_SM1_HDMI_VOLUME_MAXIMUM - Level + MESON_SM1_HDMI_VOLUME_STEP / 2) /
+                      MESON_SM1_HDMI_VOLUME_STEP;
+
+        Gain[Channel] = (InterlockedCompareExchange(&m_Mute, 0, 0) != 0) ? 0 : MesonAudioGain(Steps);
     }
 }
 
@@ -446,7 +440,6 @@ CMesonSm1HdmiAdapter::AllocateBuffer(
     ULONG *OffsetFromFirstPage,
     MEMORY_CACHING_TYPE *CacheType)
 {
-    PHYSICAL_ADDRESS LowAddress, HighAddress;
     PMDL Mdl;
     PVOID Buffer;
     PHYSICAL_ADDRESS Physical;
@@ -467,9 +460,8 @@ CMesonSm1HdmiAdapter::AllocateBuffer(
         return STATUS_INVALID_PARAMETER;
     }
 
-    LowAddress.QuadPart = 0;
-    HighAddress.QuadPart = 0xffffffffULL;
-    Mdl = PortStream->AllocateContiguousPagesForMdl(LowAddress, HighAddress, RequestedSize);
+    /* The port allocates cached pages, and an uncached view of those stays cached */
+    Mdl = MesonAudioAllocatePages(RequestedSize);
     if (!Mdl)
         return STATUS_INSUFFICIENT_RESOURCES;
     Buffer = PortStream->MapAllocatedPages(Mdl, MmNonCached);
@@ -480,7 +472,7 @@ CMesonSm1HdmiAdapter::AllocateBuffer(
     }
 
     Physical = PortStream->GetPhysicalPageAddress(Mdl, 0);
-    if (Physical.QuadPart + RequestedSize - 1 > HighAddress.QuadPart)
+    if (Physical.QuadPart + RequestedSize - 1 > MAXULONG)
     {
         PortStream->UnmapAllocatedPages(Buffer, Mdl);
         PortStream->FreePagesFromMdl(Mdl);

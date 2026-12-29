@@ -26,8 +26,8 @@ interrupts. After changing the source, compile it and commit both files:
     dtc -I dts -O dtb -o vontar-x4.dtb vontar-x4.dts
 
 The tree enables the USB host, the SDIO slot of the Wi-Fi radio, Bluetooth, Ethernet, the display, the GPU, the
-temperature sensors, the infrared receiver and the RNG. HDMI sound, SD card and eMMC are described but `disabled`, so
-LiberNT has no sound on this box and does not touch the eMMC. The clock numbers are those of the vendor tree.
+temperature sensors, the infrared receiver, HDMI sound and the RNG. SD card and eMMC are described but `disabled`, so
+LiberNT does not touch the eMMC. The clock numbers are those of the vendor tree.
 
 `sdk/lib/drivers/mesonsc2` switches on clocks, resets and power domains named by a node:
 
@@ -167,9 +167,6 @@ is checked in the host test only.
 
 ### HDMI sound
 
-**Switched off**: the audio node is `disabled` until clean sound was heard on the box. To try it, change `status` to
-`okay` and build the DTB again.
-
 `mesonsm1hdmi`, the sound driver of the X3, drives the X4 too; `MesonAudioSc2` in `audiopath.c` holds the differences. Host
 test `audio.meson_path`. The registers come from the vendor `auge` driver.
 
@@ -178,9 +175,24 @@ test `audio.meson_path`. The registers come from the vendor `auge` driver.
 - The cable is detected in the top registers of the HDMI transmitter (`0xfe308038`), as in the display driver. The status
   register of the X3 (`0x3004`) does not report it here, and Windows programs then see no sound device.
 
-Checked on the box: the sound device appears and a five second tone plays at 48.0 kHz by the position of the hardware.
-The TV stays silent, because the boot loader leaves the sound of the HDMI transmitter off and this driver does not switch
-it on.
+- The boot loader leaves the sound of the HDMI transmitter off. The driver switches on the clocks in `0xfe308004` bits 2
+  and 3 and the packets in `0x10e3` bits 0 and 3, and selects I2S in `0x3100` bit 5, as the vendor `audio_mute_op` does.
+  Without this a program plays at the right rate and the TV stays silent.
+- The I2S clock phases (`AUDIO_MST_B_SCLK_CTRL1` = `0x23`, bit 28 of the TDMOUT_B clock) and the FIFO (1 KiB, refill at
+  half, urgent bit) are those of `aml_tdm_set_format` and `aml_frddr_set_fifos`. They differ from the X3. With the
+  phases of the X3 the tone and the system sounds came out as noise.
+- The audio infoframe must not name a rate (`0x1026` = 0). The value of the X3, `0x0d`, means 96 kHz in this register.
+- The driver clears the validity bits (`0x1065`), as `set_aud_chnls` does: the vendor setup of the transmitter writes
+  `0x11`, which marks both channels as invalid. Channel status `0x106e` is `0x02`. Android on the box has the same values.
+- Before every start the FIFO and TDMOUT_B are reset (`0x28` bits 9 and 13), and the output is connected after the DMA
+  runs, as in `aml_tdm_prepare` and `aml_frddr_enable`.
+- **The driver allocates the sample buffer uncached itself.** The pages of the port driver are cached, and the memory
+  manager keeps that for every later view, so the DMA played old samples where the new ones were still in the CPU cache.
+  A tone that repeats exactly with the buffer was clean, another one rattled.
+- 100% of the volume is -30 dB, as in `rk3328hdmi`.
+
+Checked on the box: tones and the system sounds are clean on a TV, and a tone plays at 48.0 kHz by the position of the
+hardware.
 
 ### Infrared receiver and RNG
 
