@@ -870,6 +870,7 @@ CywScanStart(
     NdisAcquireSpinLock(&Adapter->Lock);
     Adapter->BssResetPending = TRUE;
     Adapter->ScanInProgress = TRUE;
+    Adapter->ScanRxFrames = InterlockedCompareExchange64(&Adapter->RxOkCount, 0, 0);
     NdisReleaseSpinLock(&Adapter->Lock);
 
     if (Adapter->ScanVersion >= BRCMF_SCAN_PARAMS_VERSION_V2)
@@ -980,6 +981,7 @@ CywScanForSsid(
             if (Adapter->InternalScan)
             {
                 Adapter->InternalScan = FALSE;
+                CywNoteScanEndLocked(Adapter, FALSE, TRUE);
                 Adapter->ScanInProgress = FALSE;
                 Adapter->BssResetPending = FALSE;
             }

@@ -1630,6 +1630,27 @@ CywChipBringUp(
     return CywChipConfigureFirmware(Adapter);
 }
 
+VOID
+CywNoteScanEndLocked(
+    _In_ PCYW_ADAPTER Adapter,
+    _In_ BOOLEAN Succeeded,
+    _In_ BOOLEAN TimedOut)
+{
+    if (Succeeded)
+    {
+        InterlockedExchange(&Adapter->StuckScans, 0);
+        InterlockedExchange(&Adapter->StuckReloads, 0);
+    }
+    else if (InterlockedCompareExchange64(&Adapter->RxOkCount, 0, 0) != Adapter->ScanRxFrames)
+    {
+        InterlockedExchange(&Adapter->StuckScans, 0);
+    }
+    else if (TimedOut || InterlockedCompareExchange(&Adapter->StuckScans, 0, 0) != 0)
+    {
+        InterlockedIncrement(&Adapter->StuckScans);
+    }
+}
+
 BOOLEAN
 CywSdioChipSilent(
     _In_ PCYW_ADAPTER Adapter)
@@ -1639,7 +1660,9 @@ CywSdioChipSilent(
         return FALSE;
     }
     return Adapter->FirmwareHalted ||
-           InterlockedCompareExchange(&Adapter->SilentCommands, 0, 0) >= CYW_SILENT_COMMANDS;
+           InterlockedCompareExchange(&Adapter->SilentCommands, 0, 0) >= CYW_SILENT_COMMANDS ||
+           (InterlockedCompareExchange(&Adapter->StuckScans, 0, 0) >= CYW_STUCK_SCANS &&
+            InterlockedCompareExchange(&Adapter->StuckReloads, 0, 0) < CYW_RELOAD_TRIES);
 }
 
 NTSTATUS
@@ -1652,7 +1675,15 @@ CywSdioRecover(
     BOOLEAN WasUp;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
-    DPRINT1("CYW: the chip stopped answering, reloading the firmware (try %ld)\n", Try);
+    if (InterlockedExchange(&Adapter->StuckScans, 0) >= CYW_STUCK_SCANS)
+    {
+        InterlockedIncrement(&Adapter->StuckReloads);
+        DPRINT1("CYW: the radio is stuck, reloading the firmware (try %ld)\n", Try);
+    }
+    else
+    {
+        DPRINT1("CYW: the chip stopped answering, reloading the firmware (try %ld)\n", Try);
+    }
 
     /* Keeps every other command out until the new firmware runs; the reload's own commands take it again */
     KeWaitForSingleObject(&Adapter->CmdLock, Executive, KernelMode, FALSE, NULL);

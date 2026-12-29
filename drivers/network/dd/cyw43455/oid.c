@@ -606,6 +606,10 @@ CywIndicateScanCompleteInternal(
     BssCount = Adapter->BssCount;
     WasInProgress = Adapter->ScanInProgress;
     Adapter->ScanInProgress = FALSE;
+    if (WasInProgress)
+    {
+        CywNoteScanEndLocked(Adapter, ScanStatus == NDIS_STATUS_SUCCESS, CheckSequence);
+    }
     Internal = Adapter->InternalScan;
     Adapter->InternalScan = FALSE;
     Request = Adapter->PendingScanOid;
