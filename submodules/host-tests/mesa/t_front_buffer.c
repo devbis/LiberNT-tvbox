@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A window that only draws to its front buffer hands DWM shared buffers
+ * PURPOSE:     Windows that draw to their front buffer hand DWM shared buffers
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -21,6 +21,7 @@ typedef struct { int left, top, right, bottom; } RECT;
 #define WAIT_OBJECT_0 0
 #define WAIT_TIMEOUT 258
 #define PFD_DOUBLEBUFFER 0x1
+#define PFD_SUPPORT_GDI 0x10
 #define PFD_SWAP_COPY 0x400
 #define PIPE_TEXTURE_2D 2
 #define PIPE_BIND_DEPTH_STENCIL 0x1
@@ -61,7 +62,8 @@ struct stw_winsys_framebuffer
     void (*flush_frontbuffer)(struct stw_winsys_framebuffer *, struct pipe_context *);
     struct pipe_resource *(*get_resource)(struct stw_winsys_framebuffer *, unsigned);
 };
-struct stw_framebuffer { HWND hWnd; int mutex; bool swap_hint_valid; struct stw_winsys_framebuffer *winsys_framebuffer; };
+enum stw_framebuffer_owner { STW_FRAMEBUFFER_WGL_WINDOW, STW_FRAMEBUFFER_PBUFFER, STW_FRAMEBUFFER_EGL_WINDOW };
+struct stw_framebuffer { HWND hWnd; enum stw_framebuffer_owner owner; int mutex; bool swap_hint_valid; struct stw_winsys_framebuffer *winsys_framebuffer; };
 struct stw_winsys
 {
     bool (*can_compose)(void);
@@ -236,6 +238,31 @@ static void Run(unsigned Flags, int SwapsFirst)
     stw_st_shared_reset(&Window);
 }
 
+static void RunSingleBuffered(unsigned Flags, enum stw_framebuffer_owner Owner, bool Shared)
+{
+    struct stw_framebuffer Framebuffer = { .hWnd = &Framebuffer, .owner = Owner };
+    struct stw_st_framebuffer Window = { .fb = &Framebuffer, .pfd_flags = Flags };
+
+    Window.stvis.samples = 1;
+    Window.stvis.color_format = PIPE_FORMAT_B8G8R8A8_UNORM;
+    Window.stvis.buffer_mask = ST_ATTACHMENT_FRONT_LEFT_MASK;
+    Presenting = &Window;
+    Screen = SharedFrames = PrivateFrames = TornFrames = 0;
+    Shown = NULL;
+    for (int Frame = 1; Frame <= 20; Frame++)
+    {
+        Draw(&Window, ST_ATTACHMENT_FRONT_LEFT, Frame);
+        CHECK(stw_st_framebuffer_flush_front(&Context, &Window.base, ST_ATTACHMENT_FRONT_LEFT));
+        CHECK(!Shared || Screen == Frame);
+    }
+    CHECK(SharedFrames == (Shared ? 20 : 0));
+    CHECK(PrivateFrames == (Shared ? 0 : 20));
+    CHECK(TornFrames == 0);
+    CHECK(Window.textures[ST_ATTACHMENT_BACK_LEFT] == NULL);
+    pipe_resource_reference(&Window.textures[ST_ATTACHMENT_FRONT_LEFT], NULL);
+    stw_st_shared_reset(&Window);
+}
+
 int main(void)
 {
     static struct pipe_screen ScreenObject = { Create };
@@ -248,6 +275,9 @@ int main(void)
     Run(PFD_DOUBLEBUFFER, 7);
     Run(PFD_DOUBLEBUFFER | PFD_SWAP_COPY, 0);
     Run(PFD_DOUBLEBUFFER | PFD_SWAP_COPY, 3);
+    RunSingleBuffered(0, STW_FRAMEBUFFER_WGL_WINDOW, true);
+    RunSingleBuffered(PFD_SUPPORT_GDI, STW_FRAMEBUFFER_WGL_WINDOW, false);
+    RunSingleBuffered(0, STW_FRAMEBUFFER_PBUFFER, false);
     printf("%d failures\n", Failures);
     return Failures != 0;
 }
