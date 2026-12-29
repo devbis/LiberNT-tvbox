@@ -19,3 +19,11 @@ add_executable(mesa_front_buffer t_front_buffer.c ${CMAKE_CURRENT_BINARY_DIR}/st
 target_include_directories(mesa_front_buffer PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_compile_options(mesa_front_buffer PRIVATE -Wall -Werror)
 add_test(NAME mesa.front_buffer COMMAND mesa_front_buffer)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/stw_present.h
+    SOURCE ${MESA_WGL}/stw_framebuffer.c
+    FUNCTIONS stw_framebuffer_present_locked)
+add_executable(mesa_gdi_present t_gdi_present.c ${CMAKE_CURRENT_BINARY_DIR}/stw_present.h)
+target_include_directories(mesa_gdi_present PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_options(mesa_gdi_present PRIVATE -Wall -Werror)
+add_test(NAME mesa.gdi_present COMMAND mesa_gdi_present)
