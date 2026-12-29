@@ -185,6 +185,7 @@ option(HOST_TEST_MESONSM1VPU "Build native Amlogic display driver tests" ON)
 option(HOST_TEST_MESONSC2 "Build native Amlogic SC2 support tests" ON)
 option(HOST_TEST_MESONG12DWMAC "Build native Amlogic Ethernet driver tests" ON)
 option(HOST_TEST_MESONSM1CPUFREQ "Build native Amlogic CPU frequency driver tests" ON)
+option(HOST_TEST_MESA "Build native OpenGL window system tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_EVENTLOG)
     add_subdirectory(eventlog)
@@ -787,4 +788,8 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_MESONSM1CPUFREQ)
     add_subdirectory(mesonsm1cpufreq)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_MESA AND EXISTS ${REACTOS_HOST_SOURCE_ROOT}/submodules/mesa/src)
+    add_subdirectory(mesa)
 endif()
