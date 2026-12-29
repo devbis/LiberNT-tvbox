@@ -1,13 +1,15 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     An SDIO chip that stops answering gets its firmware loaded again
+ * PURPOSE:     An SDIO chip that stops answering or whose radio is stuck gets its firmware loaded again
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "cyw43455.h"
 #undef DPRINT1
 #define DPRINT1(...) ((void)(0, __VA_ARGS__))
+#undef DPRINT
+#define DPRINT(...) ((void)(0, __VA_ARGS__))
 #include <hostrt.h>
 
 static CYW_ADAPTER Adapter;
@@ -47,7 +49,10 @@ NTSTATUS CywChipBringUp(PCYW_ADAPTER Context)
     return BringUpStatus;
 }
 
+VOID CywIndicateDot11Status(PCYW_ADAPTER Context, NDIS_STATUS Status, PVOID Buffer, ULONG Length) { HOST_CHECK(Status == NDIS_STATUS_DOT11_SCAN_CONFIRM); }
+
 #include "sdio_reload.h"
+#include "scan_end.h"
 
 static VOID Reset(BOOLEAN LinkUp)
 {
@@ -62,10 +67,61 @@ static VOID Reset(BOOLEAN LinkUp)
     Adapter.Halting = 0;
     Adapter.ReloadTries = 0;
     Adapter.SilentCommands = CYW_SILENT_COMMANDS;
+    Adapter.StuckScans = Adapter.StuckReloads = 0;
     IoEnable = SDIO_FUNC_ENABLE_1 | SDIO_FUNC_ENABLE_2;
     IntEnable = 7;
     BringUps = Starts = Stops = Disconnects = LinkDowns = Aborts = 0;
     BringUpStatus = BusStatus = STATUS_SUCCESS;
+}
+
+static VOID Scan(NDIS_STATUS Status, BOOLEAN TimedOut, ULONG DataFrames)
+{
+    Adapter.ScanInProgress = TRUE;
+    Adapter.ScanRxFrames = Adapter.RxOkCount;
+    Adapter.RxOkCount += DataFrames;
+    HOST_CHECK(CywIndicateScanCompleteInternal(&Adapter, Status, TimedOut, Adapter.ScanSeq));
+}
+
+static VOID TestStuckRadio(VOID)
+{
+    ULONG Tries;
+
+    Reset(TRUE);
+    Adapter.SilentCommands = 0;
+    Scan(NDIS_STATUS_SUCCESS, FALSE, 0);
+    Scan(NDIS_STATUS_FAILURE, TRUE, 0);
+    HOST_CHECK_MSG(!CywSdioChipSilent(&Adapter), "one lost scan reloads the firmware");
+    Scan(NDIS_STATUS_FAILURE, FALSE, 0);
+    HOST_CHECK_MSG(CywSdioChipSilent(&Adapter), "a stuck radio is not noticed");
+    HOST_CHECK(CywSdioRecover(&Adapter) == STATUS_SUCCESS && BringUps == 1);
+    HOST_CHECK(!CywSdioChipSilent(&Adapter));
+
+    Scan(NDIS_STATUS_FAILURE, TRUE, 0);
+    Scan(NDIS_STATUS_FAILURE, TRUE, 3);
+    Scan(NDIS_STATUS_FAILURE, TRUE, 0);
+    HOST_CHECK_MSG(!CywSdioChipSilent(&Adapter), "a radio that receives data is taken for a stuck one");
+    Scan(NDIS_STATUS_SUCCESS, FALSE, 0);
+    Scan(NDIS_STATUS_FAILURE, FALSE, 0);
+    Scan(NDIS_STATUS_FAILURE, FALSE, 0);
+    Scan(NDIS_STATUS_FAILURE, FALSE, 0);
+    HOST_CHECK_MSG(!CywSdioChipSilent(&Adapter), "scans the firmware gave up are taken for a stuck radio");
+
+    Reset(TRUE);
+    Adapter.SilentCommands = 0;
+    for (Tries = 0; Tries < 100; Tries++)
+    {
+        Scan(NDIS_STATUS_FAILURE, TRUE, 0);
+        Scan(NDIS_STATUS_FAILURE, TRUE, 0);
+        if (!CywSdioChipSilent(&Adapter))
+            break;
+        HOST_CHECK(CywSdioRecover(&Adapter) == STATUS_SUCCESS);
+        InterlockedExchange(&Adapter.ReloadTries, 0);
+    }
+    HOST_CHECK_MSG(Tries == CYW_RELOAD_TRIES, "a radio that stays stuck was reloaded %u times", Tries);
+    Scan(NDIS_STATUS_SUCCESS, FALSE, 0);
+    Scan(NDIS_STATUS_FAILURE, TRUE, 0);
+    Scan(NDIS_STATUS_FAILURE, TRUE, 0);
+    HOST_CHECK_MSG(CywSdioChipSilent(&Adapter), "a radio that worked again is not reloaded any more");
 }
 
 int main(void)
@@ -75,6 +131,7 @@ int main(void)
     NdisAllocateSpinLock(&Adapter.Lock);
     KeInitializeMutex(&Adapter.F2Lock, 0);
     KeInitializeMutex(&Adapter.CmdLock, 0);
+    KeInitializeEvent(&Adapter.ScanDoneEvent, NotificationEvent, FALSE);
 
     Reset(TRUE);
     HOST_CHECK(CywSdioChipSilent(&Adapter));
@@ -107,5 +164,7 @@ int main(void)
     Reset(TRUE);
     Adapter.Halting = 1;
     HOST_CHECK(!NT_SUCCESS(CywSdioRecover(&Adapter)) && Starts == 0);
+    Reset(FALSE);
+    TestStuckRadio();
     return HOST_CHECK_DONE();
 }

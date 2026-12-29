@@ -148,6 +148,7 @@
 #define CYW_SDIO_READ_TRIES             3
 #define CYW_SILENT_COMMANDS             3
 #define CYW_RELOAD_TRIES                5
+#define CYW_STUCK_SCANS                 2
 #define SDPCM_HDRLEN_BASE               12
 #define CYW_RX_TIMER_RES                10000
 
@@ -892,6 +893,8 @@ typedef struct _CYW_ADAPTER
     BOOLEAN FirmwareHalted;
     volatile LONG SilentCommands;
     volatile LONG ReloadTries;
+    volatile LONG StuckScans;
+    volatile LONG StuckReloads;
     ULONG RxBadHdrCount;
     ULONG RxBadSeqCount;
     ULONG RxSeqLostFrames;
@@ -948,6 +951,7 @@ typedef struct _CYW_ADAPTER
     NDIS_SPIN_LOCK Lock;
     PNDIS_OID_REQUEST PendingScanOid;
     ULONG ScanSeq;
+    LONG64 ScanRxFrames;
     ULONG ConnectSeq;
     BOOLEAN ScanInProgress;
     BOOLEAN BssResetPending;
@@ -1040,6 +1044,7 @@ NTSTATUS CywChipDownloadFirmware(_In_ PCYW_ADAPTER Adapter);
 NTSTATUS CywChipBringUp(_In_ PCYW_ADAPTER Adapter);
 NTSTATUS CywSdioRecover(_In_ PCYW_ADAPTER Adapter);
 BOOLEAN CywSdioChipSilent(_In_ PCYW_ADAPTER Adapter);
+VOID CywNoteScanEndLocked(_In_ PCYW_ADAPTER Adapter, _In_ BOOLEAN Succeeded, _In_ BOOLEAN TimedOut);
 VOID CywClearLinkStateLocked(_Inout_ PCYW_ADAPTER Adapter);
 NTSTATUS CywChipConfigureFirmware(_In_ PCYW_ADAPTER Adapter);
 NTSTATUS CywReadFile(_In_ PCWSTR Path, _Outptr_ PUCHAR *Buffer, _Out_ PULONG Size);
