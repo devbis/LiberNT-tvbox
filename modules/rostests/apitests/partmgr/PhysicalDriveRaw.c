@@ -123,24 +123,30 @@ CheckDisk(
 
 START_TEST(PhysicalDriveRaw)
 {
+    static const DWORD Flags[] = { 0, FILE_FLAG_NO_BUFFERING };
     WCHAR Path[MAX_PATH];
-    ULONG Number, Tested = 0, Denied = 0;
+    ULONG Number, Mode, Tested = 0, Denied = 0;
     HANDLE Disk;
 
     for (Number = 0; Number < MAX_DISKS; Number++)
     {
         StringCchPrintfW(Path, ARRAYSIZE(Path), L"\\\\.\\PhysicalDrive%lu", Number);
-        Disk = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
-        if (Disk == INVALID_HANDLE_VALUE)
+        for (Mode = 0; Mode < ARRAYSIZE(Flags); Mode++)
         {
-            if (GetLastError() == ERROR_ACCESS_DENIED)
-                Denied++;
-            continue;
-        }
+            Disk = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, Flags[Mode], NULL);
+            if (Disk == INVALID_HANDLE_VALUE)
+            {
+                if (GetLastError() == ERROR_ACCESS_DENIED)
+                    Denied++;
+                continue;
+            }
 
-        CheckDisk(Disk, Number);
-        CloseHandle(Disk);
-        Tested++;
+            winetest_push_context("Flags 0x%lx", Flags[Mode]);
+            CheckDisk(Disk, Number);
+            winetest_pop_context();
+            CloseHandle(Disk);
+            Tested++;
+        }
     }
 
     if (Tested == 0)
