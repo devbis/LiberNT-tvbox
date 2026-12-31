@@ -27,3 +27,9 @@ add_executable(mesa_gdi_present t_gdi_present.c ${CMAKE_CURRENT_BINARY_DIR}/stw_
 target_include_directories(mesa_gdi_present PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_compile_options(mesa_gdi_present PRIVATE -Wall -Werror)
 add_test(NAME mesa.gdi_present COMMAND mesa_gdi_present)
+
+add_executable(mesa_icd_registration t_icd_registration.c)
+target_compile_options(mesa_icd_registration PRIVATE -Wall -Wextra -Werror)
+add_test(NAME mesa.icd_registration COMMAND mesa_icd_registration
+    ${LIBERNT_HOST_SOURCE_ROOT}/drivers/directx/mesonsm1vpu/mesonsm1vpu.inf
+    ${LIBERNT_HOST_SOURCE_ROOT}/drivers/directx/rk3328display/rk3328display.inf)

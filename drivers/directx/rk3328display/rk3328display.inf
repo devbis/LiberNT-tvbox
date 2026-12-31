@@ -30,6 +30,12 @@ rk3328display.sys
 HKR,,InstalledDisplayDrivers,%REG_MULTI_SZ%,framebuf
 HKR,,VgaCompatible,%REG_DWORD%,0
 HKR,,Device Description,%REG_SZ%,%RK3328Display.DeviceDesc%
+HKR,,OpenGLDriverName,%REG_SZ%,mesa_gallium.dll
+HKR,,OpenGLVersion,%REG_DWORD%,2
+HKR,,OpenGLFlags,%REG_DWORD%,1
+HKR,,OpenGLDriverNameWow,%REG_SZ%,mesa_gallium.dll
+HKR,,OpenGLVersionWow,%REG_DWORD%,2
+HKR,,OpenGLFlagsWow,%REG_DWORD%,1
 
 [RK3328Display_Install.Services]
 AddService=rk3328display,0x00000002,RK3328Display.Service

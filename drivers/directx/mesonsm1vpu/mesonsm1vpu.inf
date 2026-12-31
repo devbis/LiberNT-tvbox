@@ -34,6 +34,12 @@ HKR,,DefaultSettings.BitsPerPel,%REG_DWORD%,32
 HKR,,DefaultSettings.XResolution,%REG_DWORD%,1920
 HKR,,DefaultSettings.YResolution,%REG_DWORD%,1080
 HKR,,Device Description,%REG_SZ%,"Amlogic VPU Display"
+HKR,,OpenGLDriverName,%REG_SZ%,mesa_gallium.dll
+HKR,,OpenGLVersion,%REG_DWORD%,2
+HKR,,OpenGLFlags,%REG_DWORD%,1
+HKR,,OpenGLDriverNameWow,%REG_SZ%,mesa_gallium.dll
+HKR,,OpenGLVersionWow,%REG_DWORD%,2
+HKR,,OpenGLFlagsWow,%REG_DWORD%,1
 
 [MesonSm1Vpu_Install.Services]
 AddService=mesonsm1vpu,0x00000002,MesonSm1Vpu.Service
