@@ -21,7 +21,7 @@ VOID CywStopBusThread(PCYW_ADAPTER Context) { Stops++; Context->BusThreadRunning
 NTSTATUS CywStartBusThread(PCYW_ADAPTER Context) { Starts++; Context->BusThreadRunning = 1; return STATUS_SUCCESS; }
 VOID CywAbortPendingOids(PCYW_ADAPTER Context, NDIS_STATUS Status) { Aborts++; HOST_CHECK(Status == NDIS_STATUS_RESET_IN_PROGRESS); }
 VOID CywClearLinkStateLocked(PCYW_ADAPTER Context) { Context->LinkUp = Context->Associated = FALSE; }
-VOID CywIndicateDisassociation(PCYW_ADAPTER Context) { Disconnects++; }
+VOID CywIndicateDisassociation(PCYW_ADAPTER Context, ULONG Reason) { Disconnects++; HOST_CHECK(Reason == DOT11_ASSOC_STATUS_UNREACHABLE); }
 VOID CywIndicateLinkState(PCYW_ADAPTER Context, BOOLEAN Connected, ULONG64 SpeedBps) { LinkDowns += !Connected; }
 
 NTSTATUS CywSdioReadByte(PCYW_ADAPTER Context, UCHAR Function, ULONG Address, PUCHAR Value)

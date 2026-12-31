@@ -41,4 +41,4 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/adapter_choice.h
               QueryPrimaryOutputAdapter LimitQueuedFrames ComposeOnRenderAdapterEnabled CreateScanoutDevice CreateDevice)
 host_c_test(NAME composition.adapter_choice SOURCE t_adapter_choice.cpp COMPONENT dwmcore
             SOURCES ${CMAKE_CURRENT_BINARY_DIR}/adapter_choice.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR}
-            DEFINES _WINSOCKAPI_ _WINSOCK2API_ _Thread_local=__thread)
+            DEFINES DWM_OUTPUT_LATENCY=1 _WINSOCKAPI_ _WINSOCK2API_ _Thread_local=__thread)
