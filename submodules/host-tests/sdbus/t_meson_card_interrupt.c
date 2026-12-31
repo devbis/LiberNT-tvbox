@@ -16,6 +16,7 @@ static VOID HostWrite(PULONG Register, ULONG Value);
 #include "drivers/bus/sd/interface.c"
 #undef NDEBUG
 #include "drivers/bus/sd/hotplug.c"
+#include "drivers/bus/sd/power.c"
 #include <hostrt.h>
 
 static ULONG Registers[0x100];
@@ -76,6 +77,7 @@ int main(void)
     Fdo.HardwareExtension = (PVOID)&Meson;
     Fdo.RegisterBase = (PVOID)Registers;
     Fdo.Common.DeviceState = SdBusDeviceStateStarted;
+    Fdo.Common.DevicePowerState = PowerDeviceD0;
     Fdo.InterruptObject = (PKINTERRUPT)&InterruptObject;
     Meson.WifiPowerSequencePresent = TRUE;
     KeInitializeSpinLock(&Fdo.Lock);
@@ -125,6 +127,19 @@ int main(void)
     HOST_CHECK(MesonMmcReset(&Fdo) == STATUS_SUCCESS);
     HOST_CHECK_MSG(Deliver(&Fdo) && Callbacks == 3, "resetting the command status dropped the card interrupt");
     HOST_CHECK(SdBusAcknowledgeInterruptImpl(&Interface) == STATUS_SUCCESS);
+
+    /* Before the controller loses power its interrupt has to be off, and it stays off until the power is back */
+    HOST_CHECK(IsEnabled());
+    HOST_CHECK(SdBusCloseRegistersSynchronized(&Fdo) && Fdo.Common.DevicePowerState == PowerDeviceD3);
+    HOST_CHECK_MSG(!IsEnabled(), "the card can interrupt a controller without power");
+    SdBusRefreshCardInterrupt(&Fdo);
+    HOST_CHECK_MSG(!IsEnabled(), "a refresh reached the registers of a controller without power");
+    Fdo.RegistersMapped = TRUE;
+    HOST_CHECK_MSG(SdBusRestoreControllerState(&Fdo) == STATUS_DEVICE_CONFIGURATION_ERROR,
+                   "the power-up did not go through the Meson setup, which refuses a host without a clock");
+    Fdo.Common.DevicePowerState = PowerDeviceD0;
+    SdBusRefreshCardInterrupt(&Fdo);
+    HOST_CHECK_MSG(IsEnabled(), "the card interrupt did not come back with the power");
 
     Parameters.DeviceGeneratesInterrupts = FALSE;
     HOST_CHECK(SdBusInitializeInterfaceImpl(&Interface, &Parameters) == STATUS_SUCCESS);

@@ -9,6 +9,7 @@
 #include "hardware.h"
 #include "sdhost.h"
 #include "dwmmc.h"
+#include "meson.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -155,6 +156,10 @@ SdBusCloseRegistersSynchronized(
     {
         SdBusWriteReg32(FdoExtension, SDHCI_INT_SIGNAL_ENABLE, 0);
     }
+    else if (FdoExtension->HostType == SdBusHostMeson)
+    {
+        MesonMmcSetCardInterrupt(FdoExtension, FALSE);
+    }
     FdoExtension->Common.DevicePowerState = PowerDeviceD3;
     return TRUE;
 }
@@ -272,6 +277,10 @@ SdBusRestoreControllerState(
     if (FdoExtension->HostType == SdBusHostDwmmc)
     {
         return DwMmcInitializeController(FdoExtension);
+    }
+    if (FdoExtension->HostType == SdBusHostMeson)
+    {
+        return MesonMmcInitializeController(FdoExtension);
     }
     ASSERT(FdoExtension->HostType == SdBusHostSdhci);
 

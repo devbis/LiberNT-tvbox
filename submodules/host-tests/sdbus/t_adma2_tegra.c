@@ -128,6 +128,8 @@ static BOOLEAN IsEqualGUID(const GUID *A, const GUID *B) { return memcmp(A, B, s
 static void SdBusGl9755ApplyPlatformConfig(PFDO_EXTENSION Fdo) { (void)Fdo; }
 static NTSTATUS SdBusK1xAttach(PFDO_EXTENSION Fdo) { (void)Fdo; return STATUS_SUCCESS; }
 static NTSTATUS SdBusJh7110Attach(PFDO_EXTENSION Fdo) { (void)Fdo; return STATUS_SUCCESS; }
+static NTSTATUS SdBusMesonAttach(PFDO_EXTENSION Fdo) { (void)Fdo; return STATUS_SUCCESS; }
+static NTSTATUS SdBusRk3328Attach(PFDO_EXTENSION Fdo) { (void)Fdo; return STATUS_SUCCESS; }
 static NTSTATUS SdBusHardwareAttachOps(PFDO_EXTENSION Fdo, SDBUS_HARDWARE_OPS *Ops) { (void)Fdo; (void)Ops; return STATUS_SUCCESS; }
 static NTSTATUS SdBusBrcmDsmProbe(PFDO_EXTENSION Fdo, PULONG Modes) { (void)Fdo; *Modes = 0; return STATUS_NOT_SUPPORTED; }
 

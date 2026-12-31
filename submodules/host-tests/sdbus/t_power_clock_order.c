@@ -152,6 +152,7 @@ static ULONG SignalsNow(VOID) { return *(PULONG)&Registers[SDHCI_INT_SIGNAL_ENAB
 #include <debug.h>
 #include <drivers/bus/sd/sdhost.h>
 #include <drivers/bus/sd/dwmmc.h>
+#include <drivers/bus/sd/meson.h>
 #include "sdbus_power_clock_code.h"
 #include "sdbus_interrupt_code.h"
 /* Bits 23, 22 and 19 of the card status, as the answer to CMD3 holds them */
@@ -254,6 +255,8 @@ VOID SdBusHardwareSetPllClock(PFDO_EXTENSION FdoExtension, ULONG TargetClockKhz)
         FdoExtension->MaxClockFrequency = TargetClockKhz == 52000 ? 208000 : 200000;
 }
 
+VOID SdBusMesonLedActivity(PFDO_EXTENSION FdoExtension) { UNREFERENCED_PARAMETER(FdoExtension); }
+VOID SdBusRk3328Activity(PFDO_EXTENSION FdoExtension) { UNREFERENCED_PARAMETER(FdoExtension); }
 VOID SdBusHardwareSelectPins(PFDO_EXTENSION FdoExtension, BOOLEAN MmcTiming) { UNREFERENCED_PARAMETER(FdoExtension); UNREFERENCED_PARAMETER(MmcTiming); }
 NTSTATUS SdBusSetSdioFunctionEnabled(PPDO_EXTENSION PdoExtension, BOOLEAN Enable) { UNREFERENCED_PARAMETER(PdoExtension); UNREFERENCED_PARAMETER(Enable); return STATUS_SUCCESS; }
 VOID SdBusHardwareInitializeController(PFDO_EXTENSION FdoExtension) { UNREFERENCED_PARAMETER(FdoExtension); }
