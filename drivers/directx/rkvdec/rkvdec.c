@@ -19,7 +19,7 @@
 #define NDEBUG
 #include <debug.h>
 
-#define VDEC_SIZE       0x500UL
+#define VDEC_SIZE       0x480UL
 
 #define REG_INTERRUPT   0x004UL
 #define REG_PREF_LUMA   0x410UL
