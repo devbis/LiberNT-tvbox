@@ -21,7 +21,7 @@ endif()
 get_filename_component(LIBERNT_HOST_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 include(hostwdk/hostwdk.cmake)
 # Older branches still use the previous names
-set(LIBERNT_HOST_SOURCE_ROOT ${LIBERNT_HOST_SOURCE_ROOT})
+set(REACTOS_HOST_SOURCE_ROOT ${LIBERNT_HOST_SOURCE_ROOT})
 set(REACTOS_BINARY_DIR ${LIBERNT_BINARY_DIR})
 host_c_test(NAME hostwdk.complete_twice SOURCE hostwdk/t_complete_twice.c)
 
@@ -790,6 +790,6 @@ if(BUILD_TESTING AND HOST_TEST_MESONSM1CPUFREQ)
     add_subdirectory(mesonsm1cpufreq)
 endif()
 
-if(BUILD_TESTING AND HOST_TEST_MESA AND EXISTS ${REACTOS_HOST_SOURCE_ROOT}/submodules/mesa/src)
+if(BUILD_TESTING AND HOST_TEST_MESA AND EXISTS ${LIBERNT_HOST_SOURCE_ROOT}/submodules/mesa/src)
     add_subdirectory(mesa)
 endif()

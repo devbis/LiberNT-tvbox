@@ -3,4 +3,4 @@
 # PURPOSE:     Amlogic memory temperature sensor driver host tests
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-host_c_test(NAME mesonddrthermal.tsensor SOURCE t_tsensor.c INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/drivers/base/mesonddrthermal)
+host_c_test(NAME mesonddrthermal.tsensor SOURCE t_tsensor.c INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/drivers/base/mesonddrthermal)

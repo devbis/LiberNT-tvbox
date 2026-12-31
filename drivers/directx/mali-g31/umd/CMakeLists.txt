@@ -5,4 +5,4 @@
 
 add_library(malikmt STATIC malikmt.c)
 add_dependencies(malikmt psdk)
-set_target_properties(malikmt PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${REACTOS_BINARY_DIR}/sdk/lib/malikmt")
+set_target_properties(malikmt PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${LIBERNT_BINARY_DIR}/sdk/lib/malikmt")

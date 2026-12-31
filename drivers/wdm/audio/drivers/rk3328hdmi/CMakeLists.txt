@@ -14,5 +14,5 @@ add_library(rk3328hdmi MODULE
 set_module_type(rk3328hdmi kernelmodedriver)
 target_link_libraries(rk3328hdmi libcntpr fdtdrv ${PSEH_LIB})
 add_importlibs(rk3328hdmi ntoskrnl hal portcls)
-add_cd_file(TARGET rk3328hdmi DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET rk3328hdmi DESTINATION libernt/system32/drivers FOR all)
 add_driver_inf(rk3328hdmi rk3328hdmi.inf)

@@ -4,5 +4,5 @@
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 host_c_test(NAME mesonsc2.usb SOURCE t_sc2_usb.c
-    INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/drivers/usb/arm64dwc3
-    DEFINES VONTAR_X4_DTB="${REACTOS_HOST_SOURCE_ROOT}/media/boot/amlogic/vontar-x4/vontar-x4.dtb")
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/drivers/usb/arm64dwc3
+    DEFINES VONTAR_X4_DTB="${LIBERNT_HOST_SOURCE_ROOT}/media/boot/amlogic/vontar-x4/vontar-x4.dtb")

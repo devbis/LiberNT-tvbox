@@ -27,7 +27,7 @@ endif()
 
 if(BRCM_BT_FIRMWARE_DIR AND EXISTS "${BRCM_BT_FIRMWARE_DIR}/BCM4335C0.hcd")
     add_cd_file(FILE "${BRCM_BT_FIRMWARE_DIR}/BCM4335C0.hcd"
-        DESTINATION reactos/system32/drivers/brcm NO_CAB FOR all)
+        DESTINATION libernt/system32/drivers/brcm NO_CAB FOR all)
 endif()
 
 if((ARCH STREQUAL "arm64") AND APPLE_SILICON_SUPPORT)

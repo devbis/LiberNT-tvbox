@@ -5,7 +5,7 @@
 # COPYRIGHT:   Copyright 2026 LiberNT contributors
 #
 
-include(${REACTOS_SOURCE_DIR}/sdk/lib/drivers/softgpu/softgpu.cmake)
+include(${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/softgpu/softgpu.cmake)
 spec2def(mali_g31.sys ${SOFTGPU_ENGINE_SPEC} ADD_IMPORTLIB)
 
 add_softgpu_engine(mali_g31_softgpu DEFINITIONS
@@ -29,7 +29,7 @@ set_module_type(mali_g31 kernelmodedriver)
 target_link_libraries(mali_g31 mali_g31_softgpu displib fdtdrv)
 add_importlibs(mali_g31 ntoskrnl hal)
 add_pch(mali_g31 ${SOFTGPU_ENGINE_DIR}/softgpu.h "${SOURCE}")
-add_cd_file(TARGET mali_g31 DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET mali_g31 DESTINATION libernt/system32/drivers FOR all)
 add_driver_inf(mali_g31 mali_g31.inf)
 add_registry_inf(mali_g31_reg.inf)
 

@@ -5,7 +5,7 @@
 # COPYRIGHT:   Copyright 2026 LiberNT contributors
 #
 
-include(${REACTOS_SOURCE_DIR}/sdk/lib/drivers/softgpu/softgpu.cmake)
+include(${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/softgpu/softgpu.cmake)
 spec2def(mali_450.sys ${SOFTGPU_ENGINE_SPEC} ADD_IMPORTLIB)
 
 # The RK3328 display is driven by rk3328display; this adapter renders only. Set to OFF for a scanout-capable fallback.
@@ -34,7 +34,7 @@ set_module_type(mali_450 kernelmodedriver)
 target_link_libraries(mali_450 mali_450_softgpu displib fdtdrv)
 add_importlibs(mali_450 ntoskrnl hal)
 add_pch(mali_450 ${SOFTGPU_ENGINE_DIR}/softgpu.h "${SOURCE}")
-add_cd_file(TARGET mali_450 DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET mali_450 DESTINATION libernt/system32/drivers FOR all)
 add_driver_inf(mali_450 mali_450.inf)
 add_registry_inf(mali_450_reg.inf)
 

@@ -7,5 +7,5 @@
 add_library(mesonuart MODULE mesonuart.c mesonuart.rc)
 set_module_type(mesonuart kernelmodedriver)
 add_importlibs(mesonuart ntoskrnl hal)
-add_cd_file(TARGET mesonuart DESTINATION reactos/system32/drivers NO_CAB FOR all)
+add_cd_file(TARGET mesonuart DESTINATION libernt/system32/drivers NO_CAB FOR all)
 add_driver_inf(mesonuart mesonuart.inf)

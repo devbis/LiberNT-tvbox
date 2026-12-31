@@ -7,7 +7,7 @@ add_library(rkvdec MODULE rkvdec.c rkvdec.rc)
 set_module_type(rkvdec kernelmodedriver)
 target_link_libraries(rkvdec fdtdrv)
 add_importlibs(rkvdec ntoskrnl hal)
-add_cd_file(TARGET rkvdec DESTINATION reactos/system32/drivers NO_CAB FOR all)
+add_cd_file(TARGET rkvdec DESTINATION libernt/system32/drivers NO_CAB FOR all)
 add_driver_inf(rkvdec rkvdec.inf)
 
 add_executable(rkvdectool umd/rkvdectool.c)

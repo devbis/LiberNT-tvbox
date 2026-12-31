@@ -14,5 +14,5 @@ add_library(mesonsm1hdmi MODULE
 set_module_type(mesonsm1hdmi kernelmodedriver)
 target_link_libraries(mesonsm1hdmi libcntpr fdtdrv mesonsc2 ${PSEH_LIB})
 add_importlibs(mesonsm1hdmi ntoskrnl hal portcls)
-add_cd_file(TARGET mesonsm1hdmi DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET mesonsm1hdmi DESTINATION libernt/system32/drivers FOR all)
 add_driver_inf(mesonsm1hdmi mesonsm1hdmi.inf)

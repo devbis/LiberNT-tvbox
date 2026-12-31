@@ -35,42 +35,42 @@ foreach(_cyw_notice LICENCE.broadcom_bcm43xx LICENCE.cypress WHENCE)
     add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/fw/${_cyw_notice}
         DESTINATION libernt/system32/drivers/brcm NO_CAB FOR all)
 endforeach()
-add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/fw/brcmfmac4334-sdio.bin DESTINATION reactos/system32/drivers/brcm NO_CAB FOR all)
+add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/fw/brcmfmac4334-sdio.bin DESTINATION libernt/system32/drivers/brcm NO_CAB FOR all)
 add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/fw/LICENCE.broadcom_bcm43xx
-            DESTINATION reactos/system32/drivers/brcm
+            DESTINATION libernt/system32/drivers/brcm
             NO_CAB
             NAME_ON_CD LICENCE.broadcom_bcm43xx-4334
             FOR all)
 
 if(BRCM4339_FIRMWARE)
     add_cd_file(FILE "${BRCM4339_FIRMWARE}"
-                DESTINATION reactos/system32/drivers/brcm
+                DESTINATION libernt/system32/drivers/brcm
                 NO_CAB
                 NAME_ON_CD brcmfmac4339-sdio.bin
                 FOR all)
 endif()
 if(BRCM4339_LICENSE)
     add_cd_file(FILE "${BRCM4339_LICENSE}"
-                DESTINATION reactos/system32/drivers/brcm
+                DESTINATION libernt/system32/drivers/brcm
                 NO_CAB
                 NAME_ON_CD LICENCE.broadcom_bcm43xx
                 FOR all)
 endif()
 if(BRCM4339_NVRAM)
     add_cd_file(FILE "${BRCM4339_NVRAM}"
-                DESTINATION reactos/system32/drivers/brcm
+                DESTINATION libernt/system32/drivers/brcm
                 NO_CAB
                 NAME_ON_CD brcmfmac4339-sdio.txt
                 FOR all)
-    add_cd_file(FILE ${REACTOS_SOURCE_DIR}/tools/tvbox/boards/s905x4/blobs/nvram_4339.txt
-                DESTINATION reactos/system32/drivers/brcm
+    add_cd_file(FILE ${LIBERNT_SOURCE_DIR}/tools/tvbox/boards/s905x4/blobs/nvram_4339.txt
+                DESTINATION libernt/system32/drivers/brcm
                 NO_CAB
                 NAME_ON_CD brcmfmac4339-sdio.vontar-x4.txt
                 FOR all)
 endif()
 if(BRCM4334_NVRAM)
     add_cd_file(FILE "${BRCM4334_NVRAM}"
-                DESTINATION reactos/system32/drivers/brcm
+                DESTINATION libernt/system32/drivers/brcm
                 NO_CAB
                 NAME_ON_CD brcmfmac4334-sdio.txt
                 FOR all)

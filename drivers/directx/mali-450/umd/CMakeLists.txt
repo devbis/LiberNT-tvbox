@@ -5,7 +5,7 @@
 
 add_library(m450kmt STATIC m450_pack.c m450kmt.c)
 add_dependencies(m450kmt psdk)
-set_target_properties(m450kmt PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${REACTOS_BINARY_DIR}/sdk/lib/m450kmt")
+set_target_properties(m450kmt PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${LIBERNT_BINARY_DIR}/sdk/lib/m450kmt")
 
 # Console test: the clear job through D3DKMT, dxgkrnl and the miniport.
 add_executable(m450kmttest m450kmttest.c)

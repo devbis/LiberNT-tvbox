@@ -24,8 +24,8 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/board_nvram.h SOURCE ${CYW43455_SOURCE}
 host_c_test(NAME cyw43455.board_nvram SOURCE t_board_nvram.c SOURCES ${CMAKE_CURRENT_BINARY_DIR}/board_nvram.h
     INCLUDES ${CYW43455_SOURCE} ${CMAKE_CURRENT_BINARY_DIR}
     DEFINES NDIS_MINIPORT_DRIVER NDIS620_MINIPORT
-            VONTAR_X3_DTB="${REACTOS_HOST_SOURCE_ROOT}/media/boot/amlogic/meson-sm1-hk1box-vontar-x3.dtb"
-            VONTAR_X4_DTB="${REACTOS_HOST_SOURCE_ROOT}/media/boot/amlogic/vontar-x4/vontar-x4.dtb")
+            VONTAR_X3_DTB="${LIBERNT_HOST_SOURCE_ROOT}/media/boot/amlogic/meson-sm1-hk1box-vontar-x3.dtb"
+            VONTAR_X4_DTB="${LIBERNT_HOST_SOURCE_ROOT}/media/boot/amlogic/vontar-x4/vontar-x4.dtb")
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/sdio_reload.h SOURCE ${CYW43455_SOURCE}/chip.c FUNCTIONS CywNoteScanEndLocked CywSdioChipSilent CywSdioRecover)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/scan_end.h SOURCE ${CYW43455_SOURCE}/oid.c FUNCTIONS CywIndicateScanCompleteInternal)
 host_c_test(NAME cyw43455.sdio_reload SOURCE t_sdio_reload.c

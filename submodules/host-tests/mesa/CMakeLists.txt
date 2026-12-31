@@ -3,7 +3,7 @@
 # PURPOSE:     OpenGL window system host tests
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-set(MESA_WGL ${REACTOS_HOST_SOURCE_ROOT}/submodules/mesa/src/gallium/frontends/wgl)
+set(MESA_WGL ${LIBERNT_HOST_SOURCE_ROOT}/submodules/mesa/src/gallium/frontends/wgl)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/stw_buffers.h
     SOURCE ${MESA_WGL}/stw_st.c
     BLOCKS "#define STW_SHARED_BUFFERS" "#define STW_SHARED_BUFFERS" "struct stw_shared_buffer {" "};"

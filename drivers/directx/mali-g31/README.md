@@ -52,7 +52,7 @@ CCACHE_DISABLE=1 ninja mali_g31
 ```
 
 The driver lives in `drivers/directx/mali-g31`, added by `drivers/directx/CMakeLists.txt` under
-`REACTOS_USE_WDDM AND WDDM level >= 2000 AND ARCH arm64 AND VONTAR_X3_SUPPORT`. Host tests (from this directory):
+`LIBERNT_USE_WDDM AND WDDM level >= 2000 AND ARCH arm64 AND VONTAR_X3_SUPPORT`. Host tests (from this directory):
 
 ```sh
 cc -std=c11 -Wall -Itests/host -I. -o /tmp/pgt_test tests/host/pgt_test.c mali_pgt.c

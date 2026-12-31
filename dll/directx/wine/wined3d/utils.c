@@ -2694,7 +2694,7 @@ static void init_format_fbo_compat_info(const struct wined3d_adapter *adapter,
     unsigned int i, type;
     GLuint fbo;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* The ICD's glGetInternalformativ answers are not reliable (FRAMEBUFFER_RENDERABLE comes back as "no" for
      * everything), so always probe framebuffer completeness instead. */
     if (FALSE)
@@ -5768,7 +5768,7 @@ BOOL wined3d_get_primary_adapter_luid(LUID *luid)
 #endif
 
     *luid = open_adapter_param.AdapterLuid;
-#if defined(__REACTOS__) && defined(REACTOS_WINE_WDDM)
+#if defined(__LIBERNT__) && defined(LIBERNT_WINE_WDDM)
     {
         LUID render;
 

@@ -920,7 +920,7 @@ if(H96_MAX_V11_SUPPORT AND TVBOX_SYSTEM_ONLY)
     if(MESA_GALLIUM_FROM_SOURCE)
         add_dependencies(preinstall_files mesa_gallium)
     endif()
-    set(_tvbox_system_dir ${REACTOS_BINARY_DIR}/tvbox-system)
+    set(_tvbox_system_dir ${LIBERNT_BINARY_DIR}/tvbox-system)
     add_custom_target(tvbox-system
         COMMAND ${CMAKE_COMMAND} -E make_directory
             ${_tvbox_system_dir}/EFI/BOOT ${_tvbox_system_dir}/EFI/LiberNT/Boot
@@ -929,10 +929,10 @@ if(H96_MAX_V11_SUPPORT AND TVBOX_SYSTEM_ONLY)
         COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:${_uefi_loader}> ${_tvbox_system_dir}/EFI/BOOT/bootaa64.efi
         COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:bootmgfw> ${_tvbox_system_dir}/EFI/LiberNT/Boot/bootmgfw.efi
         COMMAND ${CMAKE_COMMAND} -E copy
-            ${REACTOS_BINARY_DIR}/bootloader/image/standard/bcd.inf ${_tvbox_system_dir}/rk3318
+            ${LIBERNT_BINARY_DIR}/bootloader/image/standard/bcd.inf ${_tvbox_system_dir}/rk3318
         COMMAND ${CMAKE_COMMAND} -E copy
-            ${REACTOS_BINARY_DIR}/bootloader/image/s905x3/bcd.inf
-            ${REACTOS_BINARY_DIR}/bootloader/image/s905x3/signature ${_tvbox_system_dir}/s905x3
+            ${LIBERNT_BINARY_DIR}/bootloader/image/s905x3/bcd.inf
+            ${LIBERNT_BINARY_DIR}/bootloader/image/s905x3/signature ${_tvbox_system_dir}/s905x3
         COMMAND ${CMAKE_COMMAND} -E copy
             $<TARGET_FILE:native-utf16le> $<TARGET_FILE:native-mkhive>
             $<TARGET_FILE:native-fatten> $<TARGET_FILE:native-mkdiskimg>
