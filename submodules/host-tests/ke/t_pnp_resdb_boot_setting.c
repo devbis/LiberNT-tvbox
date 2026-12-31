@@ -304,6 +304,19 @@ int main(void)
     InsideWindow = MemoryDescriptor(0x60000000, 0x8000, CmResourceShareDeviceExclusive, 0);
     CHECK(IopResDbCheckBootDescriptor(&InsideWindow, &DeviceChild, NULL, FALSE) == FALSE);
 
+    /* The registers a bus driver forwards whole to its child conflict unless they are a window. */
+    List = MakeMemoryList(0x70000000, 0x100000, CmResourceShareDeviceExclusive, 0);
+    IopResDbReserve(&DeviceRoot, List, NULL);
+    free(List);
+    InsideWindow = MemoryDescriptor(0x70000000, 0x100000, CmResourceShareDeviceExclusive, 0);
+    CHECK(IopResDbCheckBootDescriptor(&InsideWindow, &DeviceChild, NULL, TRUE) == TRUE);
+    IopResDbRelease(&DeviceRoot);
+    List = MakeMemoryList(0x70000000, 0x100000, CmResourceShareDeviceExclusive, CM_RESOURCE_MEMORY_WINDOW_DECODE);
+    IopResDbReserve(&DeviceRoot, List, NULL);
+    free(List);
+    CHECK(IopResDbCheckBootDescriptor(&InsideWindow, &DeviceChild, NULL, FALSE) == FALSE);
+    CHECK(IopResDbCheckBootDescriptor(&InsideWindow, &DeviceB, NULL, FALSE) == TRUE);
+
     /* 3. A claim belonging to another device is checked even when boot conflicts are allowed. */
     List = MakeMemoryList(0x40000000, 0x100000, CmResourceShareDeviceExclusive, 0);
     IopResDbReserve(&DeviceC, List, NULL);

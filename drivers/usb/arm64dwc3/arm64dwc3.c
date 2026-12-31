@@ -935,6 +935,24 @@ Arm64Dwc3CreateChild(_Inout_ PARM64_DWC3_EXTENSION Extension)
     return STATUS_SUCCESS;
 }
 
+/* The xHCI device below uses the registers of the glue, or a part of them */
+static VOID
+Arm64Dwc3OpenWindows(_Inout_ PIO_RESOURCE_REQUIREMENTS_LIST Requirements)
+{
+    PIO_RESOURCE_LIST List = Requirements->List;
+    ULONG Alternative, Index;
+
+    for (Alternative = 0; Alternative < Requirements->AlternativeLists; ++Alternative)
+    {
+        for (Index = 0; Index < List->Count; ++Index)
+        {
+            if (List->Descriptors[Index].Type == CmResourceTypeMemory)
+                List->Descriptors[Index].Flags |= CM_RESOURCE_MEMORY_WINDOW_DECODE;
+        }
+        List = (PIO_RESOURCE_LIST)&List->Descriptors[List->Count];
+    }
+}
+
 static NTSTATUS
 Arm64Dwc3FdoPnp(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Irp)
 {
@@ -957,6 +975,23 @@ Arm64Dwc3FdoPnp(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Irp)
             Irp->IoStatus.Status = Status;
             IoCompleteRequest(Irp, IO_NO_INCREMENT);
             return Status;
+
+        case IRP_MN_FILTER_RESOURCE_REQUIREMENTS:
+        {
+            PIO_RESOURCE_REQUIREMENTS_LIST Requirements;
+
+            Status = IoForwardIrpSynchronously(Extension->LowerDevice, Irp) ? Irp->IoStatus.Status : STATUS_UNSUCCESSFUL;
+            if (NT_SUCCESS(Status) || Status == STATUS_NOT_SUPPORTED)
+            {
+                Requirements = (PIO_RESOURCE_REQUIREMENTS_LIST)Irp->IoStatus.Information;
+                if (Requirements != NULL)
+                    Arm64Dwc3OpenWindows(Requirements);
+                Status = STATUS_SUCCESS;
+            }
+            Irp->IoStatus.Status = Status;
+            IoCompleteRequest(Irp, IO_NO_INCREMENT);
+            return Status;
+        }
 
         case IRP_MN_QUERY_DEVICE_RELATIONS:
             if (Stack->Parameters.QueryDeviceRelations.Type == BusRelations)
